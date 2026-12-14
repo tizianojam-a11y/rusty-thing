@@ -1,0 +1,4 @@
+target/
+factory/*.bin
+*.log
+.vscode/

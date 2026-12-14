@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["fw/hello"]
+
+[profile.release]
+debug = true
+debug-assertions = true
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
