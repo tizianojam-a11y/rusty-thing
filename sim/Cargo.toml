@@ -1,0 +1,9 @@
+[package]
+name = "rusty-sim"
+version = "0.0.1"
+edition = "2024"
+description = "Simulatore su PC: esegue la PPU sull'host e scrive frame PNG. Prossimo passo: finestra SDL."
+
+[dependencies]
+rusty-ppu = { path = "../crates/rusty-ppu", features = ["std"] }
+png = "0.17"

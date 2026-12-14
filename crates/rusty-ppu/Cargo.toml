@@ -1,0 +1,11 @@
+[package]
+name = "rusty-ppu"
+version = "0.0.1"
+edition = "2024"
+description = "PPU software di Rusty-thing: layer di tile, sprite, palette RGB565. no_std, nessuna allocazione nel percorso caldo."
+
+[dependencies]
+
+[features]
+default = []
+std = []
