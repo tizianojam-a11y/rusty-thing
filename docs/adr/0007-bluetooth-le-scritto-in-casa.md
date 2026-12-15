@@ -17,7 +17,7 @@ Data: 2026-12-15. Stato: accettata.
 
 ## Limiti
 - L'abbinamento è quello semplice ("legacy, just works"): chi ascolta proprio in quel momento può ricavare la chiave. Accettabile per un
-  gamepad. **Prima delle tastiere serve quello a curva ellittica** (piano, passo A5).
+  gamepad. **Prima delle tastiere serve quello a curva ellittica** (piano, tappa C, "Abbinamento sicuro").
 - Mentre un dispositivo è collegato non se ne cercano altri.
 
 ## Trappole trovate sul controller Xbox, lette sul filo

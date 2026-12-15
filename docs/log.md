@@ -5,7 +5,7 @@
   si ricollega da solo. Scelte, limiti e le due stranezze del controller in `docs/adr/0007`.
 - Mappa dei tasti riscontrata sui byte veri, tranne i clic delle due levette (non premuti nella registrazione).
 - Lezione: la prima correzione era una supposizione, e non è servita. Prima i dati grezzi, un livello alla volta, poi il codice.
-- **Aperto**: il dialogo col controller è lento, 60 ms di mediana. Da misurare una causa alla volta: passo A1 del piano. Non ancora misurato
+- **Aperto**: il dialogo col controller è lento, 60 ms di mediana. Da misurare una causa alla volta: tappa C del piano, "Ritmo del Bluetooth". Non ancora misurato
   nemmeno quanto il Bluetooth pesa sul Wi-Fi.
 - Se il router accetta la scheda ma non le dà un indirizzo, ora esce e rientra da sola. **Non ancora visto scattare sulla scheda.**
 - Nuovo `docs/piano.md`: roadmap, tappe, sottopiani e moduli. Da qui in poi si sceglie da lì il passo seguente.
