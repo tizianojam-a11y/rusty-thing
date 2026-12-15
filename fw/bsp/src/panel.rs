@@ -101,6 +101,14 @@ pub fn init(
     (Panel { dpi }, rest)
 }
 
+impl Panel {
+    /// Aspetta che l'ultimo [`present`](Display::present) sia arrivato a schermo: dopo, il prossimo
+    /// non aspetta. La sveglia arriva dall'interruzione di fine quadro, al più dopo due quadri.
+    pub async fn shown(&mut self) {
+        self.dpi.wait_for_commit_async().await;
+    }
+}
+
 impl Display for Panel {
     type Error = CommitTimeout;
 

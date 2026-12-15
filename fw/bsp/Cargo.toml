@@ -7,6 +7,9 @@ description = "Supporto per la scheda Guition JC1060P470C V3: log, pannello, tou
 
 [dependencies]
 rusty-hal = { path = "../../crates/rusty-hal" }
+rusty-kernel = { path = "../../crates/rusty-kernel" }
+critical-section = "1.2"
+embedded-io = "0.7"
 esp-hal = { version = "1.3.0", features = ["esp32p4", "log-04", "unstable"] }
 esp-log = { version = "0.1.0", features = ["esp32p4", "log-04"] }
 log = "0.4"

@@ -3,6 +3,10 @@
 //! All'avvio misura la PPU in tre modi (diretta in PSRAM, a fasce su un core, a fasce su due),
 //! poi gira a schermo alternando le scene. Col dito: otto navicelle ruotano attorno al punto
 //! toccato (parallasse) oppure si sterza (Mode 7).
+//!
+//! Gira sul kernel (`fw/rt`): il quadro si compone in un task per core ad alta priorità, che tra un
+//! quadro e l'altro dormono fino al vsync; touch e log sono task loro. Con `probe` due task "carico"
+//! usano tutta la CPU che avanza, e i 60 quadri/s non devono risentirne.
 
 #![no_std]
 #![no_main]
@@ -13,18 +17,21 @@ mod duo;
 #[cfg(feature = "probe")]
 mod probe;
 
+use core::cell::Cell;
+use critical_section::Mutex;
 use duo::{Lane, LaneMemory};
 use esp_backtrace as _;
 use esp_hal::{
     clock::CpuClock,
     main,
-    system::{CpuControl, Stack},
+    system::{Cpu, CpuControl},
     time::Instant,
 };
 use log::info;
-use rusty_bsp::{backlight::Backlight, diag, gt911::Gt911, panel, stack::Watermark, usb_log};
+use rusty_bsp::{backlight::Backlight, diag, gt911::Gt911, panel, usb_log};
 use rusty_demo::{Demo, SceneKind};
-use rusty_hal::{Display, Touch};
+use rusty_hal::{Display, Touch, TouchState};
+use rusty_rt::{self as rt, Stack};
 use static_cell::ConstStaticCell;
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -35,8 +42,36 @@ const BRIGHTNESS: u8 = 80;
 
 static MEM0: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new());
 static MEM1: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new());
+static BOOT1: ConstStaticCell<esp_hal::system::Stack<4096>> = ConstStaticCell::new(esp_hal::system::Stack::new());
 /// La PPU tiene sulla pila circa 10 KB di elenchi per fascia.
-static STACK1: ConstStaticCell<Stack<{ 24 * 1024 }>> = ConstStaticCell::new(Stack::new());
+static WORKER: ConstStaticCell<Stack<{ 24 * 1024 }>> = ConstStaticCell::new(Stack::new());
+static TOUCH: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
+static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
+
+/// Priorità dei task: la grafica prima di tutto, il log per ultimo.
+const PRIO_FRAME: u8 = 20;
+const PRIO_TOUCH: u8 = 15;
+const PRIO_LOG: u8 = 2;
+
+/// Ultimo stato del touch, errori di lettura e massimo grezzo: li scrive il task "touch".
+static FINGERS: Mutex<Cell<(TouchState, u32, (u16, u16))>> =
+    Mutex::new(Cell::new((TouchState { points: [rusty_hal::TouchPoint { id: 0, x: 0, y: 0 }; rusty_hal::MAX_TOUCHES], count: 0 }, 0, (0, 0))));
+/// Il chip produce dati a 100 Hz: leggerlo più spesso non serve.
+const TOUCH_PERIOD_US: u64 = 10_000;
+
+fn touch_task(mut touch: Gt911) {
+    let mut errors = 0;
+    let mut at = rt::now();
+    loop {
+        let state = touch.read().unwrap_or_else(|_| {
+            errors += 1;
+            TouchState::default()
+        });
+        critical_section::with(|cs| FINGERS.borrow(cs).set((state, errors, touch.raw_max)));
+        at += TOUCH_PERIOD_US;
+        rt::sleep_until(at);
+    }
+}
 
 /// Media in microsecondi della composizione di `n` frame.
 fn bench(demo: &mut Demo, kind: SceneKind, n: u32, mut draw: impl FnMut(&Demo)) -> u32 {
@@ -60,7 +95,7 @@ fn main() -> ! {
     duo::enable_vectors();
     let mut light = Backlight::new(p.RMT, p.RMT_CH0, p.GPIO23);
     let (mut panel, _psram) = panel::init(p.MIPI_DSI, p.VDMA_CH0, p.PSRAM, p.GPIO0);
-    let mut touch = match Gt911::new(p.I2C0, p.GPIO7, p.GPIO8, p.GPIO21, p.GPIO22) {
+    let touch = match Gt911::new(p.I2C0, p.GPIO7, p.GPIO8, p.GPIO21, p.GPIO22) {
         Ok(t) => Some(t),
         Err(e) => {
             info!("touch assente: {e:?}");
@@ -81,14 +116,11 @@ fn main() -> ! {
         probe::cpu();
         probe::run(lane0.scratch(), panel.back_buffer());
     }
-    let stack1 = STACK1.take();
-    // SAFETY: memoria statica, e il secondo core parte solo più sotto.
-    let free1 = unsafe { Watermark::paint(stack1.bottom(), stack1.len() / 4) };
-    let free0 = Watermark::paint_main();
+    rt::start(PRIO_FRAME);
     let mut cpu = CpuControl::new(p.CPU_CTRL);
-    let _core1 = cpu
-        .start_app_core(stack1, move || duo::worker(lane1))
-        .expect("secondo core già avviato");
+    let _core1 = cpu.start_app_core(BOOT1.take(), || rt::run_second_core()).expect("secondo core già avviato");
+    rt::spawn("log", PRIO_LOG, Cpu::ProCpu, LOG.take(), || rt::block_on(usb_log::pump()));
+    let helper = Some(rt::spawn("ppu", PRIO_FRAME, Cpu::AppCpu, WORKER.take(), move || duo::worker(lane1)));
 
     let (w, h) = panel.size();
     let mut demo = Demo::new(w, h);
@@ -105,15 +137,15 @@ fn main() -> ! {
             rusty_ppu::render(&d.scene(), panel.back_buffer(), w, h);
         });
         let one = bench(&mut demo, kind, 10, |d| {
-            duo::render(&d.scene(), panel.back_buffer(), w, &mut lane0, false);
+            duo::render(&d.scene(), panel.back_buffer(), w, &mut lane0, None);
         });
         let two = bench(&mut demo, kind, 10, |d| {
-            duo::render(&d.scene(), panel.back_buffer(), w, &mut lane0, true);
+            duo::render(&d.scene(), panel.back_buffer(), w, &mut lane0, helper);
         });
         // Ciò che il DMA ha scritto deve essere identico a ciò che scrive la CPU.
         demo.update(kind, 7, None);
         let scene = demo.scene();
-        duo::render(&scene, panel.back_buffer(), w, &mut lane0, true);
+        duo::render(&scene, panel.back_buffer(), w, &mut lane0, helper);
         let mut wrong = 0;
         for (y, row) in panel.back_buffer().chunks_exact(w).enumerate() {
             let want = &mut lane0.scratch()[..w];
@@ -138,44 +170,64 @@ fn main() -> ! {
         }
         let t = Instant::now();
         for _ in 0..10 {
-            duo::render(&scene, panel.back_buffer(), w, &mut lane0, true);
+            duo::render(&scene, panel.back_buffer(), w, &mut lane0, helper);
         }
         info!("carico massimo, 8 layer pieni + 200 sprite: {} us a quadro", t.elapsed().as_micros() / 10);
     }
 
+    if let Some(touch) = touch {
+        rt::spawn("touch", PRIO_TOUCH, Cpu::ProCpu, TOUCH.take(), || touch_task(touch));
+    }
+    #[cfg(feature = "probe")]
+    {
+        static LOAD: [ConstStaticCell<Stack<2048>>; 2] = [const { ConstStaticCell::new(Stack::new()) }; 2];
+        for (i, core) in [Cpu::ProCpu, Cpu::AppCpu].into_iter().enumerate() {
+            rt::spawn(["carico 0", "carico 1"][i], 0, core, LOAD[i].take(), move || loop {
+                probe::busy(1_000);
+            });
+        }
+    }
+
     let mut kind = SceneKind::Parallax;
     let mut frame = 0u32;
-    let (mut frames, mut ppu_us, mut ppu_max, mut dropped, mut touch_err) = (0u32, 0u64, 0u64, 0u32, 0u32);
+    let (mut frames, mut ppu_us, mut ppu_max, mut dropped) = (0u32, 0u64, 0u64, 0u32);
     let (mut seconds, mut idle) = (0u32, 0u32);
     let mut touched = false;
     let mut t0 = Instant::now();
     let mut cost = [0u64; 3];
+    let mut last = Instant::now();
+    // Consumo di ogni task alla misura precedente.
+    let mut used = [0; rt::MAX_TASKS + 2];
+    let mut measured = rt::now();
+    let mut start = used.iter_mut();
+    rt::usage(|u| {
+        if let Some(b) = start.next() {
+            *b = u.micros;
+        }
+    });
+    let (mut shortest, mut longest) = (u64::MAX, 0);
     loop {
-        let t = Instant::now();
-        let state = match touch.as_mut().map(|t| t.read()) {
-            Some(Ok(s)) => s,
-            Some(Err(_)) => {
-                touch_err += 1;
-                Default::default()
-            }
-            None => Default::default(),
-        };
+        let (state, errors, raw_max) = critical_section::with(|cs| FINGERS.borrow(cs).get());
         touched |= state.count > 0;
-
-        cost[0] += t.elapsed().as_micros();
         let t = Instant::now();
         demo.update(kind, frame, state.primary());
         cost[1] += t.elapsed().as_micros();
         let t = Instant::now();
-        dropped += duo::render(&demo.scene(), panel.back_buffer(), w, &mut lane0, true);
+        dropped += duo::render(&demo.scene(), panel.back_buffer(), w, &mut lane0, helper);
         let us = t.elapsed().as_micros();
         ppu_us += us;
         ppu_max = ppu_max.max(us);
         let t = Instant::now();
-        if panel.present().is_err() {
+        // Fino al quadro successivo il core è libero per gli altri.
+        if rt::block_on_until(panel.shown(), rt::now() + 100_000).is_none() || panel.present().is_err() {
             info!("ATTENZIONE: il DMA del display non avanza");
         }
         cost[2] += t.elapsed().as_micros();
+        // Di quanto il quadro si scosta dal passo regolare.
+        let shown = Instant::now();
+        let step = (shown - last).as_micros();
+        last = shown;
+        (shortest, longest) = (shortest.min(step), longest.max(step));
         // La luce sale in circa un secondo, dopo che il primo frame vero è a schermo.
         light.set(BRIGHTNESS.min((frame / 2).min(100) as u8 * 3));
         frame = frame.wrapping_add(1);
@@ -185,21 +237,27 @@ fn main() -> ! {
             t0 = Instant::now();
             seconds += 1;
             info!(
-                "{}: {frames} quadri/s, PPU media {} us, massimo {ppu_max} us, sprite scartati {dropped}, errori touch {touch_err}",
+                "{}: {frames} quadri/s, PPU media {} us, massimo {ppu_max} us, passo {shortest}-{longest} us, sprite scartati {dropped}, errori touch {errors}",
                 kind.name(),
                 ppu_us / frames as u64
             );
             let per_frame = cost.map(|c| c / frames as u64);
-            info!("  fuori dalla PPU: touch {} us, scena {} us, consegna {} us (compresa l'attesa del vsync)", per_frame[0], per_frame[1], per_frame[2]);
+            info!("  fuori dalla PPU: scena {} us, riposo fino al vsync {} us", per_frame[1], per_frame[2]);
             cost = [0; 3];
             if let Some(p) = state.primary() {
-                let max = touch.as_ref().map_or((0, 0), |t| t.raw_max);
-                info!("dita {}, primo a ({}, {}); massimo grezzo finora {max:?}", state.count, p.x, p.y);
+                info!("dita {}, primo a ({}, {}); massimo grezzo finora {raw_max:?}", state.count, p.x, p.y);
             }
             (frames, ppu_us, ppu_max, dropped) = (0, 0, 0, 0);
+            (shortest, longest) = (u64::MAX, 0);
             if seconds % 10 == 1 {
                 diag::log_status("video");
-                info!("pila mai usata: core 0 {} byte, core 1 {} byte", free0.free(), free1.free());
+                let elapsed = rt::now() - core::mem::replace(&mut measured, rt::now());
+                let mut before = used.iter_mut();
+                rt::usage(|u| {
+                    let spent = u.micros - before.next().map_or(0, |b| core::mem::replace(b, u.micros));
+                    let free = u.stack_free.map_or(-1, |b| b as i32);
+                    info!("  {:>9} core {}: {:>5}/1000 della CPU, {} cambi, pila libera {free}", u.name, u.core, spent * 1000 / elapsed, u.switches);
+                });
             }
             // Si cambia scena solo se nessuno sta giocando.
             idle = if touched { 0 } else { idle + 1 };

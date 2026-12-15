@@ -1211,6 +1211,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 name = "rusty-board-demo"
 version = "0.0.1"
 dependencies = [
+ "critical-section",
  "esp-alloc",
  "esp-backtrace",
  "esp-bootloader-esp-idf",
@@ -1220,6 +1221,7 @@ dependencies = [
  "rusty-demo",
  "rusty-hal",
  "rusty-ppu",
+ "rusty-rt",
  "static_cell",
 ]
 
@@ -1227,11 +1229,14 @@ dependencies = [
 name = "rusty-bsp"
 version = "0.0.1"
 dependencies = [
+ "critical-section",
+ "embedded-io 0.7.1",
  "esp-hal",
  "esp-log",
  "esp32p4",
  "log",
  "rusty-hal",
+ "rusty-kernel",
  "static_cell",
 ]
 
@@ -1249,8 +1254,26 @@ name = "rusty-hal"
 version = "0.0.1"
 
 [[package]]
+name = "rusty-kernel"
+version = "0.0.1"
+dependencies = [
+ "critical-section",
+]
+
+[[package]]
 name = "rusty-ppu"
 version = "0.0.1"
+
+[[package]]
+name = "rusty-rt"
+version = "0.0.1"
+dependencies = [
+ "critical-section",
+ "esp-hal",
+ "esp32p4",
+ "rusty-kernel",
+ "static_cell",
+]
 
 [[package]]
 name = "ryu"

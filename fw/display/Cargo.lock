@@ -1159,11 +1159,14 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 name = "rusty-bsp"
 version = "0.0.1"
 dependencies = [
+ "critical-section",
+ "embedded-io 0.7.1",
  "esp-hal",
  "esp-log",
  "esp32p4",
  "log",
  "rusty-hal",
+ "rusty-kernel",
  "static_cell",
 ]
 
@@ -1181,6 +1184,13 @@ dependencies = [
 [[package]]
 name = "rusty-hal"
 version = "0.0.1"
+
+[[package]]
+name = "rusty-kernel"
+version = "0.0.1"
+dependencies = [
+ "critical-section",
+]
 
 [[package]]
 name = "ryu"

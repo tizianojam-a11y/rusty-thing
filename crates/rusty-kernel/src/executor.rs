@@ -14,8 +14,9 @@
 //! ```
 
 use core::future::Future;
+use core::marker::PhantomData;
 use core::pin::Pin;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use core::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
 
 /// Priorità massima: 31 è la più urgente, 0 la meno.
@@ -40,20 +41,46 @@ impl<'a> Task<'a> {
     }
 }
 
-/// Executor per al più `N` task.
-pub struct Executor<const N: usize> {
-    ready: [AtomicBool; N],
+/// Come riattivare chi ospita un executor quando arriva una sveglia e lui sta dormendo.
+pub trait Host: 'static {
+    /// `host` è il valore dato a [`Executor::set_host`]. Può essere chiamata da un'interruzione.
+    fn wake(host: usize);
 }
 
-impl<const N: usize> Default for Executor<N> {
+/// Nessuno da svegliare: chi ospita l'executor si accorge da sé delle sveglie.
+pub struct NoHost;
+
+impl Host for NoHost {
+    fn wake(_: usize) {}
+}
+
+struct Slot {
+    ready: AtomicBool,
+    host: AtomicUsize,
+}
+
+/// Executor per al più `N` task.
+pub struct Executor<const N: usize, H: Host = NoHost> {
+    slots: [Slot; N],
+    _host: PhantomData<fn(H)>,
+}
+
+impl<const N: usize, H: Host> Default for Executor<N, H> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<const N: usize> Executor<N> {
+impl<const N: usize, H: Host> Executor<N, H> {
     pub const fn new() -> Self {
-        Self { ready: [const { AtomicBool::new(false) }; N] }
+        Self { slots: [const { Slot { ready: AtomicBool::new(false), host: AtomicUsize::new(0) } }; N], _host: PhantomData }
+    }
+
+    /// Chi avvisare a ogni sveglia. Da chiamare prima di eseguire i task.
+    pub fn set_host(&'static self, host: usize) {
+        for slot in &self.slots {
+            slot.host.store(host, Ordering::Relaxed);
+        }
     }
 
     /// Esegue i task finché ce n'è almeno uno pronto: sempre il più urgente,
@@ -75,7 +102,7 @@ impl<const N: usize> Executor<N> {
             for off in 0..n {
                 let i = (cursor + off) % n;
                 let t = &tasks[i];
-                let runnable = t.fut.is_some() && (!t.started || self.ready[i].load(Ordering::Acquire));
+                let runnable = t.fut.is_some() && (!t.started || self.slots[i].ready.load(Ordering::Acquire));
                 if runnable && pick.is_none_or(|p| t.prio > tasks[p].prio) {
                     pick = Some(i);
                 }
@@ -84,7 +111,7 @@ impl<const N: usize> Executor<N> {
 
             // La bandierina si abbassa prima del poll: una sveglia che arriva
             // durante il poll (da un interrupt o dall'altro core) non va persa.
-            self.ready[i].store(false, Ordering::Release);
+            self.slots[i].ready.store(false, Ordering::Release);
             tasks[i].started = true;
             let waker = self.waker(i);
             let mut cx = Context::from_waker(&waker);
@@ -107,20 +134,23 @@ impl<const N: usize> Executor<N> {
     }
 
     fn waker(&'static self, index: usize) -> Waker {
-        let flag: &'static AtomicBool = &self.ready[index];
-        // SAFETY: il puntatore viene da un riferimento `'static` a un
-        // `AtomicBool`, quindi resta valido per qualunque clone del waker,
-        // anche se sopravvive ai task; le funzioni della vtable lo usano solo
-        // come `&AtomicBool`, che è `Sync`, e non possiedono nulla da liberare.
-        unsafe { Waker::from_raw(RawWaker::new(flag as *const AtomicBool as *const (), &VTABLE)) }
+        let slot: &'static Slot = &self.slots[index];
+        // SAFETY: il puntatore viene da un riferimento `'static` a uno `Slot`, quindi resta valido
+        // per qualunque clone del waker, anche se sopravvive ai task; le funzioni della vtable lo
+        // usano solo come `&Slot`, fatto di atomici, e non possiedono nulla da liberare.
+        unsafe { Waker::from_raw(RawWaker::new(slot as *const Slot as *const (), vtable::<H>())) }
     }
 }
 
-static VTABLE: RawWakerVTable = RawWakerVTable::new(|p| RawWaker::new(p, &VTABLE), wake_flag, wake_flag, |_| {});
+fn vtable<H: Host>() -> &'static RawWakerVTable {
+    const { &RawWakerVTable::new(|p| RawWaker::new(p, vtable::<H>()), wake::<H>, wake::<H>, |_| {}) }
+}
 
-unsafe fn wake_flag(p: *const ()) {
-    // SAFETY: `p` è il puntatore a un `AtomicBool` `'static` creato in `Executor::waker`.
-    unsafe { &*(p as *const AtomicBool) }.store(true, Ordering::Release);
+unsafe fn wake<H: Host>(p: *const ()) {
+    // SAFETY: `p` è il puntatore a uno `Slot` `'static` creato in `Executor::waker`.
+    let slot = unsafe { &*(p as *const Slot) };
+    slot.ready.store(true, Ordering::Release);
+    H::wake(slot.host.load(Ordering::Relaxed));
 }
 
 /// Cede il passo una volta: gli altri task pronti girano prima che questo riprenda.

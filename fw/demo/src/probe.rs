@@ -25,6 +25,11 @@ fn spin(n: u32) {
     }
 }
 
+/// Tiene occupata la CPU per un po'.
+pub fn busy(n: u32) {
+    spin(n);
+}
+
 #[esp_hal::ram]
 fn spin_ram(n: u32) {
     for i in 0..n {

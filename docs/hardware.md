@@ -47,6 +47,12 @@ confermati dalle risposte; batteria e D0-D3 del C6 no.
 - La CPU dichiara l'estensione **B** (`misa` = 0x40903127) ed esegue Zba, Zbb e Zcb: provate una per una. Le istruzioni T-Head
   (xtheadba, xtheadbb, xtheadmemidx) danno "illegal instruction". Vale per il chip v3.2 di questa scheda.
 - `Config::default()` di esp-hal lascia la CPU a 100 MHz: serve `CpuClock::max()` per i 400.
+- **Timer locale (CLINT)**: `mtime` va a 400 MHz, è lo stesso per i due core e si legge in 11 cicli; la sua interruzione è la linea 7 del
+  CLIC. Continua a contare dopo un reset.
+- **Systimer**: se si riprogramma un comparatore acceso (`work_en`) su un istante già passato, l'allarme si perde. Spegnerlo e
+  riaccenderlo attorno alla scrittura, come fa ESP-IDF, risolve (0 persi su 20.000).
+- **`mret` e `mcause`**: il livello d'interruzione si abbassa solo se in `mcause` è acceso il bit 31. Serve nella prima cornice di un task.
+- La CPU segnala se FPU (`mstatus.FS`), PIE (CSR 0x7F2) e cicli hardware (CSR 0x7F1) sono stati usati: vanno a 3 alla prima scrittura.
 - Letture e scritture in RAM interna costano 1 ciclo; usare subito il dato letto ne costa un altro.
 
 ## Driver pronti (`fw/bsp`)

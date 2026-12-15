@@ -1,5 +1,16 @@
 # Log delle sessioni
 
+## 2026-12-15 (kernel su due core)
+- Kernel preemptive su entrambi i core (`crates/rusty-kernel/src/sched.rs`, `fw/rt`), provato da `fw/kernel`. Cambio di contesto 1,6 us.
+  La demo grafica ci gira sopra a 60 quadri/s anche con la CPU satura. Scelte e limiti in `docs/adr/0004-kernel-su-due-core.md`.
+- Due trappole: il systimer perde gli allarmi già passati (ora si usa il timer locale dei core), e un task nuovo nasce con le interruzioni
+  mascherate se in `mcause` manca il bit 31. Dettagli in `docs/hardware.md`.
+- Difetto trovato e corretto alla fine: il panico da pila finita scriveva proprio sulla pila finita e sporcava gli altri task.
+- Il log ora passa da un task. Un filtro `grep` senza `-a` si ferma al primo byte binario della seriale e fa sembrare bloccata la scheda.
+- Latenza delle interruzioni: media buona, caso peggiore fuori obiettivo (fino a 13 us). Da capire prima dell'audio.
+- Deciso dall'utente: **niente giochi adesso**. Prossimo il configuratore di sistema (Wi-Fi, Bluetooth, luminosità, contrasto, lingua...).
+  L'agenda delle priorità va concordata insieme.
+
 ## 2026-12-15 (accelerazione: PPU vettoriale)
 - PPU riscritta con le istruzioni vettoriali del P4 e i cicli hardware: 5,0 ms a quadro la parallasse, 5,4 il Mode 7 (da 85 e 91).
   Restano liberi circa 11 ms su 17 a quadro. Scelte e limiti in `docs/adr/0003-ppu-vettoriale.md`, numeri in bench.md.

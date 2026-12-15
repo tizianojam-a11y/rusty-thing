@@ -1,0 +1,14 @@
+[package]
+name = "rusty-rt"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Il kernel di Rusty-thing sull'ESP32-P4: cambio di contesto, timer, due core."
+
+[dependencies]
+rusty-kernel = { path = "../../crates/rusty-kernel" }
+critical-section = "1.2"
+esp-hal = { version = "1.3.0", features = ["esp32p4", "log-04", "unstable"] }
+# Comparatori del systimer, che esp-hal non espone a basso livello. Stessa versione del PAC di esp-hal 1.3.0.
+esp32p4 = "0.5.0"
+static_cell = "2"

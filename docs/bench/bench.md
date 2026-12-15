@@ -22,5 +22,15 @@
 | 2026-12-15 | dopo 23631e7 | stabilità della demo | 86 letture su 86 a 60 quadri/s, 0 underrun del DSI, quadro più lento 5,7 ms | 90 s di registrazione, scene alternate |
 | 2026-12-15 | dopo 23631e7 | scene casuali identiche alla PPU di riferimento | 1000 su 1000 | eseguite sulla scheda, codice vettoriale |
 | 2026-12-15 | dopo 23631e7 | pila mai usata | core 0: 85 KB, core 1: 10 KB su 24 | dopo 90 s di demo con `probe` |
+| 2026-12-15 | dopo a79ea4f | kernel: cambio di contesto (yield, stesso core) | **1,60-1,62 us** (641-649 cicli; obiettivo < 2; era 2,6-2,7 col systimer) | ESP32-P4 v3.2 a 400 MHz, fw/kernel, release, 20.000 giri, log compreso tra i task |
+| 2026-12-15 | dopo a79ea4f | kernel: sveglia di un task sull'altro core | 1,84 us | metà di andata e ritorno, 10.000 giri |
+| 2026-12-15 | dopo a79ea4f | kernel: ritardo di un task a tempo su un core occupato | media 1,8 us, massimo 2,3 us | 2000 sveglie |
+| 2026-12-15 | dopo a79ea4f | latenza di un'interruzione, gestore registrato con esp-hal | media 1,27 us, **massimo da 4,8 a 13,2 us** (obiettivo < 1: non raggiunto) | 1000 richieste, più esecuzioni |
+| 2026-12-15 | dopo a79ea4f | latenza di un'interruzione, aggancio diretto al vettore | media 0,12 us, massimo da 3,2 a 7,4 us | come sopra |
+| 2026-12-15 | dopo a79ea4f | registri intatti sotto preemption | 775.000 controlli in 10 s, 0 errori; circa 1 milione di cambi nell'intera prova | 6 task + 2 disturbatori sui due core: interi, FPU, PIE, QACC, XACC, SAR, cicli hardware annidati |
+| 2026-12-15 | dopo a79ea4f | costo di lettura del tempo | `mtime` 11 cicli, systimer di esp-hal 202 | ciclo vuoto compreso (circa 4 cicli) |
+| 2026-12-15 | dopo a79ea4f | demo grafica sul kernel, con due task che occupano tutta la CPU libera | **60 quadri/s in 90 letture su 90** (esclusa la prima, all'avvio); PPU 4,9-5,0 ms parallasse, 5,4-5,6 Mode 7 | 95 s, fw/demo `--features probe` |
+| 2026-12-15 | dopo a79ea4f | regolarità del quadro (tempo tra due consegne) | 16.933-16.934 us in 88 letture su 90, 16.926-16.941 nelle altre 2 (obiettivo: scarto < 500 us) | come sopra |
+| 2026-12-15 | dopo a79ea4f | CPU lasciata libera dalla grafica | 67% del core 0, 71% del core 1 | come sopra, misurata dal kernel task per task; il touch usa il 2,3% |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

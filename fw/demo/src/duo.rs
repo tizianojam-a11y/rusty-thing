@@ -7,14 +7,14 @@
 //! CPU costerebbe 14 ms a frame (87 MB/s, docs/bench/bench.md).
 
 use core::{
-    hint::spin_loop,
     ptr::null_mut,
-    sync::atomic::{AtomicPtr, AtomicU32, Ordering},
+    sync::atomic::{AtomicPtr, AtomicU8, AtomicU32, Ordering},
 };
 use esp_hal::{
     Blocking,
     dma::{BurstSize, DmaDescriptor, DmaError, Mem2Mem, Mem2MemCapableChannel, Mem2MemEngine, SimpleMem2Mem},
 };
+use rusty_rt as rt;
 use rusty_ppu::{FrameStats, Scene, render_band};
 
 /// Righe per fascia: 16 KB di RAM interna per core a 1024 pixel di larghezza.
@@ -72,6 +72,8 @@ struct Job {
     /// Ultimo frame che il core 1 ha finito di toccare.
     finished: AtomicU32,
     dropped: AtomicU32,
+    /// Il task da svegliare a frame finito.
+    owner: AtomicU8,
 }
 
 static JOB: Job = Job {
@@ -83,6 +85,7 @@ static JOB: Job = Job {
     posted: AtomicU32::new(0),
     finished: AtomicU32::new(0),
     dropped: AtomicU32::new(0),
+    owner: AtomicU8::new(0),
 };
 
 /// Compone fasce finché ce ne sono.
@@ -126,14 +129,14 @@ pub fn enable_vectors() {
     unsafe { rusty_ppu::pie::enable() };
 }
 
-/// Ciclo del secondo core: aspetta un frame, aiuta, segnala.
+/// Ciclo del task che compone sul secondo core: aspetta un frame, aiuta, segnala.
 pub fn worker<E: Mem2MemEngine>(mut lane: Lane<E>) -> ! {
     enable_vectors();
     let mut seen = 0;
     loop {
         let posted = JOB.posted.load(Ordering::Acquire);
         if posted == seen {
-            spin_loop();
+            rt::park();
             continue;
         }
         seen = posted;
@@ -149,30 +152,35 @@ pub fn worker<E: Mem2MemEngine>(mut lane: Lane<E>) -> ! {
             )
         };
         JOB.dropped.store(stats.sprites_dropped, Ordering::Relaxed);
+        // Da qui scena e framebuffer possono sparire: il numero del task si legge prima.
+        let owner = JOB.owner.load(Ordering::Relaxed);
         JOB.finished.store(posted, Ordering::Release);
+        rt::Task::from_id(owner).unpark();
     }
 }
 
-/// Compone la scena in `fb`. Con `both` partecipa anche il secondo core, che deve essere dentro
+/// Compone la scena in `fb`. Con `helper` partecipa anche il secondo core: è il task che esegue
 /// [`worker`]. Solo il core 0 può chiamarla. Restituisce gli sprite scartati.
-pub fn render<E: Mem2MemEngine>(scene: &Scene, fb: &mut [u16], width: usize, lane: &mut Lane<E>, both: bool) -> u32 {
+pub fn render<E: Mem2MemEngine>(scene: &Scene, fb: &mut [u16], width: usize, lane: &mut Lane<E>, helper: Option<rt::Task>) -> u32 {
     assert!(width * BAND <= BAND_PIXELS && fb.len() % (width * BAND) == 0);
     let bands = (fb.len() / (width * BAND)) as u32;
     JOB.next.store(0, Ordering::Relaxed);
     let id = JOB.posted.load(Ordering::Relaxed).wrapping_add(1);
-    if both {
+    if let Some(helper) = helper {
         JOB.scene.store((scene as *const Scene).cast_mut().cast(), Ordering::Relaxed);
         JOB.fb.store(fb.as_mut_ptr(), Ordering::Relaxed);
         JOB.width.store(width as u32, Ordering::Relaxed);
         JOB.bands.store(bands, Ordering::Relaxed);
+        JOB.owner.store(rt::Task::current().id(), Ordering::Relaxed);
         JOB.posted.store(id, Ordering::Release);
+        helper.unpark();
     }
     // SAFETY: `fb` è preso in prestito per tutta la funzione e misura esattamente `bands` fasce;
     // l'altro core ne esce prima del `return`, per l'attesa qui sotto.
     let mut dropped = unsafe { work(scene, fb.as_mut_ptr(), width, bands, lane) }.sprites_dropped;
-    if both {
+    if helper.is_some() {
         while JOB.finished.load(Ordering::Acquire) != id {
-            spin_loop();
+            rt::park();
         }
         dropped += JOB.dropped.load(Ordering::Relaxed);
     }
