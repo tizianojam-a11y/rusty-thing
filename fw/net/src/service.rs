@@ -17,9 +17,13 @@ use rusty_hosted::{
 use rusty_kernel::channel::Channel;
 use rusty_rt as rt;
 
+/// Motivo 802.11 "me ne vado io": la disconnessione l'abbiamo chiesta noi.
+const LEFT: u32 = 8;
 pub const MAX_NETWORKS: usize = 32;
 /// Tentativi prima di dire che non si riesce a entrare: il primo fallisce spesso per caso.
 const ATTEMPTS: u32 = 3;
+/// Quanto si aspetta che il chip dica com'è andato un ingresso: lui ci mette al massimo pochi secondi.
+const JOIN_TIME: u64 = 12_000_000;
 /// Quanto si aspetta un indirizzo prima di segnalarlo.
 const ADDRESS_TIME: u64 = 15_000_000;
 
@@ -80,6 +84,8 @@ pub enum Failure {
     NotFound,
     /// La rete non ci vuole, o usa una protezione che non accettiamo.
     Refused,
+    /// Nessuna risposta, né buona né cattiva.
+    NoAnswer,
     /// Entrati, ma nessuno assegna un indirizzo.
     NoAddress,
 }
@@ -184,6 +190,8 @@ struct Service<'d> {
     /// Si è già stati in questa rete: da qui in poi si riprova per sempre.
     trusted: bool,
     retry: u64,
+    /// Entro quando il chip deve dire com'è andato l'ingresso in corso.
+    answer: u64,
     /// Entro quando deve arrivare un indirizzo.
     address: u64,
 }
@@ -198,12 +206,12 @@ pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut St
             Err(e) => rest(e),
         }
     };
-    let mut service = Service { wifi, ip: Ip::new(memory, mac), wanted: None, failures: 0, trusted: false, retry: u64::MAX, address: u64::MAX };
+    let mut service = Service { wifi, ip: Ip::new(memory, mac), wanted: None, failures: 0, trusted: false, retry: u64::MAX, answer: u64::MAX, address: u64::MAX };
     publish(|v| v.phase = Phase::Idle);
     loop {
         let Err(mut e) = service.step() else { continue };
         service.ip.set_up(false);
-        service.address = u64::MAX;
+        (service.address, service.answer) = (u64::MAX, u64::MAX);
         publish(|v| (v.phase, v.scanning) = (Phase::Starting, false));
         loop {
             rest(e);
@@ -240,13 +248,19 @@ impl Service<'_> {
         let next = self.ip.advance(&mut self.wifi.link.wire)?;
         self.watch_address();
         if rt::now() >= self.retry {
-            self.retry = u64::MAX;
             self.join()?;
         }
-        if read > 0 {
+        if rt::now() >= self.answer {
+            log::warn!("wifi: il chip non dice com'è andato l'ingresso");
+            self.answer = u64::MAX;
+            tolerate(self.wifi.leave())?;
+            self.fail(Failure::NoAnswer);
+        }
+        // Con un evento in coda non si dorme: nessun avviso del chip verrebbe a ricordarlo.
+        if read > 0 || self.wifi.has_events() {
             return Ok(());
         }
-        let deadline = next.min(self.retry).min(self.address);
+        let deadline = next.min(self.retry).min(self.answer).min(self.address);
         match self.wifi.link.wait_or(deadline, COMMANDS.recv()) {
             Some(Some(command)) => self.obey(command),
             _ => Ok(()),
@@ -270,7 +284,7 @@ impl Service<'_> {
                 self.join()?;
             }
             Command::Leave => {
-                (self.wanted, self.retry, self.address) = (None, u64::MAX, u64::MAX);
+                (self.wanted, self.retry, self.answer, self.address) = (None, u64::MAX, u64::MAX, u64::MAX);
                 self.ip.set_up(false);
                 tolerate(self.wifi.leave())?;
                 publish(|v| {
@@ -283,15 +297,22 @@ impl Service<'_> {
     }
 
     fn join(&mut self) -> Result<(), Error> {
-        if let Some(c) = &self.wanted
-            && !tolerate(self.wifi.join(c.name.get(), c.password.get()))?
-        {
-            self.fail(Failure::Refused);
+        self.retry = u64::MAX;
+        if let Some(c) = &self.wanted {
+            log::info!("wifi: ingresso, tentativo {}", self.failures + 1);
+            if tolerate(self.wifi.join(c.name.get(), c.password.get()))? {
+                self.answer = rt::now() + JOIN_TIME;
+            } else {
+                self.fail(Failure::Refused);
+            }
         }
         Ok(())
     }
 
     fn react(&mut self, event: Event) -> Result<(), Error> {
+        if event != Event::ScanDone {
+            log::info!("wifi: {event:?}");
+        }
         match event {
             Event::ScanDone => {
                 let mut found = heapless::Vec::<_, MAX_NETWORKS>::new();
@@ -304,15 +325,18 @@ impl Service<'_> {
                 publish(|v| (v.networks, v.scanning) = (found, false));
             }
             Event::Connected { .. } => {
-                self.failures = 0;
+                (self.failures, self.answer) = (0, u64::MAX);
                 self.address = rt::now() + ADDRESS_TIME;
                 self.ip.set_up(true);
             }
             Event::Disconnected { reason } => {
                 self.ip.set_up(false);
                 self.address = u64::MAX;
-                // Quando si cambia o si lascia una rete la disconnessione è voluta (motivo 8).
-                if self.wanted.is_some() && reason != 8 {
+                // Se un tentativo è in corso o in programma, siamo noi ad aver lasciato la rete di prima:
+                // la risposta a quel tentativo deve ancora arrivare, e la sua scadenza resta.
+                let ours = reason == LEFT && (self.answer != u64::MAX || self.retry != u64::MAX);
+                if self.wanted.is_some() && !ours {
+                    self.answer = u64::MAX;
                     self.fail(Failure::from_reason(reason));
                 }
             }
@@ -348,6 +372,7 @@ impl Service<'_> {
             None => return,
         };
         if view(|v| v.phase != phase) {
+            log::info!("wifi: {}", if matches!(phase, Phase::Online { .. }) { "indirizzo ricevuto" } else { "nessun indirizzo" });
             publish(|v| v.phase = phase);
         }
     }

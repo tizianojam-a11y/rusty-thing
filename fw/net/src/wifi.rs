@@ -51,6 +51,11 @@ impl<'d> Wifi<'d> {
         self.events.pop_front()
     }
 
+    /// Ci sono eventi da leggere: possono arrivare anche insieme alla risposta a un comando.
+    pub fn has_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
     /// La versione del firmware del chip.
     pub fn version(&mut self) -> Result<[u32; 3], Error> {
         self.call(command::VERSION, ANSWER_TIME, |_| (), wifi::version)

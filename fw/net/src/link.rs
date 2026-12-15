@@ -39,6 +39,10 @@ const OPEN_DATA_PATH: u8 = 1;
 const SLOW_DOWN: u32 = 1 << 7;
 const SPEED_UP: u32 = 1 << 6;
 
+/// Quanto si dorme al massimo senza controllare: l'avviso del chip è un fronte, e uno perso non torna.
+/// Un controllo costa 40 us.
+const PATIENCE: u64 = 200_000;
+
 const TOKEN_MASK: u32 = 0xFFF;
 const LENGTH_MASK: u32 = 0xF_FFFF;
 
@@ -101,6 +105,8 @@ pub struct Traffic {
     pub bytes_out: u64,
     /// Volte in cui si è aspettato un buffer libero del chip.
     pub waits: u32,
+    /// Dati trovati allo scadere di [`PATIENCE`] senza che il chip avesse chiamato: deve restare 0.
+    pub missed: u32,
 }
 
 /// Il filo: ciò che serve per spedire. Sta a parte perché si possa rispondere a una cornice mentre
@@ -122,6 +128,10 @@ pub struct Link<'d> {
     buffers: &'static mut Buffers,
     /// Byte letti, dall'inizio.
     received: u32,
+    /// L'ultima lettura non ha trovato né dati né avvisi: si può dormire.
+    quiet: bool,
+    /// L'ultima attesa è finita per [`PATIENCE`].
+    overslept: bool,
 }
 
 impl<'d> Link<'d> {
@@ -129,7 +139,7 @@ impl<'d> Link<'d> {
     pub fn new(slot: Slot<'d, 1, Async>, buffers: &'static mut Buffers) -> Self {
         let card = SdioCard::new_uninit(slot, Pause);
         let wire = Wire { card, chip: Chip::default(), sent: 0, free: 0, slow: false, traffic: Traffic::default() };
-        Self { wire, buffers, received: 0 }
+        Self { wire, buffers, received: 0, quiet: false, overslept: false }
     }
 
     /// Riavvia il chip radio e apre il collegamento, anche dopo un guasto. `reset` alto = acceso.
@@ -204,9 +214,14 @@ impl<'d> Link<'d> {
         let (mut event, mut other) = (pin!(self.wire.card.wait_for_event()), pin!(other));
         let either = poll_fn(|cx| match other.as_mut().poll(cx) {
             Poll::Ready(t) => Poll::Ready(Some(t)),
+            // Un avviso cancellato insieme a uno nuovo si perde: si rilegge finché non c'è più nulla.
+            Poll::Pending if !self.quiet => Poll::Ready(None),
             Poll::Pending => event.as_mut().poll(cx).map(|_| None),
         });
-        rt::block_on_until(either, deadline)
+        let check = rt::now() + PATIENCE;
+        let r = rt::block_on_until(either, deadline.min(check));
+        self.overslept = r.is_none() && check < deadline;
+        if r.is_none() && check < deadline { Some(None) } else { r }
     }
 
     /// Legge tutto ciò che il chip ha pronto e passa le cornici a `each`, col filo per rispondere.
@@ -220,6 +235,12 @@ impl<'d> Link<'d> {
         if length == u32::MAX {
             return Err(Error::Bus(MmcError::Io));
         }
+        let len = (length.wrapping_sub(self.received) & LENGTH_MASK) as usize;
+        self.quiet = pending == 0 && len == 0;
+        if core::mem::take(&mut self.overslept) && !self.quiet {
+            wire.traffic.missed += 1;
+            log::warn!("chip radio: avviso perso, {} finora", wire.traffic.missed);
+        }
         if pending != 0 {
             // Prima di leggere i dati: un pacchetto che arriva nel mezzo richiede di nuovo.
             let clear = Aligned::<A4, _>(pending.to_le_bytes());
@@ -232,7 +253,6 @@ impl<'d> Link<'d> {
             wire.slow = false;
         }
         // Quanto leggere lo dice il conteggio, non il bit "pacchetto nuovo" (il 23).
-        let len = (length.wrapping_sub(self.received) & LENGTH_MASK) as usize;
         if len == 0 {
             return Ok(0);
         }

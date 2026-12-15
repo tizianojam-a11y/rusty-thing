@@ -1,5 +1,12 @@
 # Log delle sessioni
 
+## 2026-12-15 (ingresso in rete che non finisce)
+- Primo ingresso con una rete vera: la schermata resta su "connessione" e il task della rete dorme per sempre. Causa esatta **non dimostrata**:
+  il firmware di allora non annotava gli eventi. Trovati e chiusi i modi in cui poteva succedere: evento rimasto in coda mentre il task
+  si addormenta, avviso del chip (un fronte) perso, nessuna scadenza sulla risposta all'ingresso (ora 12 s), motivo 8 preso sempre per voluto.
+- Il log ora dice ogni passo dell'ingresso, senza nomi di rete né password, e conta gli avvisi persi. Provato con una rete inesistente:
+  tre tentativi, tre risposte, nessun avviso perso. **Da riprovare con la rete dell'utente.**
+
 ## 2026-12-15 (interfaccia e sistema)
 - `fw/system`: il primo firmware che unisce schermo, touch e rete. Parte sulla scheda, cerca le reti e le mostra; si disegna solo ciò che
   cambia e a schermo fermo i core dormono. Il touch ora sveglia il sistema da solo (piedino INT), non si legge più a vuoto.

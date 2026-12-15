@@ -107,7 +107,7 @@ fn refresh(screen: &mut WifiScreen) {
                 reason: match why {
                     service::Failure::WrongPassword => Failure::WrongPassword,
                     service::Failure::NotFound => Failure::NotFound,
-                    service::Failure::NoAddress => Failure::NoAnswer,
+                    service::Failure::NoAnswer | service::Failure::NoAddress => Failure::NoAnswer,
                     service::Failure::Refused => Failure::Other,
                 },
             },
