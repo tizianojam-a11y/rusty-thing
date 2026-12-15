@@ -7,6 +7,9 @@
 
 use core::mem::MaybeUninit;
 
+#[cfg(all(target_arch = "riscv32", feature = "esp32p4"))]
+use crate::pie::compose;
+
 use crate::{Layer, MapEntry, Rgb565, TILE, TILE_BYTES, Tileset};
 
 /// Colore che nei tile convertiti vuol dire "trasparente" (magenta puro). Se la tavolozza lo
@@ -76,14 +79,14 @@ impl<'a> DirectTiles<'a> {
     }
 }
 
-/// I puntatori ai tile di un layer su una riga. Stanno a parte da [`TileRun`] perché non si
-/// inizializzano: azzerare 4 KB a fascia costava 0,9 ms a frame. Validi i primi `n` di `prepare`, più uno.
+/// I puntatori ai tile di un layer su una fila. Non si inizializzano in blocco: azzerare 4 KB a
+/// fascia costava 0,9 ms a frame.
 pub(crate) type TilePtrs = [MaybeUninit<*const DirectTile>; MAX_BLOCKS + 1];
 
-/// Cosa si sa dei tile di un layer che toccano una riga di schermo. Vale per tutte le righe della stessa fila
-/// di tile, quindi di solito si prepara una volta ogni otto righe.
-pub(crate) struct TileRun {
-    key: (usize, usize),
+/// Cosa si sa di una fila di tile che attraversa lo schermo. Nelle maschere il bit `r` è la riga
+/// `r` dei tile.
+#[derive(Clone, Copy)]
+struct TileRun {
     /// Righe in cui tutti i tile sono opachi.
     opaque: u8,
     /// Intervallo di tile con qualcosa da disegnare, `first >= last` se nessuno.
@@ -94,94 +97,107 @@ pub(crate) struct TileRun {
 }
 
 impl TileRun {
-    pub(crate) const NEW: Self = Self {
-        key: (usize::MAX, 0),
-        opaque: 0,
-        first: 0,
-        last: 0,
-        has_flips: false,
-        has_prio: false,
-    };
+    const NONE: Self = Self { opaque: 0, first: 0, last: 0, has_flips: false, has_prio: false };
 
-    fn prepare(&mut self, tiles: &mut TilePtrs, direct: &DirectTiles, map_row: &[MapEntry], key: (usize, usize), n: usize) {
-        if self.key == key {
-            return;
-        }
-        (self.key, self.opaque, self.first, self.last) = (key, 0xFF, n, 0);
-        (self.has_flips, self.has_prio) = (false, false);
+    fn scan(ptrs: &mut TilePtrs, direct: &DirectTiles, map_row: &[MapEntry], mut tx: usize, n: usize) -> Self {
+        let mut run = Self { opaque: 0xFF, first: n, ..Self::NONE };
         if n <= MAX_BLOCKS {
-            tiles[n].write(&raw const TRANSPARENT);
+            ptrs[n].write(&raw const TRANSPARENT);
         }
-        let mut tx = key.1;
-        for (i, slot) in tiles[..n].iter_mut().enumerate() {
+        for (i, slot) in ptrs[..n].iter_mut().enumerate() {
             let slot = slot.write(&raw const TRANSPARENT);
             let entry = map_row[tx];
             tx += 1;
             if tx == map_row.len() {
                 tx = 0;
             }
-            if entry.0 > 0x0FFF {
-                // Priorità e tile specchiati sono rari: li disegna il percorso normale.
-                self.has_prio |= entry.prio();
-                self.has_flips |= !entry.prio() && (entry.flip_x() || entry.flip_y());
-                if entry.prio() || entry.flip_x() || entry.flip_y() {
-                    self.opaque = 0;
-                    continue;
-                }
+            // Priorità e tile specchiati sono rari: li disegna il percorso normale.
+            if entry.0 > 0x0FFF && (entry.prio() || entry.flip_x() || entry.flip_y()) {
+                run.has_prio |= entry.prio();
+                run.has_flips |= !entry.prio();
+                run.opaque = 0;
+                continue;
             }
             let mut tile = entry.tile();
             if tile >= direct.tiles.len() {
                 tile %= direct.tiles.len();
             }
             let info = direct.info[tile];
-            self.opaque &= info.opaque;
+            run.opaque &= info.opaque;
             if info.empty != 0xFF {
                 *slot = &direct.tiles[tile];
-                self.first = self.first.min(i);
-                self.last = i + 1;
+                run.first = run.first.min(i);
+                run.last = i + 1;
             }
         }
+        run
     }
 }
 
-/// Cosa resta da fare dopo il percorso veloce.
-pub(crate) struct Outcome {
-    pub has_prio: bool,
-    pub has_flips: bool,
+/// Un layer di tile pronto per le [`BAND`] righe di una fascia, che toccano al massimo due file di
+/// tile. Nelle maschere pubbliche il bit `l` è la riga `l` della fascia.
+pub(crate) struct Strip<'p> {
+    ptrs: &'p [TilePtrs; 2],
+    runs: [TileRun; 2],
+    /// Riga dentro il tile della prima riga della fascia.
+    in_y: usize,
+    skip: usize,
+    pub opaque: u8,
+    pub prio: u8,
+    pub flips: u8,
 }
 
-/// `true` se il percorso veloce sa disegnare questo layer su righe come `row`.
-pub(crate) fn usable(layer: &Layer, row: &[u16]) -> bool {
-    layer.affine.is_none()
-        && !layer.tiles.direct.tiles.is_empty()
-        && layer.map_w > 0
-        && layer.map_h > 0
-        && row.len() % TILE == 0
-        && row.len() <= MAX_BLOCKS * TILE
-        && row.as_ptr() as usize % 16 == 0
-}
+impl<'p> Strip<'p> {
+    /// Prepara il layer per le righe da `y` in poi. `layer` e `w` devono essere adatti ([`usable`]).
+    pub(crate) fn new(layer: &Layer, ptrs: &'p mut [TilePtrs; 2], w: usize, y: i32) -> Self {
+        let sy = wrap(y + layer.scroll_y, layer.map_h * TILE);
+        let sx = wrap(layer.scroll_x, layer.map_w * TILE);
+        let (ty, in_y, skip) = (sy / TILE, sy % TILE, sx % TILE);
+        // Con lo scroll a metà tile la riga tocca un tile in più.
+        let n = w / TILE + (skip != 0) as usize;
+        let mut runs = [TileRun::NONE; 2];
+        for (k, (run, ptrs)) in runs.iter_mut().zip(ptrs.iter_mut()).enumerate() {
+            if k == 1 && in_y == 0 {
+                break;
+            }
+            let ty = if ty + k == layer.map_h { 0 } else { ty + k };
+            *run = TileRun::scan(ptrs, &layer.tiles.direct, &layer.map[ty * layer.map_w..][..layer.map_w], sx / TILE, n);
+        }
+        // Le righe della fascia: prima quelle della fila 0 da `in_y` in poi, dopo quelle della 1.
+        let lines = |a: u8, b: u8| a >> in_y | ((b as u32) << (TILE - in_y)) as u8;
+        let all = |b: bool| if b { 0xFF } else { 0 };
+        Self {
+            ptrs,
+            in_y,
+            skip,
+            opaque: lines(runs[0].opaque, runs[1].opaque),
+            prio: lines(all(runs[0].has_prio), all(runs[1].has_prio)),
+            flips: lines(all(runs[0].has_flips), all(runs[1].has_flips)),
+            runs,
+        }
+    }
 
-/// Cosa si sa di una riga del layer prima di disegnarla.
-pub(crate) struct Look {
-    /// Copre tutta la riga: quello che sta sotto non si vede.
-    pub covers: bool,
-    pub has_prio: bool,
-}
-
-pub(crate) fn look(layer: &Layer, run: &mut TileRun, tiles: &mut TilePtrs, w: usize, y: i32) -> Look {
-    let (in_y, _) = locate(layer, run, tiles, w, y);
-    Look { covers: run.opaque >> in_y & 1 == 1, has_prio: run.has_prio }
-}
-
-/// Prepara l'elenco dei tile. Restituisce la riga dentro il tile e i pixel da saltare a sinistra.
-fn locate(layer: &Layer, run: &mut TileRun, tiles: &mut TilePtrs, w: usize, y: i32) -> (usize, usize) {
-    let sy = wrap(y + layer.scroll_y, layer.map_h * TILE);
-    let sx = wrap(layer.scroll_x, layer.map_w * TILE);
-    let map_row = &layer.map[sy / TILE * layer.map_w..][..layer.map_w];
-    // Con lo scroll a metà tile la riga tocca un tile in più.
-    let n = w / TILE + (sx % TILE != 0) as usize;
-    run.prepare(tiles, &layer.tiles.direct, map_row, (sy / TILE, sx / TILE), n);
-    (sy % TILE, sx % TILE)
+    /// Disegna la riga `line` della fascia, tranne i tile con priorità o specchiati.
+    pub(crate) fn draw(&self, row: &mut [u16], line: usize) {
+        let k = (self.in_y + line) / TILE;
+        let run = &self.runs[k];
+        if run.first >= run.last {
+            return;
+        }
+        // Con `skip` il blocco `i` prende pixel dai tile `i` e `i + 1`.
+        let from = run.first.saturating_sub((self.skip > 0) as usize);
+        let to = run.last.min(row.len() / TILE);
+        if from >= to {
+            return;
+        }
+        let dst = &mut row.as_chunks_mut::<TILE>().0[from..to];
+        let src = &self.ptrs[k][from..to + 1];
+        // SAFETY: `scan` ha scritto le prime `blocks + 1` voci, e `to <= blocks`.
+        let src = unsafe { core::slice::from_raw_parts(src.as_ptr().cast::<*const DirectTile>(), src.len()) };
+        // SAFETY: ogni puntatore viene dai tile del layer, vivo quanto la scena, o da
+        // `TRANSPARENT`; gli indici sono minori di 8; `usable` ha verificato l'allineamento.
+        unsafe { compose(dst, src, (self.in_y + line) % TILE, self.skip, self.opaque >> line & 1 == 1) };
+    }
 }
 
 /// Resto positivo, senza divisione quando il lato è una potenza di due.
@@ -190,29 +206,59 @@ fn wrap(v: i32, side: usize) -> usize {
     if side.is_power_of_two() { v as usize & (side - 1) } else { v.rem_euclid(side as i32) as usize }
 }
 
-/// Disegna una riga del layer, tranne i tile con priorità o specchiati.
-pub(crate) fn draw(layer: &Layer, run: &mut TileRun, tiles: &mut TilePtrs, row: &mut [u16], y: i32) -> Outcome {
-    let blocks = row.len() / TILE;
-    let (in_y, skip) = locate(layer, run, tiles, row.len(), y);
-    let (mut from, mut to) = (run.first, run.last.min(blocks));
-    if skip > 0 {
-        // Il blocco `i` prende pixel dai tile `i` e `i + 1`.
-        from = from.saturating_sub(1);
+/// `true` se il percorso veloce sa disegnare questo layer su righe come `row`.
+#[inline]
+pub(crate) fn usable(layer: &Layer, row: &[u16]) -> bool {
+    layer.affine.is_none() && layer.map_w > 0 && layer.map_h > 0 && row_fits(&layer.tiles.direct, row)
+}
+
+/// `true` se la riga è adatta al percorso veloce e i tile sono convertiti.
+#[inline]
+pub(crate) fn row_fits(tiles: &DirectTiles, row: &[u16]) -> bool {
+    !tiles.tiles.is_empty() && row.len() % TILE == 0 && row.len() <= MAX_BLOCKS * TILE && row.as_ptr() as usize % 16 == 0
+}
+
+/// Uno sprite (o una sua fila di tile) pronto da disegnare su più righe.
+pub(crate) struct SpriteRow {
+    src: [*const DirectTile; 5],
+    base: usize,
+    block: usize,
+    blocks: usize,
+    skip: usize,
+}
+
+impl SpriteRow {
+    /// `across` tile affiancati (1 o 2) a partire da `first`, con il bordo sinistro in `x`, su una
+    /// riga larga `w`. `None` se è tutto fuori.
+    #[inline]
+    pub(crate) fn new(tiles: &DirectTiles, first: usize, across: usize, x: i32, w: usize) -> Option<Self> {
+        let (block, shift) = (x >> 3, (x & 7) as usize);
+        // Fuori griglia lo sprite tocca un blocco in più: comincia a metà del tile vuoto a sinistra.
+        let (base, blocks, skip) = if shift == 0 { (1, across as i32, 0) } else { (0, across as i32 + 1, TILE - shift) };
+        let (from, to) = ((-block).max(0), blocks.min((w / TILE) as i32 - block));
+        if from >= to {
+            return None;
+        }
+        let mut src: [*const DirectTile; 5] = [&raw const TRANSPARENT; 5];
+        for (k, slot) in src[1..].iter_mut().take(across).enumerate() {
+            let mut t = first + k;
+            if t >= tiles.tiles.len() {
+                t %= tiles.tiles.len();
+            }
+            *slot = &tiles.tiles[t];
+        }
+        Some(Self { src, base: base + from as usize, block: (block + from) as usize, blocks: (to - from) as usize, skip })
     }
-    to = to.max(from);
-    if run.first < run.last && from < to {
-        let opaque = run.opaque >> in_y & 1 == 1;
-        let dst = row[from * TILE..to * TILE].as_chunks_mut::<TILE>().0;
-        // Un puntatore in più del numero di blocchi: con `skip` zero l'ultimo non viene usato, ma
-        // può essere letto, e punta comunque a un tile valido.
-        let src = &tiles[from..to + 1];
-        // SAFETY: `to <= blocks`, e `prepare` ha scritto almeno le prime `blocks + 1` voci.
-        let src = unsafe { core::slice::from_raw_parts(src.as_ptr().cast::<*const DirectTile>(), src.len()) };
-        // SAFETY: ogni puntatore viene da `direct.tiles`, vivo quanto `layer`, o da `TRANSPARENT`;
-        // `in_y` e `skip` sono minori di 8; `usable` ha verificato l'allineamento di `row`.
-        unsafe { compose(dst, src, in_y, skip, opaque) };
+
+    /// `row` deve aver superato [`row_fits`] ed essere larga quanto il `w` dato a `new`.
+    #[inline]
+    pub(crate) fn draw(&self, in_y: usize, row: &mut [u16]) {
+        let dst = &mut row.as_chunks_mut::<TILE>().0[self.block..self.block + self.blocks];
+        let src = &self.src[self.base..self.base + self.blocks + 1];
+        // SAFETY: puntatori a tile vivi quanto la scena o a `TRANSPARENT`; `src` ha un elemento più
+        // di `dst`; `in_y` e `skip` sono minori di 8; l'allineamento è garantito da `row_fits`.
+        unsafe { compose(dst, src, in_y, self.skip, false) };
     }
-    Outcome { has_prio: run.has_prio, has_flips: run.has_flips }
 }
 
 /// Sovrappone a `dst` la riga `in_y` dei tile `src`, spostata di `skip` pixel verso sinistra.
@@ -220,6 +266,7 @@ pub(crate) fn draw(layer: &Layer, run: &mut TileRun, tiles: &mut TilePtrs, row: 
 /// # Safety
 /// `src.len() == dst.len() + 1`, puntatori validi, `in_y < 8`, `skip < 8`, `dst` allineato a 16.
 /// Con `opaque` nessun pixel usato può essere trasparente.
+#[cfg(not(all(target_arch = "riscv32", feature = "esp32p4")))]
 unsafe fn compose(dst: &mut [[u16; TILE]], src: &[*const DirectTile], in_y: usize, skip: usize, opaque: bool) {
     for (i, d) in dst.iter_mut().enumerate() {
         // SAFETY: garantito da chi chiama.

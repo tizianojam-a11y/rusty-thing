@@ -116,7 +116,7 @@ pub fn affine(scene: &rusty_ppu::Scene, buf: &mut [u16], w: usize) {
         ("2 px", FP_ONE * 2, 0), ("8 px", FP_ONE * 8, 0), ("8 px verticale", 0, FP_ONE * 8)] {
         let lines = [AffineLine { u0: 100 * FP_ONE, v0: 100 * FP_ONE, du, dv }; 8];
         let mut layers = [None; rusty_ppu::MAX_LAYERS];
-        layers[0] = scene.layers[0].map(|mut l| { l.affine = Some(Affine { lines: &lines, y0: 0, wrap: true }); l });
+        layers[0] = scene.layers[0].map(|mut l| { let plane = l.affine.and_then(|a| a.plane); l.affine = Some(Affine { lines: &lines, y0: 0, wrap: true, plane }); l });
         let s = rusty_ppu::Scene { palette: scene.palette, backdrop: 0, layers, sprites: &[], sprite_tiles: scene.sprite_tiles };
         let px = (w * 8) as u32;
         let (c1, _) = timed(|| { rusty_ppu::render_band(&s, &mut buf[..w * 8], w, 0); });

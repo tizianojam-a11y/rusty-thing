@@ -1,5 +1,13 @@
 # Log delle sessioni
 
+## 2026-12-15 (accelerazione: PPU vettoriale)
+- PPU riscritta con le istruzioni vettoriali del P4 e i cicli hardware: 5,0 ms a quadro la parallasse, 5,4 il Mode 7 (da 85 e 91).
+  Restano liberi circa 11 ms su 17 a quadro. Scelte e limiti in `docs/adr/0003-ppu-vettoriale.md`, numeri in bench.md.
+- Le codifiche delle istruzioni cambiano dalla revisione 3.0 del chip: quasi tutto il codice PIE in rete è per le versioni prima.
+- Touch confermato dall'utente ("funziona perfetto"). Luminosità verificata solo leggendo il piedino.
+- Sorveglianza hardware dello stack spenta (rallenta tutto): al suo posto `rusty_bsp::stack`, che ha senso guardare a ogni modifica.
+- Prossimo: kernel su due core (tempo di cambio task), poi Paratrooper RT. Con l'utente: cassa, microSD.
+
 ## 2026-12-15 (PPU sul pannello vero: 60 quadri/s)
 - Le scene del simulatore girano sulla scheda a 60 quadri/s (da 12 e 11). Cosa ha contato, in ordine: watchpoint dello stack di esp-hal
   spento, cicli interni riscritti, copia in PSRAM affidata al DMA, Zba/Zbb accese, niente conversioni a 64 bit. Numeri in bench.md.

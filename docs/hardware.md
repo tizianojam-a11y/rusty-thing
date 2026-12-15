@@ -52,4 +52,5 @@ confermati dalle risposte; batteria e D0-D3 del C6 no.
 ## Driver pronti (`fw/bsp`)
 
 - Luminosità: PWM 20 kHz su GPIO23 generato dall'RMT. Verificata leggendo il piedino, non ancora a occhio.
-- Touch: il GT911 risponde e si legge senza errori. **Coordinate non ancora provate con un dito**: la scala 1085 -> 1024 è da verificare.
+- Touch: il GT911 risponde e si legge senza errori. Provato dall'utente col dito: funziona. La scala 1085 -> 1024 ai bordi non è stata misurata.
+- Istruzioni vettoriali PIE: si accendono per core (CSR 0x7F2), i cicli hardware con 0x7F1. Servono le codifiche xespv 2.2.

@@ -22,7 +22,7 @@ use esp_hal::{
     time::Instant,
 };
 use log::info;
-use rusty_bsp::{backlight::Backlight, diag, gt911::Gt911, panel, usb_log};
+use rusty_bsp::{backlight::Backlight, diag, gt911::Gt911, panel, stack::Watermark, usb_log};
 use rusty_demo::{Demo, SceneKind};
 use rusty_hal::{Display, Touch};
 use static_cell::ConstStaticCell;
@@ -35,7 +35,8 @@ const BRIGHTNESS: u8 = 80;
 
 static MEM0: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new());
 static MEM1: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new());
-static STACK1: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new());
+/// La PPU tiene sulla pila circa 10 KB di elenchi per fascia.
+static STACK1: ConstStaticCell<Stack<{ 24 * 1024 }>> = ConstStaticCell::new(Stack::new());
 
 /// Media in microsecondi della composizione di `n` frame.
 fn bench(demo: &mut Demo, kind: SceneKind, n: u32, mut draw: impl FnMut(&Demo)) -> u32 {
@@ -53,9 +54,10 @@ fn bench(demo: &mut Demo, kind: SceneKind, n: u32, mut draw: impl FnMut(&Demo)) 
 fn main() -> ! {
     let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
     usb_log::init(p.USB_DEVICE, p.GPIO25, p.GPIO24);
-    esp_alloc::heap_allocator!(size: 128 * 1024);
+    esp_alloc::heap_allocator!(size: 208 * 1024);
     info!("rusty-thing  |  ESP32-P4 a {} MHz  |  PPU sul pannello", esp_hal::clock::cpu_clock().as_mhz());
 
+    duo::enable_vectors();
     let mut light = Backlight::new(p.RMT, p.RMT_CH0, p.GPIO23);
     let (mut panel, _psram) = panel::init(p.MIPI_DSI, p.VDMA_CH0, p.PSRAM, p.GPIO0);
     let mut touch = match Gt911::new(p.I2C0, p.GPIO7, p.GPIO8, p.GPIO21, p.GPIO22) {
@@ -79,9 +81,13 @@ fn main() -> ! {
         probe::cpu();
         probe::run(lane0.scratch(), panel.back_buffer());
     }
+    let stack1 = STACK1.take();
+    // SAFETY: memoria statica, e il secondo core parte solo più sotto.
+    let free1 = unsafe { Watermark::paint(stack1.bottom(), stack1.len() / 4) };
+    let free0 = Watermark::paint_main();
     let mut cpu = CpuControl::new(p.CPU_CTRL);
     let _core1 = cpu
-        .start_app_core(STACK1.take(), move || duo::worker(lane1))
+        .start_app_core(stack1, move || duo::worker(lane1))
         .expect("secondo core già avviato");
 
     let (w, h) = panel.size();
@@ -116,6 +122,25 @@ fn main() -> ! {
         }
         info!("controllo {}: {wrong} pixel sbagliati nel framebuffer", kind.name());
         info!("bench {}: diretta {direct} us, fasce 1 core {one} us, fasce 2 core {two} us", kind.name());
+    }
+
+    #[cfg(feature = "probe")]
+    {
+        // Il carico massimo che la PPU accetta: otto layer a tutto schermo, nessuno opaco, più gli sprite.
+        demo.update(SceneKind::Parallax, 0, None);
+        let mut scene = demo.scene();
+        let sky = scene.layers[2];
+        for (i, slot) in scene.layers.iter_mut().enumerate() {
+            *slot = sky.map(|mut l| {
+                (l.scroll_x, l.scroll_y) = (i as i32 * 13, i as i32 * 29);
+                l
+            });
+        }
+        let t = Instant::now();
+        for _ in 0..10 {
+            duo::render(&scene, panel.back_buffer(), w, &mut lane0, true);
+        }
+        info!("carico massimo, 8 layer pieni + 200 sprite: {} us a quadro", t.elapsed().as_micros() / 10);
     }
 
     let mut kind = SceneKind::Parallax;
@@ -174,6 +199,7 @@ fn main() -> ! {
             (frames, ppu_us, ppu_max, dropped) = (0, 0, 0, 0);
             if seconds % 10 == 1 {
                 diag::log_status("video");
+                info!("pila mai usata: core 0 {} byte, core 1 {} byte", free0.free(), free1.free());
             }
             // Si cambia scena solo se nessuno sta giocando.
             idle = if touched { 0 } else { idle + 1 };

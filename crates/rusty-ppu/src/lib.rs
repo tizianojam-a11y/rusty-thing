@@ -14,18 +14,24 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 
 pub mod direct;
+#[cfg(any(test, feature = "esp32p4"))]
+pub mod pie;
 #[cfg(any(test, feature = "selftest"))]
 mod reference;
 #[cfg(any(test, feature = "selftest"))]
 pub mod selftest;
 
+mod plane;
+
 pub use direct::{DirectTile, DirectTiles, TileInfo};
+pub use plane::{PlaneInfo, PlaneTiles};
 use core::mem::MaybeUninit;
-use direct::{TilePtrs, TileRun};
 
 pub const TILE: usize = 8;
 pub const TILE_BYTES: usize = TILE * TILE;
 pub const MAX_LAYERS: usize = 8;
+/// Larghezza massima, in pixel, delle righe che possono usare i percorsi veloci.
+pub const MAX_ROW: usize = direct::MAX_BLOCKS * TILE;
 pub const MAX_SPRITES: usize = 512;
 /// Limite di sprite per scanline (come i 32 del SNES, ma più generoso).
 pub const SPRITES_PER_LINE: usize = 64;
@@ -179,6 +185,8 @@ pub struct Affine<'a> {
     pub y0: i32,
     /// `true`: la mappa si ripete all'infinito. `false`: fuori dalla mappa è trasparente.
     pub wrap: bool,
+    /// Mappa e tile di *questo* layer convertiti, se l'app vuole il percorso veloce. Vale con `wrap`.
+    pub plane: Option<PlaneTiles<'a>>,
 }
 
 /// Un layer di tile: tilemap `w×h` tile, scroll con wrap. Con `affine`
@@ -267,87 +275,139 @@ pub fn render(scene: &Scene, fb: &mut [u16], w: usize, h: usize) -> FrameStats {
 /// schermo. Non tocca altro stato: due core possono comporre insieme fasce diverse.
 pub fn render_band(scene: &Scene, rows: &mut [u16], w: usize, y0: usize) -> FrameStats {
     let mut stats = FrameStats::default();
-    // Gli sprite che toccano la fascia si scelgono una volta, non a ogni riga.
-    let (top, bottom) = (y0 as i32, (y0 + rows.len() / w) as i32);
-    let mut active = [0u16; MAX_SPRITES];
-    let mut n = 0;
-    for (i, s) in scene.sprites.iter().take(MAX_SPRITES).enumerate() {
-        let y = s.y as i32;
-        if s.visible() && y < bottom && y + s.px() > top {
-            active[n] = i as u16;
-            n += 1;
-        }
+    if w == 0 {
+        return stats;
     }
-    let mut runs = [const { TileRun::NEW }; MAX_LAYERS];
-    let mut ptrs = [const { [MaybeUninit::uninit(); direct::MAX_BLOCKS + 1] }; MAX_LAYERS];
-    for (i, row) in rows.chunks_exact_mut(w).enumerate() {
-        render_line(scene, row, y0 as i32 + i as i32, &active[..n], &mut runs, &mut ptrs, &mut stats);
-        stats.lines += 1;
+    for (i, rows) in rows.chunks_mut(w * STRIP).enumerate() {
+        render_strip(scene, rows, w, (y0 + i * STRIP) as i32, &mut stats);
     }
     stats
 }
 
-/// Compone una sola scanline. Ordine: backdrop, layer prio 0 (dal fondo),
-/// sprite normali, layer prio 1, sprite prio.
-///
-/// `active` elenca, in ordine OAM, gli sprite visibili che possono toccare questa riga.
-fn render_line(
-    scene: &Scene,
-    row: &mut [u16],
-    y: i32,
-    active: &[u16],
-    runs: &mut [TileRun; MAX_LAYERS],
-    ptrs: &mut [TilePtrs; MAX_LAYERS],
-    stats: &mut FrameStats,
-) {
-    let visible = |l: &&Layer| l.enabled && l.rows.0 <= y && y < l.rows.1;
+/// Righe composte insieme: quanto un tile, così ogni layer tocca al massimo due file di tile.
+const STRIP: usize = TILE;
 
-    // Il primo layer, dal davanti, che copre tutta la riga: da lì in giù non serve comporre nulla,
-    // tranne i tile con priorità, che passano comunque davanti.
-    let mut bottom = MAX_LAYERS;
-    let mut with_prio = 0u32;
-    for (li, layer) in scene.layers.iter().enumerate() {
-        let Some(layer) = layer.as_ref().filter(visible) else { continue };
-        if !direct::usable(layer, row) {
-            // Di questo layer non si sa se ha priorità: non si può saltare, né lui né chi lo copre.
-            bottom = MAX_LAYERS;
-            break;
-        }
-        let look = direct::look(layer, &mut runs[li], &mut ptrs[li], row.len(), y);
-        with_prio |= (look.has_prio as u32) << li;
-        if look.covers && bottom == MAX_LAYERS {
-            bottom = li + 1;
-        }
-    }
-    if bottom == MAX_LAYERS {
-        fill(row, scene.backdrop);
-    }
+/// Gli indici dei bit accesi, dal più basso.
+fn bits(mut mask: u8) -> impl Iterator<Item = usize> {
+    core::iter::from_fn(move || {
+        let i = (mask != 0).then(|| mask.trailing_zeros() as usize);
+        mask &= mask.wrapping_sub(1);
+        i
+    })
+}
 
-    // I tile con priorità sono rari: alla prima passata ogni layer dice se su questa riga ne ha,
-    // e la seconda visita solo quelli.
-    for (li, layer) in scene.layers[..bottom].iter().enumerate().rev() {
-        if let Some(layer) = layer.as_ref().filter(visible) {
-            let prio = if direct::usable(layer, row) {
-                let left = direct::draw(layer, &mut runs[li], &mut ptrs[li], row, y);
-                if left.has_flips {
-                    draw_layer_line(layer, scene.palette, row, y, Only::Flipped);
+/// Maschera delle righe `y0 + l` (con `l < lines`) comprese in `from..to`.
+fn line_mask(y0: i32, lines: usize, from: i32, to: i32) -> u8 {
+    let clip = |y: i32| y.saturating_sub(y0).clamp(0, lines as i32) as u32;
+    let (a, b) = (clip(from), clip(to));
+    if a >= b { 0 } else { ((1u32 << b) - (1u32 << a)) as u8 }
+}
+
+/// Compone fino a [`STRIP`] righe. Ordine: backdrop, layer senza priorità (dal fondo), sprite
+/// normali, tile con priorità, sprite con priorità. Nelle maschere il bit `l` è la riga `y0 + l`.
+fn render_strip(scene: &Scene, rows: &mut [u16], w: usize, y0: i32, stats: &mut FrameStats) {
+    let lines = rows.len() / w;
+    stats.lines += lines as u32;
+    let row_at = |l: usize| l * w..(l + 1) * w;
+
+    /// Un layer visibile in questa fascia.
+    struct Plan<'s, 'p> {
+        layer: &'s Layer<'s>,
+        strip: Option<direct::Strip<'p>>,
+        plane: Option<(&'s Affine<'s>, PlaneTiles<'s>)>,
+        /// Righe da disegnare: visibili e non coperte da un layer più avanti.
+        todo: u8,
+        /// Righe visibili con tile a priorità alta.
+        prio: u8,
+    }
+    let mut ptrs = [const { [[MaybeUninit::uninit(); direct::MAX_BLOCKS + 1]; 2] }; MAX_LAYERS];
+    let mut ptrs = ptrs.iter_mut();
+    let mut plans: [Option<Plan>; MAX_LAYERS] = [const { None }; MAX_LAYERS];
+    let mut n = 0;
+    let mut covered = 0u8;
+    for layer in scene.layers.iter().flatten().filter(|l| l.enabled) {
+        let visible = line_mask(y0, lines, layer.rows.0, layer.rows.1);
+        if visible == 0 {
+            continue;
+        }
+        let mut plan = Plan { layer, strip: None, plane: None, todo: visible & !covered, prio: 0 };
+        if direct::usable(layer, &rows[row_at(0)]) {
+            let strip = direct::Strip::new(layer, ptrs.next().unwrap(), w, y0);
+            covered |= strip.opaque & visible;
+            plan.prio = strip.prio & visible;
+            plan.strip = Some(strip);
+        } else if let Some((aff, p)) = layer.affine.as_ref().and_then(|a| Some((a, plane::usable(a, &rows[row_at(0)])?))) {
+            let inside = visible & line_mask(y0, lines, aff.y0, aff.y0.saturating_add(aff.lines.len() as i32));
+            plan.todo &= inside;
+            plan.plane = Some((aff, p));
+            if p.info.opaque {
+                covered |= inside;
+            }
+            if p.info.has_prio {
+                plan.prio = inside;
+            }
+        } else if covered & visible != 0 {
+            // Se ha tile con priorità lo si scopre solo disegnandolo: finché è coperto, si suppone di sì.
+            plan.prio = covered & visible;
+        }
+        plans[n] = Some(plan);
+        n += 1;
+    }
+    let plans = &mut plans[..n];
+
+    for l in bits(line_mask(0, lines, 0, lines as i32) & !covered) {
+        fill(&mut rows[row_at(l)], scene.backdrop);
+    }
+    for plan in plans.iter_mut().rev().flatten() {
+        if let Some((aff, p)) = &plan.plane {
+            for l in bits(plan.todo) {
+                let line = &aff.lines[(y0 + l as i32 - aff.y0) as usize];
+                plane::draw(p, line, &mut rows[row_at(l)]);
+            }
+            continue;
+        }
+        match &plan.strip {
+            Some(strip) => {
+                for l in bits(plan.todo) {
+                    strip.draw(&mut rows[row_at(l)], l);
                 }
-                left.has_prio
-            } else {
-                draw_layer(layer, scene.palette, row, y, false)
-            };
-            with_prio |= (prio as u32) << li;
-        }
-    }
-    draw_sprites_line(scene, active, row, y, false, stats);
-    if with_prio != 0 {
-        for (li, layer) in scene.layers.iter().enumerate().rev() {
-            if let (Some(layer), true) = (layer, with_prio >> li & 1 == 1) {
-                draw_layer(layer, scene.palette, row, y, true);
+                for l in bits(plan.todo & strip.flips) {
+                    draw_layer_line(plan.layer, scene.palette, &mut rows[row_at(l)], y0 + l as i32, Only::Flipped);
+                }
+            }
+            None => {
+                for l in bits(plan.todo) {
+                    let prio = draw_layer(plan.layer, scene.palette, &mut rows[row_at(l)], y0 + l as i32, false);
+                    plan.prio |= (prio as u8) << l;
+                }
             }
         }
     }
-    draw_sprites_line(scene, active, row, y, true, stats);
+
+    // Gli sprite che toccano la fascia si scelgono una volta sola.
+    let mut active = [const { MaybeUninit::<u16>::uninit() }; MAX_SPRITES];
+    let mut n = 0;
+    let mut has_prio = false;
+    for (i, s) in scene.sprites.iter().take(MAX_SPRITES).enumerate() {
+        let y = s.y as i32;
+        if s.visible() && y < y0 + lines as i32 && y + s.px() > y0 {
+            active[n].write(i as u16);
+            n += 1;
+            has_prio |= s.flags & Sprite::PRIO != 0;
+        }
+    }
+    // SAFETY: il ciclo qui sopra ha scritto le prime `n` voci.
+    let active = unsafe { core::slice::from_raw_parts(active.as_ptr().cast::<u16>(), n) };
+
+    draw_sprites(scene, active, rows, w, y0, false, stats);
+    for plan in plans.iter().rev().flatten() {
+        for l in bits(plan.prio) {
+            draw_layer(plan.layer, scene.palette, &mut rows[row_at(l)], y0 + l as i32, true);
+        }
+    }
+    if has_prio {
+        draw_sprites(scene, active, rows, w, y0, true, stats);
+    }
 }
 
 /// Disegna i tile con la priorità richiesta. Restituisce `true` se ne ha saltati per priorità alta.
@@ -406,6 +466,14 @@ impl<'a> Rows<'a> {
 /// Riempie una riga a parole da 32 bit, due pixel per scrittura.
 #[inline]
 fn fill(row: &mut [u16], color: Rgb565) {
+    #[cfg(all(target_arch = "riscv32", feature = "esp32p4"))]
+    if row.as_ptr() as usize % 16 == 0 {
+        let (blocks, rest) = row.as_chunks_mut::<TILE>();
+        // SAFETY: allineamento appena verificato; `pie::enable` è richiesta dalla feature.
+        unsafe { pie::fill(blocks, color) };
+        rest.fill(color);
+        return;
+    }
     // SAFETY: due u16 qualsiasi formano un u32 valido, e viceversa.
     let (before, words, after) = unsafe { row.align_to_mut::<u32>() };
     before.fill(color);
@@ -806,46 +874,67 @@ fn plot_texel(
     false
 }
 
-#[inline]
-fn draw_sprites_line(scene: &Scene, active: &[u16], row: &mut [u16], y: i32, want_prio: bool, stats: &mut FrameStats) {
+/// Disegna su una fascia gli sprite `active` (in ordine OAM) con la priorità richiesta.
+fn draw_sprites(scene: &Scene, active: &[u16], rows: &mut [u16], w: usize, y0: i32, want_prio: bool, stats: &mut FrameStats) {
+    if active.is_empty() {
+        return;
+    }
+    let lines = rows.len() / w;
     let tiles = Rows::new(&scene.sprite_tiles);
-    let mut on_line = 0usize;
+    let fast = direct::row_fits(&scene.sprite_tiles.direct, &rows[..w]);
+    let mut on_line = [0u16; STRIP];
     // Ordine OAM: lo sprite 0 è davanti a tutti, quindi si disegna per ultimo.
     for &i in active.iter().rev() {
         let s = &scene.sprites[i as usize];
+        if (s.flags & Sprite::PRIO != 0) != want_prio {
+            continue;
+        }
         let size = s.px();
-        let sy = y - s.y as i32;
-        if sy < 0 || sy >= size || (s.flags & Sprite::PRIO != 0) != want_prio {
-            continue;
-        }
-        if on_line >= SPRITES_PER_LINE {
-            stats.sprites_dropped += 1;
-            continue;
-        }
-        on_line += 1;
-        // Conta una volta per sprite visibile, alla sua prima riga.
-        stats.sprites_drawn += (sy == 0) as u32;
-
-        let ly = if s.flags & Sprite::FLIP_Y != 0 { size - 1 - sy } else { sy } as usize;
         let flip_x = s.flags & Sprite::FLIP_X != 0;
         let across = size as usize / TILE;
-        for tcol in 0..across {
-            let tile = s.tile as usize + ly / TILE * across + tcol;
-            let r = tiles.get(tile, ly % TILE, flip_x);
-            let col = if flip_x { across - 1 - tcol } else { tcol };
-            let x = s.x as i32 + (col * TILE) as i32;
-            if x <= -(TILE as i32) || x >= row.len() as i32 {
+        let top = s.y as i32;
+        // La fila di tile già pronta, e quale: cambia al massimo una volta per fascia.
+        let mut ready: (usize, Option<direct::SpriteRow>) = (usize::MAX, None);
+        for l in (top - y0).max(0) as usize..((top + size - y0) as usize).min(lines) {
+            let sy = y0 + l as i32 - top;
+            if on_line[l] as usize >= SPRITES_PER_LINE {
+                stats.sprites_dropped += 1;
                 continue;
             }
-            if x < 0 {
-                let skip = -x as usize;
-                let n = (TILE - skip).min(row.len());
-                blit_part(&mut row[..n], r, skip, scene.palette);
-            } else {
-                let dst = &mut row[x as usize..];
-                match dst.first_chunk_mut::<TILE>() {
-                    Some(dst) => blit8(dst, r, scene.palette),
-                    None => blit_part(dst, r, 0, scene.palette),
+            on_line[l] += 1;
+            // Conta una volta per sprite visibile, alla sua prima riga.
+            stats.sprites_drawn += (sy == 0) as u32;
+
+            let ly = if s.flags & Sprite::FLIP_Y != 0 { size - 1 - sy } else { sy } as usize;
+            let row = &mut rows[l * w..(l + 1) * w];
+            if fast && !flip_x {
+                let first = s.tile as usize + ly / TILE * across;
+                if ready.0 != first {
+                    ready = (first, direct::SpriteRow::new(&scene.sprite_tiles.direct, first, across, s.x as i32, w));
+                }
+                if let Some(sprite) = &ready.1 {
+                    sprite.draw(ly % TILE, row);
+                }
+                continue;
+            }
+            for tcol in 0..across {
+                let tile = s.tile as usize + ly / TILE * across + tcol;
+                let r = tiles.get(tile, ly % TILE, flip_x);
+                let col = if flip_x { across - 1 - tcol } else { tcol };
+                let x = s.x as i32 + (col * TILE) as i32;
+                if x <= -(TILE as i32) || x >= w as i32 {
+                    continue;
+                }
+                if x < 0 {
+                    let skip = -x as usize;
+                    let n = (TILE - skip).min(w);
+                    blit_part(&mut row[..n], r, skip, scene.palette);
+                } else {
+                    let dst = &mut row[x as usize..];
+                    match dst.first_chunk_mut::<TILE>() {
+                        Some(dst) => blit8(dst, r, scene.palette),
+                        None => blit_part(dst, r, 0, scene.palette),
+                    }
                 }
             }
         }
@@ -937,7 +1026,7 @@ mod tests {
             *l = AffineLine::identity(y as i32);
         }
         let mut affine = plain;
-        affine.affine = Some(Affine { lines: &lines, y0: 0, wrap: true });
+        affine.affine = Some(Affine { lines: &lines, y0: 0, wrap: true, plane: None });
         assert_eq!(render_one(plain, &pal, 32, 32), render_one(affine, &pal, 32, 32));
     }
 
@@ -949,7 +1038,7 @@ mod tests {
         // Zoom 2×: mezzo texel per pixel, quindi il primo tile copre 16 pixel.
         let zoom = [AffineLine::from_matrix(FP_ONE / 2, 0, 0, FP_ONE / 2, 0, 0, 0)];
         let mut l = base;
-        l.affine = Some(Affine { lines: &zoom, y0: 0, wrap: true });
+        l.affine = Some(Affine { lines: &zoom, y0: 0, wrap: true, plane: None });
         let fb = render_one(l, &pal, 32, 1);
         assert!(fb[0..16].iter().all(|&p| p == pal[1]));
         assert!(fb[16..32].iter().all(|&p| p == pal[2]));
@@ -957,7 +1046,7 @@ mod tests {
         // Rotazione di 90°: lungo la riga dello schermo si scende nella mappa (tile 1, 5, 9, 13).
         let rot = [AffineLine::from_matrix(0, -FP_ONE, FP_ONE, 0, 0, 0, 0)];
         let mut l = base;
-        l.affine = Some(Affine { lines: &rot, y0: 0, wrap: true });
+        l.affine = Some(Affine { lines: &rot, y0: 0, wrap: true, plane: None });
         let fb = render_one(l, &pal, 32, 1);
         for (col, tile) in [1usize, 5, 9, 13].into_iter().enumerate() {
             assert!(fb[col * 8..col * 8 + 8].iter().all(|&p| p == pal[tile]));
@@ -970,7 +1059,7 @@ mod tests {
         let mut l = Layer::new(Tileset::new(&tiles), &map, 4, 4);
         // Una sola riga affine, valida per y = 1, spostata di 8 px a sinistra della mappa.
         let lines = [AffineLine { u0: -8 * FP_ONE, v0: 0, du: FP_ONE, dv: 0 }];
-        l.affine = Some(Affine { lines: &lines, y0: 1, wrap: false });
+        l.affine = Some(Affine { lines: &lines, y0: 1, wrap: false, plane: None });
         let fb = render_one(l, &pal, 32, 3);
         // Righe 0 e 2: fuori dall'intervallo delle righe affini, resta il backdrop.
         assert!(fb[0..32].iter().all(|&p| p == 0xBEEF));

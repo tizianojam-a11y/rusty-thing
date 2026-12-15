@@ -11,3 +11,5 @@ default = []
 std = []
 # Confronto con la versione di riferimento, eseguibile anche sulla scheda.
 selftest = []
+# Cicli vettoriali dell'ESP32-P4 rev >= 3.0. Ogni core che compone deve prima chiamare `pie::enable`.
+esp32p4 = []

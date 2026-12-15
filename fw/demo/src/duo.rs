@@ -118,8 +118,17 @@ unsafe fn work<E: Mem2MemEngine>(scene: &Scene, fb: *mut u16, width: usize, band
     stats
 }
 
+/// Accende le istruzioni vettoriali usate dalla PPU. Ogni core la chiama prima di comporre.
+pub fn enable_vectors() {
+    let rev = esp_hal::efuse::chip_revision();
+    assert!(rev >= esp_hal::efuse::ChipRevision::from_combined(300), "la PPU vettoriale vuole un ESP32-P4 v3.0 o successivo");
+    // SAFETY: revisione del chip appena verificata.
+    unsafe { rusty_ppu::pie::enable() };
+}
+
 /// Ciclo del secondo core: aspetta un frame, aiuta, segnala.
 pub fn worker<E: Mem2MemEngine>(mut lane: Lane<E>) -> ! {
+    enable_vectors();
     let mut seen = 0;
     loop {
         let posted = JOB.posted.load(Ordering::Acquire);

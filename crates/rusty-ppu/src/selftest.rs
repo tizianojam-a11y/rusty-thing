@@ -87,6 +87,9 @@ pub fn run(cases: core::ops::Range<u32>) -> Result<(), Mismatch> {
         if g.below(4) != 0 {
             ts = ts.with_direct(DirectTiles::convert(&ts, &pal, &mut dt, &mut di));
         }
+        // Metà dei layer affini con wrap usa le tabelle convertite.
+        let (mut pm, mut pt) = ([0u32; 64 * 4], [0u32; 13 * TILE_BYTES]);
+        let plane = PlaneTiles::convert(&Layer::new(ts, &map, map_w, map_h), &mut pm, &mut pt);
         let mut layers = [None; MAX_LAYERS];
         for slot in layers.iter_mut().take(g.below(5) as usize) {
             let mut l = Layer::new(ts, &map, map_w, map_h);
@@ -98,7 +101,7 @@ pub fn run(cases: core::ops::Range<u32>) -> Result<(), Mismatch> {
             }
             if g.below(3) == 0 {
                 let n = g.range(1, 41) as usize;
-                l.affine = Some(Affine { lines: &lines[..n], y0: g.range(-5, 20), wrap: g.below(3) != 0 });
+                l.affine = Some(Affine { lines: &lines[..n], y0: g.range(-5, 20), wrap: g.below(3) != 0, plane: if g.below(2) == 0 { plane } else { None } });
             }
             *slot = Some(l);
         }
@@ -117,7 +120,7 @@ pub fn run(cases: core::ops::Range<u32>) -> Result<(), Mismatch> {
             backdrop: g.next() as u16,
             layers,
             sprites: &sprites[..g.below(151) as usize],
-            sprite_tiles: Tileset::new(tiles),
+            sprite_tiles: ts,
         };
         #[repr(align(16))]
         struct Fb([u16; 120 * 40]);

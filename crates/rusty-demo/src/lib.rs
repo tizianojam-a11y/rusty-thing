@@ -62,6 +62,14 @@ fn cos(x: f32) -> f32 {
     sin(x + core::f32::consts::FRAC_PI_2)
 }
 
+/// Un tileset in RGB565, per il percorso veloce della PPU.
+fn convert(tiles: &[u8], pal: &[Rgb565; 256]) -> (Vec<DirectTile>, Vec<TileInfo>) {
+    let n = tiles.len() / TILE_BYTES;
+    let (mut direct, mut info) = (vec![DirectTile::EMPTY; n], vec![TileInfo::default(); n]);
+    DirectTiles::convert(&Tileset::new(tiles), pal, &mut direct, &mut info);
+    (direct, info)
+}
+
 pub struct Demo {
     kind: SceneKind,
     frame: u32,
@@ -73,10 +81,16 @@ pub struct Demo {
     direct: Vec<DirectTile>,
     direct_info: Vec<TileInfo>,
     sprite_tiles: Vec<u8>,
+    sprite_direct: Vec<DirectTile>,
+    sprite_info: Vec<TileInfo>,
     sky: Vec<MapEntry>,
     wall: Vec<MapEntry>,
     ground: Vec<MapEntry>,
     track: Vec<MapEntry>,
+    /// La pista convertita in tabelle, per il percorso veloce del Mode 7.
+    plane_map: Vec<u32>,
+    plane_texels: Vec<u32>,
+    plane: PlaneInfo,
     sprites: Vec<Sprite>,
     floor_lines: Vec<AffineLine>,
     cam_x: f32,
@@ -143,9 +157,14 @@ impl Demo {
         }
 
         let tiles = build_tiles();
-        let n = tiles.len() / TILE_BYTES;
-        let (mut direct, mut direct_info) = (vec![DirectTile::EMPTY; n], vec![TileInfo::default(); n]);
-        DirectTiles::convert(&Tileset::new(&tiles), &pal, &mut direct, &mut direct_info);
+        let (direct, direct_info) = convert(&tiles, &pal);
+        let track = build_track();
+        let floor = Layer::new(Tileset::new(&tiles).with_direct(DirectTiles::from_parts(&direct, &direct_info)), &track, TRACK, TRACK);
+        let (map_len, texel_len) = PlaneTiles::sizes(&floor);
+        let (mut plane_map, mut plane_texels) = (vec![0; map_len], vec![0; texel_len]);
+        let plane = PlaneTiles::convert(&floor, &mut plane_map, &mut plane_texels).expect("pista convertibile").info();
+        let sprite_tiles = build_sprite_tiles();
+        let (sprite_direct, sprite_info) = convert(&sprite_tiles, &pal);
 
         Self {
             kind: SceneKind::Parallax,
@@ -156,11 +175,16 @@ impl Demo {
             tiles,
             direct,
             direct_info,
-            sprite_tiles: build_sprite_tiles(),
+            sprite_tiles,
+            sprite_direct,
+            sprite_info,
             sky,
             wall,
             ground,
-            track: build_track(),
+            track,
+            plane_map,
+            plane_texels,
+            plane,
             sprites,
             floor_lines: vec![AffineLine::default(); h.saturating_sub(HORIZON + FLOOR_FIRST_ROW)],
             cam_x: 512.0 + 300.0,
@@ -205,8 +229,10 @@ impl Demo {
             }
             SceneKind::Mode7 => {
                 let mut l_floor = Layer::new(ts, &self.track, TRACK, TRACK);
+                // SAFETY: i tre campi vengono dalla stessa `convert` in `new`, e nessuno li modifica.
+                let plane = unsafe { PlaneTiles::from_parts(&self.plane_map, &self.plane_texels, self.plane) };
                 l_floor.affine =
-                    Some(Affine { lines: &self.floor_lines, y0: (HORIZON + FLOOR_FIRST_ROW) as i32, wrap: true });
+                    Some(Affine { lines: &self.floor_lines, y0: (HORIZON + FLOOR_FIRST_ROW) as i32, wrap: true, plane: Some(plane) });
                 // Il cielo ruota con la camera: uno scroll proporzionale all'angolo.
                 l_sky.scroll_x = (self.cam_angle * 160.0) as i32;
                 l_sky.rows.1 = (HORIZON + FLOOR_FIRST_ROW) as i32;
@@ -219,7 +245,8 @@ impl Demo {
             backdrop: rgb(0, 0, 0),
             layers,
             sprites: &self.sprites,
-            sprite_tiles: Tileset::new(&self.sprite_tiles),
+            sprite_tiles: Tileset::new(&self.sprite_tiles)
+                .with_direct(DirectTiles::from_parts(&self.sprite_direct, &self.sprite_info)),
         }
     }
 

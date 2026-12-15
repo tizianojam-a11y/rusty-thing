@@ -15,5 +15,12 @@
 | 2026-12-15 | dopo 1b72111 | pixel sbagliati nel framebuffer con 2 core + DMA | 0 su 614.400, in entrambe le scene | confronto con la composizione riga per riga della CPU, a ogni avvio di fw/demo |
 | 2026-12-15 | dopo 1b72111 | PWM della retroilluminazione letto sul piedino GPIO23 | duty 4,9 / 20,0 / 49,9 / 80,0 / 100% per 5 / 20 / 50 / 80 / 100%, 20 kHz | fw/demo `--features probe`, 50 ms di campioni per livello |
 | 2026-12-15 | dopo 1b72111 | rusty-sim --bench dopo la riscrittura della PPU | 0,72 ms parallasse, 0,71 ms Mode 7 (prima ~4,1 e ~2,8) | PC i5-12400F, 1 core, media di 120 frame |
+| 2026-12-15 | dopo 23631e7 | PPU vettoriale (PIE), scena parallasse (3 layer + 200 sprite) | **5,0 ms a quadro** (14,6 con codice normale, 85,4 alla partenza); 9,3 ms su 1 core | ESP32-P4 v3.2 a 400 MHz, fw/demo, release, 2 core, AXI-GDMA, pannello acceso a 60 Hz |
+| 2026-12-15 | dopo 23631e7 | PPU vettoriale, scena Mode 7 (cielo + pavimento 378 righe + 9 sprite) | **5,4-5,6 ms a quadro** (14,8-15,6 con codice normale, 90,9 alla partenza); 10,2 ms su 1 core | come sopra |
+| 2026-12-15 | dopo 23631e7 | PPU vettoriale, carico massimo: 8 layer a tutto schermo + 200 sprite | 10,8 ms a quadro: ancora 60 quadri/s | come sopra, media di 10 quadri |
+| 2026-12-15 | dopo 23631e7 | pavimento Mode 7, cicli per pixel | 6,2, uguale da fermo all'orizzonte (prima da 12 a 94) | 1 core, dati in RAM interna, sfondo compreso |
+| 2026-12-15 | dopo 23631e7 | stabilità della demo | 86 letture su 86 a 60 quadri/s, 0 underrun del DSI, quadro più lento 5,7 ms | 90 s di registrazione, scene alternate |
+| 2026-12-15 | dopo 23631e7 | scene casuali identiche alla PPU di riferimento | 1000 su 1000 | eseguite sulla scheda, codice vettoriale |
+| 2026-12-15 | dopo 23631e7 | pila mai usata | core 0: 85 KB, core 1: 10 KB su 24 | dopo 90 s di demo con `probe` |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.
