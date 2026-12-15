@@ -1,15 +1,18 @@
 //! Log sulla USB-Serial/JTAG del P4 (COM3 sul PC).
 //!
-//! `esp_log` scrive a interruzioni spente. Se scrivesse direttamente sulla USB, ogni riga terrebbe
-//! fermo il core finché il PC non legge: con i 50 ms del suo trasmettitore il DMA del display si
-//! ferma per sempre (successo davvero), e anche 2 ms sono un ottavo di quadro. Qui il messaggio
-//! finisce in un anello di memoria, e lo spedisce [`pump`] da un task poco urgente.
+//! Scrivere direttamente sulla USB terrebbe fermo il core finché il PC non legge: coi 50 ms del
+//! trasmettitore di esp-hal il DMA del display si ferma per sempre (successo davvero), e anche 2 ms
+//! sono un ottavo di quadro. Qui la riga finisce in un anello di memoria, e la spedisce [`pump`] da un
+//! task poco urgente.
+//!
+//! La riga si compone sulla pila di chi scrive, a interruzioni accese: spente restano solo per
+//! copiarla nell'anello. `esp_log` le tiene spente, e l'altro core fermo, per tutta la composizione.
 //!
 //! Finché `pump` non parte, e dopo un panico, si scrive direttamente.
 
 use core::{
     cell::RefCell,
-    convert::Infallible,
+    fmt::{self, Write as _},
     sync::atomic::{AtomicBool, Ordering},
 };
 use critical_section::Mutex;
@@ -20,7 +23,6 @@ use esp_hal::{
     usb::usb_serial_jtag::{Config, TxConfig, UsbSerialJtag, UsbSerialJtagTx},
 };
 use rusty_kernel::channel::Channel;
-use static_cell::StaticCell;
 
 /// Quanto testo può restare in attesa: circa quaranta righe.
 const RING: usize = 4096;
@@ -43,30 +45,60 @@ static SENDING: AtomicBool = AtomicBool::new(false);
 /// Avvisa `pump` che c'è testo. Un posto basta: lei svuota tutto.
 static TEXT: Channel<(), 1> = Channel::new();
 
-struct Writer;
-
-impl embedded_io::ErrorType for Writer {
-    type Error = Infallible;
+/// Una riga, mentre la si compone. Se è più lunga parte a pezzi, e l'altro core può infilarsi in mezzo.
+struct Line {
+    text: [u8; 200],
+    len: usize,
 }
 
-impl embedded_io::Write for Writer {
-    fn write(&mut self, text: &[u8]) -> Result<usize, Infallible> {
-        if QUEUED.load(Ordering::Acquire) {
-            push(text);
-        } else {
-            send(text);
-        }
-        Ok(text.len())
+impl Line {
+    fn flush(&mut self) {
+        let text = &self.text[..self.len];
+        if QUEUED.load(Ordering::Acquire) { push(text) } else { send(text) }
+        self.len = 0;
     }
+}
 
-    fn flush(&mut self) -> Result<(), Infallible> {
-        if QUEUED.load(Ordering::Acquire) {
-            let _ = TEXT.try_send(());
-        } else {
-            send(&[]);
+impl fmt::Write for Line {
+    fn write_str(&mut self, mut s: &str) -> fmt::Result {
+        while !s.is_empty() {
+            let mut n = s.len().min(self.text.len() - self.len);
+            while !s.is_char_boundary(n) {
+                n -= 1;
+            }
+            if n == 0 {
+                self.flush();
+                continue;
+            }
+            self.text[self.len..][..n].copy_from_slice(&s.as_bytes()[..n]);
+            (self.len, s) = (self.len + n, &s[n..]);
         }
         Ok(())
     }
+}
+
+struct Logger;
+
+impl log::Log for Logger {
+    fn enabled(&self, m: &log::Metadata) -> bool {
+        // Finché il chip radio si avvia i primi comandi falliscono, ed è previsto: i guasti li segnala
+        // il servizio di rete.
+        m.level() <= if m.target().starts_with("esp_hal::sdmmc") { log::Level::Error } else { log::Level::Info }
+    }
+
+    fn log(&self, r: &log::Record) {
+        if self.enabled(r.metadata()) {
+            let mut line = Line { text: [0; 200], len: 0 };
+            // `Line` non fallisce mai; potrebbe un argomento, e allora la riga resta a metà.
+            let _ = writeln!(line, "{} - {}", r.level(), r.args());
+            line.flush();
+            if QUEUED.load(Ordering::Acquire) {
+                let _ = TEXT.try_send(());
+            }
+        }
+    }
+
+    fn flush(&self) {}
 }
 
 /// Accoda ciò che ci sta; il resto si perde e si conta.
@@ -74,10 +106,11 @@ fn push(text: &[u8]) {
     critical_section::with(|cs| {
         let r = &mut *QUEUE.borrow_ref_mut(cs);
         let n = text.len().min(RING - r.len);
-        for &b in &text[..n] {
-            r.bytes[(r.head + r.len) % RING] = b;
-            r.len += 1;
-        }
+        let at = (r.head + r.len) % RING;
+        let (a, b) = text[..n].split_at(n.min(RING - at));
+        r.bytes[at..][..a.len()].copy_from_slice(a);
+        r.bytes[..b.len()].copy_from_slice(b);
+        r.len += n;
         r.lost += text.len() - n;
     });
 }
@@ -85,11 +118,10 @@ fn push(text: &[u8]) {
 fn pop(out: &mut [u8; PACKET]) -> &[u8] {
     critical_section::with(|cs| {
         let r = &mut *QUEUE.borrow_ref_mut(cs);
-        let n = r.len.min(PACKET);
-        for b in &mut out[..n] {
-            *b = r.bytes[r.head];
-            r.head = (r.head + 1) % RING;
-        }
+        // Fino alla fine dell'anello: il resto al giro dopo.
+        let n = r.len.min(PACKET).min(RING - r.head);
+        out[..n].copy_from_slice(&r.bytes[r.head..][..n]);
+        r.head = (r.head + n) % RING;
         r.len -= n;
         &out[..n]
     })
@@ -107,14 +139,14 @@ fn send(text: &[u8]) {
 
 /// Da chiamare una volta sola: alla seconda va in panico.
 pub fn init(usb: USB_DEVICE<'static>, dp: GPIO25<'static>, dm: GPIO24<'static>) {
-    static WRITER: StaticCell<Writer> = StaticCell::new();
     let (_, mut tx) = UsbSerialJtag::new(usb, dp, dm, Config::default())
         .expect("USB-Serial/JTAG non disponibile")
         .split();
     tx.apply_config(&TxConfig::default().with_timeout(Duration::from_millis(2)))
         .expect("configurazione della seriale rifiutata");
     critical_section::with(|cs| TX.borrow_ref_mut(cs).replace(tx));
-    esp_log::init(WRITER.init(Writer));
+    log::set_logger(&Logger).expect("log già avviato");
+    log::set_max_level(log::LevelFilter::Info);
 }
 
 /// Spedisce i messaggi, per sempre. Va eseguita da un task a bassa priorità: mentre aspetta il PC

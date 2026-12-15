@@ -152,6 +152,25 @@ impl gfx::Picture for Opening<'_> {
     }
 }
 
+/// Si sveglia ogni mezzo millesimo, mai in fase con gli altri, e ogni dieci secondi dice i ritardi del
+/// suo core. Gli indirizzi si traducono con `addr2line` sul firmware.
+#[cfg(feature = "latency-test")]
+fn latency(core: usize) {
+    let mut step = 0;
+    loop {
+        let start = rt::now();
+        while rt::now() < start + 10_000_000 {
+            step = (step + 37) % 101;
+            rt::sleep(450 + step);
+        }
+        let (steps, worst) = rt::late::take(core);
+        info!("ritardi core {core}: entro 1 2 4 8 16 32 64 us e oltre {steps:?}");
+        for (ns, pc, ra) in worst {
+            info!("  colpa core {core} {ns} ns {pc:#x} {ra:#x}");
+        }
+    }
+}
+
 /// Porta nella schermata ciò che la rete ha pubblicato.
 fn refresh(screen: &mut SettingsScreen) {
     service::view(|v| {
@@ -252,6 +271,12 @@ fn main() -> ! {
             rt::spawn("touch", PRIO_TOUCH, Cpu::ProCpu, TOUCH.take(), move || touch_task(touch, screen));
         }
         Err(e) => log::error!("touch assente: {e:?}"),
+    }
+
+    #[cfg(feature = "latency-test")]
+    for (i, core) in [Cpu::ProCpu, Cpu::AppCpu].into_iter().enumerate() {
+        static STACKS: [ConstStaticCell<Stack<3072>>; 2] = [const { ConstStaticCell::new(Stack::new()) }; 2];
+        rt::spawn("sonda", 30, core, STACKS[i].take(), move || latency(i));
     }
 
     #[cfg(feature = "touch-test")]

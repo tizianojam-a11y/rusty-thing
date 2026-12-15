@@ -12,6 +12,8 @@ memory-test = []
 speed-test = ["rusty-net/speed-test"]
 # Un dito finto usa la pagina delle impostazioni, poi rimette i valori di prima.
 touch-test = []
+# Due task si svegliano di continuo, uno per core, e dicono chi fa tardare le interruzioni.
+latency-test = ["rusty-rt/latency"]
 
 [dependencies]
 rusty-settings = { path = "../../crates/rusty-settings" }

@@ -15,13 +15,18 @@ pub mod command {
     pub const SCAN_START: u32 = 286;
     pub const SCAN_COUNT: u32 = 288;
     pub const SCAN_RECORDS: u32 = 289;
+    pub const JOINED: u32 = 294;
     pub const SET_STORAGE: u32 = 313;
+    pub const PHY_MODE: u32 = 339;
     pub const VERSION: u32 = 350;
 }
 pub const ANSWER: u32 = 256;
 
 /// Configurazione della radio. Valori di `WIFI_INIT_CONFIG_DEFAULT` di ESP-IDF 5.5 per il C6; buffer e
 /// finestra AMPDU da `docs/performance_optimization.md` di ESP-Hosted, che li prova su P4 + C6.
+///
+/// La finestra però è 16 e non 32 come dicono loro: con 32 la ricezione restava spesso ferma fra 0 e 5
+/// Mbit/s per tutta la connessione, con 16 arriva a 35 (misure in docs/bench/bench.md).
 pub fn init(w: &mut Writer) {
     w.message(1, |w| {
         for (field, value) in [
@@ -32,7 +37,7 @@ pub fn init(w: &mut Writer) {
             (8, 1),   // AMPDU in ricezione
             (9, 1),   // e in trasmissione
             (11, 1),  // usa la memoria non volatile del chip
-            (13, 32), // finestra AMPDU
+            (13, 16), // finestra AMPDU: vedi sopra
             (15, 752),
             (16, 32),
             (17, 0x121), // WPA3, 11r, autenticazione aziendale
@@ -139,6 +144,16 @@ impl Network {
 /// Le reti nella risposta a [`command::SCAN_RECORDS`].
 pub fn networks(body: &[u8]) -> impl Iterator<Item = Network> {
     Fields::new(body).filter(|(n, _)| *n == 3).filter_map(|(_, v)| Network::parse(v.bytes()))
+}
+
+/// La rete in cui si è entrati, nella risposta a [`command::JOINED`]: canale e segnale sono di adesso.
+pub fn joined(body: &[u8]) -> Option<Network> {
+    Network::parse(Fields::new(body).get(2)?.bytes())
+}
+
+/// Come si parla col router, nella risposta a [`command::PHY_MODE`]: numeri di `wifi_phy_mode_t`.
+pub fn phy_mode(body: &[u8]) -> u32 {
+    Fields::new(body).get(2).map_or(0, |v| v.uint() as u32)
 }
 
 /// Ciò che il chip comunica di sua iniziativa.

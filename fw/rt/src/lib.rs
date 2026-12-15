@@ -15,6 +15,8 @@
 #![no_std]
 
 mod guard;
+#[cfg(feature = "latency")]
+pub mod late;
 pub mod switch;
 pub mod timer;
 
@@ -180,6 +182,9 @@ extern "C" fn switch(frame: *mut u32, lowest: *mut u32) -> Next {
             return None;
         }
         if k.alarm[core] <= now {
+            // SAFETY: `frame` è la cornice appena scritta da `switch::handler`: `ra` a 4, `mepc` a 128.
+            #[cfg(feature = "latency")]
+            late::note(core, now - k.alarm[core], unsafe { [frame.add(32).read(), frame.add(1).read()] });
             k.sched.expire(core, now);
         }
         let next = k.sched.pick(core, now);

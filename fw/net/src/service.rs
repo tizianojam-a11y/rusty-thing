@@ -20,6 +20,8 @@ use rusty_rt as rt;
 pub const MAX_NETWORKS: usize = 32;
 /// Tentativi prima di dire che non si riesce a entrare: il primo fallisce spesso per caso.
 const ATTEMPTS: u32 = 3;
+/// Rifiuti di una password che funzionava, prima di dire che potrebbe essere cambiata: circa un minuto.
+const DOUBT: u32 = 7;
 /// Quanto si aspetta che il chip dica com'è andato un ingresso: lui ci mette al massimo pochi secondi.
 const JOIN_TIME: u64 = 12_000_000;
 /// Una ricerca dura 2,4 s, un'uscita pochi millisecondi.
@@ -210,6 +212,9 @@ struct Service<'d> {
     leaving: u64,
     /// Entro quando deve arrivare un indirizzo.
     address: u64,
+    /// Quando richiedere al chip segnale e canale.
+    #[cfg(feature = "speed-test")]
+    radio_due: u64,
 }
 
 /// Esegue la rete, per sempre. Se il chip radio smette di rispondere lo riavvia e rientra nella rete.
@@ -237,6 +242,8 @@ pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut St
         answer: NEVER,
         leaving: NEVER,
         address: NEVER,
+        #[cfg(feature = "speed-test")]
+        radio_due: 0,
     };
     publish(|v| v.phase = Phase::Idle);
     loop {
@@ -290,6 +297,13 @@ impl Service<'_> {
                     self.searching = rt::now() + SCAN_TIME;
                 }
                 publish(|v| v.scanning = self.searching != NEVER);
+            }
+        }
+        #[cfg(feature = "speed-test")]
+        if self.address == NEVER && self.associated && rt::now() > self.radio_due {
+            self.radio_due = rt::now() + 5_000_000;
+            if let Some((signal, channel, mode)) = match self.wifi.radio() { Err(Error::Refused { .. }) => None, r => Some(r?) } {
+                log::info!("velocità: segnale {signal} dBm, canale {channel}, modo {mode}");
             }
         }
         // Con un evento in coda non si dorme: nessun avviso del chip verrebbe a ricordarlo.
@@ -398,6 +412,8 @@ impl Service<'_> {
             Event::ScanDone => {
                 let mut found = heapless::Vec::<_, MAX_NETWORKS>::new();
                 self.wifi.networks(|n| {
+                    #[cfg(feature = "speed-test")]
+                    log::info!("velocità: una rete sul canale {}, {} dBm", n.channel, n.signal);
                     // Una rete con più antenne compare una volta, con la più forte: arriva per prima.
                     if !n.name().is_empty() && found.iter().all(|f: &Network| f.name() != n.name()) {
                         let _ = found.push(n);
@@ -437,11 +453,14 @@ impl Service<'_> {
     /// Un ingresso fallito: si riprova, o si rinuncia e lo si dice.
     fn fail(&mut self, why: Failure) {
         self.failures += 1;
-        // Una password rifiutata più volte è cambiata: continuare non serve.
-        if self.failures < ATTEMPTS || self.trusted && why != Failure::WrongPassword {
+        // In una rete dove si è già entrati si riprova sempre. Il router può rifiutare la password giusta
+        // per un po', per esempio se non si è accorto che la scheda si è spenta: dopo qualche rifiuto lo
+        // si dice, perché la password potrebbe essere davvero cambiata, ma intanto non ci si arrende.
+        if self.failures < ATTEMPTS || self.trusted {
             // Pause di 0,5, 1, 2... secondi, fino a mezzo minuto.
             self.retry = rt::now() + (500_000 << self.failures.min(7) >> 1).min(30_000_000);
-            publish(|v| v.phase = Phase::Joining);
+            let doubt = why == Failure::WrongPassword && self.failures >= DOUBT;
+            publish(|v| v.phase = if doubt { Phase::Failed(why) } else { Phase::Joining });
         } else {
             (self.wanted, self.retry) = (None, NEVER);
             publish(|v| v.phase = Phase::Failed(why));

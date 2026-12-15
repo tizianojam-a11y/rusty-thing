@@ -60,5 +60,9 @@
 | 2026-12-15 | dopo 636743b | impostazioni: scritture nella flash per una trascinata intera | 1 (circa 190 valori attraversati) | come sopra, si salva mezzo secondo dopo l'ultimo cambio |
 | 2026-12-15 | dopo 9c39bf0 | apertura: fotogrammi mostrati / composizione media e massima | 84 su 84 / 5,5 e 7,4 ms (a disposizione 33) | fw/system, un avvio, due core, radio e rete in avvio intanto |
 | 2026-12-15 | dopo 9c39bf0 | apertura: spazio occupato | 289 KB nel programma, 68 KB per la griglia | 84 fotogrammi da 340x200 quadretti, solo le differenze |
+| 2026-12-15 | dopo 945ec86 | ritardo del timer del kernel con schermo, dito finto e rete insieme | entro 1 us: 99,0-99,9% (core 0) e 96,9-99,1% (core 1); massimo 5,4 e 7,7 us, più un caso da 26,8 all'accensione della radio | fw/system `latency-test,touch-test,speed-test`, 60 s, circa 20.000 sveglie ogni 10 s per core |
+| 2026-12-15 | dopo 945ec86 | come sopra, col log di prima (`esp_log`) | massimo 5,4 e 8,4 us, più un caso da 32,4 | differenza piccola: il log era una delle cause, non la principale |
+| 2026-12-15 | dopo 945ec86 | Wi-Fi, PC -> scheda, finestra AMPDU 32 / 16 | ingressi fermi (0 Mbit/s in entrambe le prove) 7 su 9 / 1 su 8; a metà 0 / 2; buoni, 28-35 Mbit/s: 2 / 5 | UDP offerto a 35 Mbit/s per 2 s, due prove a ingresso, riavvio del solo chip radio; in parte alternati, in parte a caso |
+| 2026-12-15 | dopo 945ec86 | Wi-Fi, scheda -> PC, UDP a 40 Mbit/s, mentre l'altro verso è fermo | 37,8 Mbit/s, 1,8% persi | segnale -39 dBm, canale 11, 802.11n a 20 MHz |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

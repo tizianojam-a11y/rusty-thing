@@ -1,5 +1,18 @@
 # Log delle sessioni
 
+## 2026-12-15 (punti aperti: radio e ritardi)
+- **Una rete nota non si arrende più.** Dopo uno spegnimento brusco il router rifiuta spesso i primi ingressi (motivi 15 e 205), e dopo tre la
+  scheda chiedeva la password: visto dall'utente. Ora continua da sola, e dopo 7 rifiuti dice che la password potrebbe essere cambiata.
+  Il dubbio dopo 7 rifiuti non è stato provato sulla scheda.
+- **Avviso perso del chip radio**: il controller vede solo il momento in cui la linea D1 scende. Ora prima di dormire la si legge, come fa
+  ESP-IDF. Nelle prove la linea era già bassa una decina di volte al minuto; un avviso perso davvero non si è ripetuto, né prima né dopo.
+- **Ritardi con schermo, dito finto e rete insieme**: entro 1 us circa il 97-99,9% delle volte, mai oltre 8 (27 una volta, all'accensione della radio).
+  Nuova sonda `--features latency-test`: dice anche chi teneva spente le interruzioni. Il log ora compone le righe a interruzioni accese.
+- **Ricezione lenta: migliorata, causa non trovata.** Finestra AMPDU da 32 a 16: ingressi del tutto fermi 1 su 8 invece di 7 su 9 (poche prove: indica, non dimostra). In quegli
+  ingressi la scheda spedisce ancora a 38 Mbit/s e il segnale è -40 dBm: si perde solo il verso router -> scheda. Scartati: risparmio
+  energetico, uscita brusca, PC che spedisce mentre la scheda è spenta. Da provare: un altro router o il telefono come punto d'accesso.
+- Consumi: non misurabili dalla scheda, serve un misuratore USB. Il grosso è quasi certamente la luce dello schermo, che non si spegne mai da sola.
+
 ## 2026-12-15 (schermata di apertura)
 - All'accensione il polpo del logo morde il panino, il chip si accende e sale la scritta: 3,4 s, si salta con un tocco. Radio e rete partono
   intanto. `tools/splashgen.py` fa tutto partendo da `assets/logo-originale.webp` e scrive anche `assets/logo.png`, il logo da usare.

@@ -78,6 +78,13 @@ impl<'d> Wifi<'d> {
         }
     }
 
+    /// Segnale, canale e modo radio della rete in cui si è.
+    pub fn radio(&mut self) -> Result<(i8, u8, u32), Error> {
+        let n = self.call(command::JOINED, ANSWER_TIME, |_| (), wifi::joined)?.ok_or(Error::Protocol)?;
+        let mode = self.call(command::PHY_MODE, ANSWER_TIME, |_| (), wifi::phy_mode)?;
+        Ok((n.signal, n.channel, mode))
+    }
+
     /// Comincia a entrare in una rete; password vuota = rete aperta. Poi arriva
     /// [`Event::Connected`] o [`Event::Disconnected`].
     pub fn join(&mut self, name: &[u8], password: &[u8]) -> Result<(), Error> {
