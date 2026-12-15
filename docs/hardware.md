@@ -12,6 +12,7 @@ Scheda Guition JC1060P470C_I_W_Y, revisione V3. Audit del 2026-12-15 via USB con
 | Touch GT911 | id "911", firmware 0x1060, risoluzione dichiarata **1085x600** | I2C 0x5D (risponde anche a 0x14), reset GPIO22, INT GPIO21 |
 | **Camera OV02C10** (2 MP) | id 0x5602 nei registri 300A/300B | I2C 0x36, immagini su MIPI-CSI |
 | Codec audio ES8311 | id 83 11 | I2C 0x18; I2S MCLK 13, BCLK 12, WS 10, DOUT 9, DIN 48 |
+| Microfono | livello fermo a 13 a stanza vuota, salti fino a 780 con l'utente nella stanza (`fw/audio`); qualità non valutata | ingresso analogico del codec ES8311 |
 | Orologio, probabile RX8130 | i secondi avanzano (49 -> 51 in 2,1 s); il modello non ha un id | I2C 0x32 |
 | Ethernet IP101 | id 0243:0c54, indirizzo 1, cavo scollegato | MDC 31, MDIO 52, reset 51, RMII 28/29/30/34/35/49/50 |
 | ESP32-C6 (Wi-Fi/BT) | risponde su SDIO, costruttore 0x0092 (Espressif), 2 funzioni | CLK 18, CMD 19, reset GPIO54 (alto = acceso) |
@@ -21,8 +22,7 @@ Bus I2C comune: SDA GPIO7, SCL GPIO8. Indirizzi visti: 0x14, 0x18, 0x32, 0x36, 0
 ## Non accertati
 | componente | cosa sappiamo | come si verifica |
 | --- | --- | --- |
-| Altoparlante | l'amplificatore è comandato da GPIO11 (firmware di fabbrica); una cassa non si può rilevare via USB | suono di prova e orecchio, o guardare il connettore a 2 poli |
-| Microfono | il firmware di fabbrica lo prevede, sul codec ES8311 | registrare dal codec e guardare il livello |
+| Altoparlante | **nessuna cassa rilevata**: `fw/audio` suona 800 e 1000 Hz, l'utente vicino alla scheda non sente niente e il microfono nemmeno, con GPIO11 sia alto sia basso. La nota arriva al codec (copia interna del DAC). Non provati: stadio analogico d'uscita e amplificatore | collegare una piccola cassa al connettore a 2 poli e rifare la prova |
 | microSD | nessuna scheda ha risposto. La sonda su questo slot non è ancora stata provata con una scheda inserita | ripetere con una microSD inserita |
 | Batteria | GPIO53 legge ~2690 su 4095, non calibrato: non dice se una batteria è collegata | misurare con e senza batteria |
 | RS485 | il firmware di fabbrica usa UART1, TX 26, RX 27 | serve un altro dispositivo RS485 |

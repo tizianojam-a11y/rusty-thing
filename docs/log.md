@@ -1,5 +1,11 @@
 # Log delle sessioni
 
+## 2026-12-15 (mattina, stessa sessione: prova audio)
+- Nuovo `fw/audio`: ES8311 a 16 kHz (registri dal driver di Espressif) e I2S nei due versi. Il codec riceve la nota (controllo interno
+  riuscito) ma né il microfono né l'utente la sentono: nessuna cassa collegata. Il microfono invece è vivo: 13 a stanza vuota, fino a 780
+  con l'utente vicino. Dettagli e limiti in `docs/hardware.md`.
+- Prossimo: (utente) piccola cassa per il connettore a 2 poli. (Claude) PPU sul display vero, touch GT911, PWM della retroilluminazione.
+
 ## 2026-12-15 (mattina, stessa sessione: audit dell'hardware)
 - Nuovo `fw/audit`: interroga via USB tutti i componenti. Presenti: touch GT911, **camera OV02C10**, codec ES8311, orologio,
   Ethernet IP101, ESP32-C6, 32 MB di PSRAM senza errori. Inventario, pin e fonti in `docs/hardware.md`.
