@@ -4,7 +4,7 @@
 - `rusty-fs` scrive: file, cartelle, aggiunte in fondo, cancellare, rinominare, e la **formattazione veloce**. Nessun `unsafe`. Diecimila operazioni a caso
   confrontate con un modello, un ispettore indipendente, `exfat-fs` come secondo lettore, e la corrente tolta dopo ogni blocco. `docs/adr/0013`.
 - `fw/sd` sa scrivere, ma **sulla scheda vera non è ancora stato provato**: la prova `sd-format-test` la cancella, e aspetta la conferma dell'utente.
-- Audit chiesto dall'utente: 173 righe `unsafe` su circa 27.000, quasi tutte sull'hardware. Debiti nuovi nel piano: il sistema non si rialza da un errore
+- Audit chiesto dall'utente: 173 righe `unsafe` su circa 26.000, quasi tutte sull'hardware; 9 senza il commento che le spiega, da completare. Debiti nuovi nel piano: il sistema non si rialza da un errore
   (C8), e le prove sulla scheda si lanciano a mano (C9).
 - Prossimo: formattare la microSD e provarla, rileggerla su Windows, poi C8.
 
