@@ -41,3 +41,15 @@ Letti nel codice di `factory/factory.bin` (indirizzi dell'app): I2C `bsp_i2c_ini
 microSD 0x4802c4a8 (slot 0 del P4: CLK 43, CMD 44, D0-D3 39-42, alimentata da LDO4).
 Dal forum di Home Assistant (thread 959144): touch 21/22, C6 14-19 e 54, batteria 53. Touch e C6 (CLK, CMD, reset) sono
 confermati dalle risposte; batteria e D0-D3 del C6 no.
+
+## CPU: cosa abbiamo scoperto usandola
+
+- La CPU dichiara l'estensione **B** (`misa` = 0x40903127) ed esegue Zba, Zbb e Zcb: provate una per una. Le istruzioni T-Head
+  (xtheadba, xtheadbb, xtheadmemidx) danno "illegal instruction". Vale per il chip v3.2 di questa scheda.
+- `Config::default()` di esp-hal lascia la CPU a 100 MHz: serve `CpuClock::max()` per i 400.
+- Letture e scritture in RAM interna costano 1 ciclo; usare subito il dato letto ne costa un altro.
+
+## Driver pronti (`fw/bsp`)
+
+- Luminosità: PWM 20 kHz su GPIO23 generato dall'RMT. Verificata leggendo il piedino, non ancora a occhio.
+- Touch: il GT911 risponde e si legge senza errori. **Coordinate non ancora provate con un dito**: la scala 1085 -> 1024 è da verificare.

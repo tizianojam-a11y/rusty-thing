@@ -6,12 +6,11 @@
 //!
 //! In finestra: [1] parallasse, [2] Mode 7, mouse premuto = touch, [Esc] esce.
 
-mod demo;
 mod panel;
 
-use demo::{Demo, SceneKind};
 use minifb::Key;
 use panel::{SimPanel, rgb565_to_rgb888};
+use rusty_demo::{Demo, SceneKind};
 use rusty_hal::{Display, SCREEN_H, SCREEN_W, Touch};
 use std::fs::File;
 use std::io::BufWriter;

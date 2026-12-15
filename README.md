@@ -6,11 +6,14 @@ Documento funzionale: il doc condiviso "Rusty-thing — Documento Funzionale".
 ## Struttura
 - `crates/rusty-hal`     tratti HAL (`Display`, `Touch`): li implementano il simulatore e la scheda
 - `crates/rusty-kernel`  nucleo del kernel: executor async a priorità, canali, coda dei timer
+- `crates/rusty-demo`    le scene di prova (parallasse e Mode 7), le stesse sul simulatore e sulla scheda
 - `crates/rusty-ppu`     PPU software: layer di tile, layer affini (Mode 7), sprite, palette RGB565
 - `sim/`                 rusty-sim: il sistema sul PC, finestra 1024x600 e mouse al posto del touch
 - `fw/hello`             primo firmware: seriale + log, verifica toolchain e scheda (fase 0)
 - `fw/display`           secondo firmware: accende il pannello 1024x600 via MIPI-DSI (fase 1)
 - `fw/audit`             inventario dell'hardware: interroga i componenti via USB (esito in `docs/hardware.md`)
+- `fw/bsp`               driver della scheda: pannello, touch, luminosità, log USB
+- `fw/demo`              la PPU sul pannello vero, su due core, con touch (`--features probe` per le misure)
 - `fw/audio`             prova audio: suona due note e ascolta dal microfono
 - `factory/`             dump del firmware di fabbrica (NON committare: in .gitignore)
 - `tools/`               script per setup, dump e flash

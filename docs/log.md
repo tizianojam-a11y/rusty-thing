@@ -1,5 +1,13 @@
 # Log delle sessioni
 
+## 2026-12-15 (PPU sul pannello vero: 60 quadri/s)
+- Le scene del simulatore girano sulla scheda a 60 quadri/s (da 12 e 11). Cosa ha contato, in ordine: watchpoint dello stack di esp-hal
+  spento, cicli interni riscritti, copia in PSRAM affidata al DMA, Zba/Zbb accese, niente conversioni a 64 bit. Numeri in bench.md.
+- La PPU veloce è confrontata pixel per pixel con la versione semplice (`reference.rs`) su 400 scene casuali, e sulla scheda a ogni avvio.
+- Nuovi `fw/bsp` (pannello a tre buffer, GT911, luminosità via RMT: esp-hal non ha LEDC per il P4), `fw/demo`, `crates/rusty-demo`.
+- Priorità data dall'utente: il driver grafico deve essere il più efficiente possibile. Prossimo: istruzioni vettoriali PIE, poi PPA e 2D-DMA.
+- Da fare con l'utente: guardare la demo e toccare lo schermo (scala del touch), cassa, microSD.
+
 ## 2026-12-15 (mattina, stessa sessione: prova audio)
 - Nuovo `fw/audio`: ES8311 a 16 kHz (registri dal driver di Espressif) e I2S nei due versi. Il codec riceve la nota (controllo interno
   riuscito) ma né il microfono né l'utente la sentono: nessuna cassa collegata. Il microfono invece è vivo: 13 a stanza vuota, fino a 780

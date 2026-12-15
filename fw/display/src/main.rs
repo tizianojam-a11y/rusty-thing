@@ -2,17 +2,13 @@
 //!
 //! Ordine delle operazioni, lo stesso del firmware di fabbrica (`bsp_display_new`):
 //! PSRAM per il framebuffer, reset del pannello, bus DSI, comandi di inizializzazione,
-//! modo video, retroilluminazione. I dati del pannello stanno in `jd9165.rs`.
+//! modo video, retroilluminazione. I dati del pannello stanno in `fw/bsp/src/jd9165.rs`.
 
 #![no_std]
 #![no_main]
 
-mod diag;
-mod jd9165;
-
 use esp_backtrace as _;
 use esp_hal::{
-    Blocking,
     delay::Delay,
     gpio::{Level, Output, OutputConfig},
     main,
@@ -23,10 +19,9 @@ use esp_hal::{
         dpi::{ColorFormat, DpiClockSource, DpiConfig, FrameTiming},
     },
     psram::{Psram, PsramConfig},
-    time::{Duration, Instant},
-    usb::usb_serial_jtag::{Config as UsbConfig, TxConfig, UsbSerialJtag, UsbSerialJtagTx},
+    time::Instant,
 };
-use static_cell::StaticCell;
+use rusty_bsp::{diag, jd9165, usb_log};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -105,25 +100,7 @@ fn fill_box(fb: &mut [u8], x0: usize, y0: usize, color: Option<u16>) {
 #[main]
 fn main() -> ! {
     let peripherals = esp_hal::init(esp_hal::Config::default());
-    // Log sulla USB-Serial/JTAG del P4 (COM3 sul PC), come fw/hello.
-    //
-    // Non si usa `esp_log::init_usb!`: il suo trasmettitore aspetta fino a 50 ms che il PC legga,
-    // con le interruzioni bloccate. Se nessuno legge la seriale, sono più di due quadri: il DMA
-    // del display esaurisce i suoi due descrittori, che l'interruzione di fine quadro deve
-    // rinnovare, e si ferma per sempre. Con 2 ms il messaggio si perde, l'immagine no.
-    static LOG_TX: StaticCell<UsbSerialJtagTx<'static, Blocking>> = StaticCell::new();
-    let (_, mut log_tx) = UsbSerialJtag::new(
-        peripherals.USB_DEVICE,
-        peripherals.GPIO25,
-        peripherals.GPIO24,
-        UsbConfig::default(),
-    )
-    .expect("USB-Serial/JTAG non disponibile")
-    .split();
-    log_tx
-        .apply_config(&TxConfig::default().with_timeout(Duration::from_millis(2)))
-        .expect("configurazione della seriale rifiutata");
-    esp_log::init(LOG_TX.init(log_tx));
+    usb_log::init(peripherals.USB_DEVICE, peripherals.GPIO25, peripherals.GPIO24);
     let delay = Delay::new();
 
     log::info!("rusty-thing  |  ESP32-P4  |  fase 1: display");

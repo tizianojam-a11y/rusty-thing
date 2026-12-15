@@ -1,6 +1,14 @@
 //! Le scene dimostrative della PPU: asset procedurali, nessun file esterno.
-//! Le usano sia la finestra interattiva sia il benchmark senza finestra.
+//! Le usano il simulatore (finestra e benchmark) e il firmware `fw/demo` sulla scheda.
+//!
+//! [`Demo::update`] avanza lo stato, [`Demo::scene`] lo descrive alla PPU: separati, così sulla
+//! scheda due core possono comporre insieme righe diverse della stessa scena.
 
+#![no_std]
+
+extern crate alloc;
+
+use alloc::{vec, vec::Vec};
 use rusty_hal::TouchPoint;
 use rusty_ppu::*;
 
@@ -10,6 +18,9 @@ const TRACK: usize = 128;
 const HORIZON: usize = 220;
 /// Prima riga sotto l'orizzonte disegnata dal pavimento: le primissime sono solo moiré.
 const FLOOR_FIRST_ROW: usize = 2;
+/// Navicelle che girano attorno al dito, e raggio del cerchio in pixel.
+const RING: usize = 8;
+const RING_RADIUS: f32 = 64.0;
 const CAM_HEIGHT: f32 = 96.0;
 const CAM_FOCAL: f32 = 300.0;
 
@@ -32,7 +43,28 @@ impl SceneKind {
     }
 }
 
+/// Seno in singola precisione, errore sotto 0,0002. `libm::sinf` calcola in doppia, che il P4
+/// deve emulare: qui il seno serve centinaia di volte a frame.
+fn sin(x: f32) -> f32 {
+    use core::f32::consts::{FRAC_PI_2, PI, TAU};
+    let turns = x / TAU;
+    let mut a = (turns - (turns + if turns < 0.0 { -0.5 } else { 0.5 }) as i32 as f32) * TAU;
+    if a > FRAC_PI_2 {
+        a = PI - a;
+    } else if a < -FRAC_PI_2 {
+        a = -PI - a;
+    }
+    let a2 = a * a;
+    a * (1.0 - a2 / 6.0 * (1.0 - a2 / 20.0 * (1.0 - a2 / 42.0)))
+}
+
+fn cos(x: f32) -> f32 {
+    sin(x + core::f32::consts::FRAC_PI_2)
+}
+
 pub struct Demo {
+    kind: SceneKind,
+    frame: u32,
     w: usize,
     h: usize,
     pal: [Rgb565; 256],
@@ -108,6 +140,8 @@ impl Demo {
         }
 
         Self {
+            kind: SceneKind::Parallax,
+            frame: 0,
             w,
             h,
             pal,
@@ -126,75 +160,93 @@ impl Demo {
     }
 
     /// Avanza la scena di un frame e la compone in `fb`. `pointer` è il tocco
-    /// (o il mouse premuto): guida la navicella di testa o sterza la camera.
+    /// (o il mouse premuto): guida la squadriglia o sterza la camera.
     pub fn render(&mut self, kind: SceneKind, frame: u32, pointer: Option<TouchPoint>, fb: &mut [u16]) -> FrameStats {
+        self.update(kind, frame, pointer);
+        rusty_ppu::render(&self.scene(), fb, self.w, self.h)
+    }
+
+    /// Avanza lo stato di un frame, senza disegnare.
+    pub fn update(&mut self, kind: SceneKind, frame: u32, pointer: Option<TouchPoint>) {
+        self.kind = kind;
+        self.frame = frame;
         match kind {
-            SceneKind::Parallax => self.render_parallax(frame, pointer, fb),
-            SceneKind::Mode7 => self.render_mode7(frame, pointer, fb),
+            SceneKind::Parallax => self.update_parallax(pointer),
+            SceneKind::Mode7 => self.update_mode7(pointer),
         }
     }
 
-    fn render_parallax(&mut self, frame: u32, pointer: Option<TouchPoint>, fb: &mut [u16]) -> FrameStats {
-        let f = frame as i32;
+    /// Lo stato corrente come lo vuole la PPU.
+    pub fn scene(&self) -> Scene<'_> {
         let ts = Tileset::new(&self.tiles);
-        let mut l_sky = Layer::new(ts, &self.sky, SKY_W, SKY_H);
-        l_sky.scroll_x = f / 4;
-        let mut l_wall = Layer::new(ts, &self.wall, WALL_W, WALL_H);
-        l_wall.scroll_x = f / 2;
-        let mut l_ground = Layer::new(ts, &self.ground, WALL_W, WALL_H);
-        l_ground.scroll_x = f;
         let mut layers = [None; MAX_LAYERS];
-        layers[0] = Some(l_ground);
-        layers[1] = Some(l_wall);
-        layers[2] = Some(l_sky);
-
-        for (i, s) in self.sprites.iter_mut().enumerate() {
-            let ph = (frame as f32 + i as f32 * 3.0) * 0.05;
-            s.x = (60 + (i % 20) * 48) as i16 + (ph.sin() * 20.0) as i16;
-            s.y = (40 + (i / 20) * 50) as i16 + (ph.cos() * 16.0) as i16;
-            s.flags |= Sprite::VISIBLE;
+        let mut l_sky = Layer::new(ts, &self.sky, SKY_W, SKY_H);
+        match self.kind {
+            SceneKind::Parallax => {
+                let f = self.frame as i32;
+                l_sky.scroll_x = f / 4;
+                let mut l_wall = Layer::new(ts, &self.wall, WALL_W, WALL_H);
+                l_wall.scroll_x = f / 2;
+                let mut l_ground = Layer::new(ts, &self.ground, WALL_W, WALL_H);
+                l_ground.scroll_x = f;
+                layers[0] = Some(l_ground);
+                layers[1] = Some(l_wall);
+                layers[2] = Some(l_sky);
+            }
+            SceneKind::Mode7 => {
+                let mut l_floor = Layer::new(ts, &self.track, TRACK, TRACK);
+                l_floor.affine =
+                    Some(Affine { lines: &self.floor_lines, y0: (HORIZON + FLOOR_FIRST_ROW) as i32, wrap: true });
+                // Il cielo ruota con la camera: uno scroll proporzionale all'angolo.
+                l_sky.scroll_x = (self.cam_angle * 160.0) as i32;
+                l_sky.rows.1 = (HORIZON + FLOOR_FIRST_ROW) as i32;
+                layers[0] = Some(l_floor);
+                layers[1] = Some(l_sky);
+            }
         }
-        // Lo sprite 0 è davanti a tutti: segue il dito.
-        if let Some(p) = pointer {
-            self.sprites[0].x = p.x as i16 - 8;
-            self.sprites[0].y = p.y as i16 - 8;
-        }
-
-        let scene = Scene {
+        Scene {
             palette: &self.pal,
             backdrop: rgb(0, 0, 0),
             layers,
             sprites: &self.sprites,
             sprite_tiles: Tileset::new(&self.sprite_tiles),
-        };
-        rusty_ppu::render(&scene, fb, self.w, self.h)
+        }
     }
 
-    fn render_mode7(&mut self, frame: u32, pointer: Option<TouchPoint>, fb: &mut [u16]) -> FrameStats {
+    fn update_parallax(&mut self, pointer: Option<TouchPoint>) {
+        let frame = self.frame as f32;
+        for (i, s) in self.sprites.iter_mut().enumerate() {
+            let ph = (frame + i as f32 * 3.0) * 0.05;
+            s.x = (60 + (i % 20) * 48) as i16 + (sin(ph) * 20.0) as i16;
+            s.y = (40 + (i / 20) * 50) as i16 + (cos(ph) * 16.0) as i16;
+            s.flags |= Sprite::VISIBLE;
+        }
+        // I primi sprite sono davanti a tutti: girano in cerchio attorno al dito, così si vedono
+        // anche se il dito copre il punto toccato.
+        if let Some(p) = pointer {
+            for (i, s) in self.sprites.iter_mut().take(RING).enumerate() {
+                let a = frame * 0.06 + i as f32 * core::f32::consts::TAU / RING as f32;
+                s.x = p.x as i16 - 8 + (cos(a) * RING_RADIUS) as i16;
+                s.y = p.y as i16 - 8 + (sin(a) * RING_RADIUS) as i16;
+            }
+        }
+    }
+
+    fn update_mode7(&mut self, pointer: Option<TouchPoint>) {
         // Senza tocco la camera gira in tondo sulla pista; col tocco si sterza.
         let turn = match pointer {
             Some(p) => (p.x as f32 - self.w as f32 * 0.5) / (self.w as f32 * 0.5) * 0.03,
             None => 0.0066,
         };
         self.cam_angle += turn;
-        let (sin, cos) = self.cam_angle.sin_cos();
-        self.cam_x += cos * 2.0;
-        self.cam_y += sin * 2.0;
+        let (sin_a, cos_a) = (sin(self.cam_angle), cos(self.cam_angle));
+        self.cam_x += cos_a * 2.0;
+        self.cam_y += sin_a * 2.0;
 
         for (i, line) in self.floor_lines.iter_mut().enumerate() {
             let row = (i + FLOOR_FIRST_ROW) as i32;
-            *line = AffineLine::floor(self.cam_x, self.cam_y, cos, sin, CAM_HEIGHT, CAM_FOCAL, self.w, row);
+            *line = AffineLine::floor(self.cam_x, self.cam_y, cos_a, sin_a, CAM_HEIGHT, CAM_FOCAL, self.w, row);
         }
-
-        let ts = Tileset::new(&self.tiles);
-        let mut l_floor = Layer::new(ts, &self.track, TRACK, TRACK);
-        l_floor.affine = Some(Affine { lines: &self.floor_lines, y0: (HORIZON + FLOOR_FIRST_ROW) as i32, wrap: true });
-        let mut l_sky = Layer::new(ts, &self.sky, SKY_W, SKY_H);
-        // Il cielo ruota con la camera: uno scroll proporzionale all'angolo.
-        l_sky.scroll_x = (self.cam_angle * 160.0) as i32;
-        let mut layers = [None; MAX_LAYERS];
-        layers[0] = Some(l_floor);
-        layers[1] = Some(l_sky);
 
         // Una squadriglia a V che ondeggia sopra la pista; il resto degli sprite è spento.
         for (i, s) in self.sprites.iter_mut().enumerate() {
@@ -204,20 +256,11 @@ impl Demo {
             }
             let wing = (i as i32 + 1) / 2;
             let side = if i % 2 == 0 { 1 } else { -1 };
-            let bob = ((frame as f32 + i as f32 * 9.0) * 0.08).sin() * 6.0;
+            let bob = sin((self.frame as f32 + i as f32 * 9.0) * 0.08) * 6.0;
             s.x = (self.w as i32 / 2 - 8 + side * wing * 44) as i16;
             s.y = (380 + wing * 26) as i16 + bob as i16;
             s.flags |= Sprite::VISIBLE;
         }
-
-        let scene = Scene {
-            palette: &self.pal,
-            backdrop: rgb(0, 0, 0),
-            layers,
-            sprites: &self.sprites,
-            sprite_tiles: Tileset::new(&self.sprite_tiles),
-        };
-        rusty_ppu::render(&scene, fb, self.w, self.h)
     }
 }
 
@@ -269,9 +312,9 @@ fn build_track() -> Vec<MapEntry> {
     for ty in 0..TRACK {
         for tx in 0..TRACK {
             let (dx, dy) = (tx as f32 + 0.5 - c, ty as f32 + 0.5 - c);
-            let r = (dx * dx + dy * dy).sqrt();
+            let r = libm::sqrtf(dx * dx + dy * dy);
             // Settore angolare: alterna i colori del cordolo e i tratti della mezzeria.
-            let sector = ((dy.atan2(dx) + core::f32::consts::PI) * 24.0 / core::f32::consts::PI) as usize;
+            let sector = ((libm::atan2f(dy, dx) + core::f32::consts::PI) * 24.0 / core::f32::consts::PI) as usize;
             let tile = if (31.0..33.0).contains(&r) || (43.0..45.0).contains(&r) {
                 if sector % 2 == 0 { 10 } else { 11 }
             } else if (37.5..38.5).contains(&r) && sector % 2 == 0 {
@@ -324,4 +367,30 @@ fn build_sprite_tiles() -> Vec<u8> {
         }
     }
     t
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+
+    #[test]
+    fn sine_is_close_to_std() {
+        for i in -4000..4000 {
+            let x = i as f32 * 0.01;
+            assert!((sin(x) - x.sin()).abs() < 4e-4, "sin({x}) = {} invece di {}", sin(x), x.sin());
+            assert!((cos(x) - x.cos()).abs() < 4e-4, "cos({x})");
+        }
+    }
+
+    #[test]
+    fn ring_follows_the_finger() {
+        let mut d = Demo::new(1024, 600);
+        d.update(SceneKind::Parallax, 10, Some(TouchPoint { id: 0, x: 500, y: 300 }));
+        for s in d.scene().sprites.iter().take(RING) {
+            let (dx, dy) = (s.x as i32 + 8 - 500, s.y as i32 + 8 - 300);
+            let r = dx * dx + dy * dy;
+            assert!((61 * 61..=66 * 66).contains(&r), "raggio^2 {r}");
+        }
+    }
 }

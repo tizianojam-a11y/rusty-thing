@@ -1156,17 +1156,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "rusty-bsp"
+version = "0.0.1"
+dependencies = [
+ "esp-hal",
+ "esp-log",
+ "esp32p4",
+ "log",
+ "rusty-hal",
+ "static_cell",
+]
+
+[[package]]
 name = "rusty-display"
 version = "0.0.1"
 dependencies = [
  "esp-backtrace",
  "esp-bootloader-esp-idf",
  "esp-hal",
- "esp-log",
- "esp32p4",
  "log",
- "static_cell",
+ "rusty-bsp",
 ]
+
+[[package]]
+name = "rusty-hal"
+version = "0.0.1"
 
 [[package]]
 name = "ryu"

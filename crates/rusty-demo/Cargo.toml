@@ -1,0 +1,10 @@
+[package]
+name = "rusty-demo"
+version = "0.0.1"
+edition = "2024"
+description = "Scene dimostrative della PPU, uguali sul simulatore e sulla scheda. no_std + alloc."
+
+[dependencies]
+rusty-hal = { path = "../rusty-hal" }
+rusty-ppu = { path = "../rusty-ppu" }
+libm = "0.2"
