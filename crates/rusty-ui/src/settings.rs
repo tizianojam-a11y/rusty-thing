@@ -157,6 +157,8 @@ pub struct SettingsScreen {
     languages: [Button; Lang::ALL.len()],
     info: Info,
     minutes: u32,
+    /// L'ultimo avvio è venuto da un errore.
+    fell: bool,
     restart: Restart,
     again: Button,
 }
@@ -197,6 +199,7 @@ impl SettingsScreen {
             languages: [language(0), language(1)],
             info: Info { version: "-", processor: "-", revision: (0, 0), mhz: 0, flash: 0, psram: 0 },
             minutes: 0,
+            fell: false,
             restart: Restart::No,
             again: Button::new(RESTART),
         };
@@ -253,6 +256,12 @@ impl SettingsScreen {
 
     pub fn set_info(&mut self, info: Info) {
         (self.info, self.dirty) = (info, Bands::ALL);
+    }
+
+    /// È ripartita da sola dopo un errore: si dice accanto a da quanto è accesa.
+    pub fn set_fell(&mut self, fell: bool) {
+        self.fell = fell;
+        self.dirty.mark(fact(4));
     }
 
     /// Da quanti minuti è accesa. Si può chiamare a ogni quadro.
@@ -550,13 +559,16 @@ impl SettingsScreen {
             Some([a, b, c, d]) => write!(address, "{a}.{b}.{c}.{d}"),
             None => write!(address, "{}", Text::NotConnected.get(self.lang)),
         };
-        let mut time = Line::<24>::new();
+        let mut time = Line::<48>::new();
         let (days, hours, minutes) = (self.minutes / 1440, self.minutes / 60 % 24, self.minutes % 60);
         let _ = match (days, hours) {
             (0, 0) => write!(time, "{minutes} min"),
             (0, _) => write!(time, "{hours} h {minutes} min"),
             _ => write!(time, "{days} {} {hours} h", if self.lang == Lang::It { "g" } else { "d" }),
         };
+        if self.fell {
+            let _ = write!(time, ", {}", Text::AfterError.get(self.lang));
+        }
         let Info { version, processor, revision: (major, minor), mhz, flash, psram } = self.info;
         let mut chip = Line::<48>::new();
         let _ = write!(chip, "{processor} v{major}.{minor}, 2 x {mhz} MHz");

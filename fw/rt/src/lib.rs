@@ -36,6 +36,7 @@ use rusty_kernel::{
     executor::{Executor, Host},
     sched::{CORES, Scheduler, State, TaskId},
     time::{Micros, TimerQueue},
+    watch::Watch,
 };
 use static_cell::ConstStaticCell;
 
@@ -80,9 +81,11 @@ struct Info {
     limit: usize,
     ticks: u64,
     switches: u32,
+    /// Quante volte si è fermato ad aspettare.
+    parks: u32,
 }
 
-const EMPTY: Info = Info { name: "", sp: core::ptr::null_mut(), bottom: core::ptr::null_mut(), limit: 0, ticks: 0, switches: 0 };
+const EMPTY: Info = Info { name: "", sp: core::ptr::null_mut(), bottom: core::ptr::null_mut(), limit: 0, ticks: 0, switches: 0, parks: 0 };
 
 struct Kernel {
     sched: Scheduler<MAX_TASKS>,
@@ -413,6 +416,8 @@ fn park_impl(deadline: u64) {
     let (core, id, stop) = with(|k| {
         let core = core();
         let id = k.sched.current(core).expect("solo un task può fermarsi");
+        let parks = &mut k.tasks[id as usize].parks;
+        *parks = parks.wrapping_add(1);
         (core, id, k.sched.park(core, deadline))
     });
     if stop {
@@ -525,6 +530,35 @@ pub struct Usage {
     pub switches: u32,
     /// Byte di pila mai toccati; `None` se la pila non è del kernel.
     pub stack_free: Option<usize>,
+}
+
+/// Il nome di un task che consuma CPU da troppo tempo senza mai fermarsi, se ce n'è uno. Vede anche chi gira
+/// sull'altro core a interruzioni spente.
+pub fn stuck(watch: &mut Watch<MAX_TASKS>) -> Option<&'static str> {
+    (0..MAX_TASKS).find_map(|i| {
+        let seen = with(|k| {
+            let state = k.sched.state(i as TaskId);
+            if !matches!(state, State::Ready | State::Running) {
+                return None;
+            }
+            let (info, core) = (&k.tasks[i], k.sched.core_of(i as TaskId));
+            // I consumi si aggiornano a ogni cambio: di chi sta girando manca l'ultimo pezzo.
+            let running = if state == State::Running { timer::ticks().saturating_sub(k.since[core]) } else { 0 };
+            Some((info.name, info.parks, info.ticks + running))
+        });
+        match seen {
+            Some((name, parks, spent)) => watch.check(i, parks, spent).then_some(name),
+            None => {
+                watch.forget(i);
+                None
+            }
+        }
+    })
+}
+
+/// Per [`stuck`]: oltre `micros` di CPU senza una pausa un task è bloccato.
+pub const fn watch(micros: Micros) -> Watch<MAX_TASKS> {
+    Watch::new(micros * timer::TICKS_PER_US)
 }
 
 /// Passa a `f` i consumi di ogni task, e per ultimo il riposo dei due core.

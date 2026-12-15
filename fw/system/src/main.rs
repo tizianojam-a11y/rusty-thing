@@ -21,13 +21,16 @@ use esp_hal::{
     efuse::chip_revision,
     gpio::{Level, Output, OutputConfig},
     main,
+    rtc_cntl::Rtc,
     sdmmc::{Config, SdHostController, SlotConfig},
     system::{Cpu, CpuControl, software_reset},
+    time::Duration,
 };
 use log::info;
 use rusty_bsp::{
     backlight::Backlight,
     camera as eye,
+    fate::{self, Keeper},
     gt911::Gt911,
     i2c, panel,
     pixels::{Shrink, Stamp},
@@ -41,6 +44,7 @@ use rusty_hosted::{
     peer::{Address, Bond, Fault, Link as Pairing},
     wifi::Security,
 };
+use rusty_kernel::watch::Boot;
 use rusty_net::{
     ip,
     service::{self, Command, Credentials, Phase, Storage},
@@ -74,6 +78,8 @@ const PRIO_SCREEN: u8 = 20;
 const PRIO_TOUCH: u8 = 21;
 /// Da un quadro all'altro ha 12 ms per ridare un buffer al sensore, e ne usa pochi milionesimi.
 const PRIO_CAMERA: u8 = 22;
+/// Sopra a tutti: deve girare anche quando un altro non si ferma più. Le bastano pochi milionesimi al secondo.
+const PRIO_GUARD: u8 = 30;
 const PRIO_NET: u8 = 10;
 const PRIO_STORE: u8 = 4;
 const PRIO_MEMORY: u8 = 3;
@@ -89,6 +95,7 @@ static CAMERA: ConstStaticCell<Stack<{ 6 * 1024 }>> = ConstStaticCell::new(Stack
 static NET: ConstStaticCell<Stack<{ 12 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static MEMORY: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
 static STORE: ConstStaticCell<Stack<{ 16 * 1024 }>> = ConstStaticCell::new(Stack::new());
+static GUARD: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
 static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::new(Lang::It, 80));
@@ -418,11 +425,68 @@ fn send(command: Option<Command>) {
     }
 }
 
+/// Oltre, un task che gira senza mai fermarsi è bloccato. Un'app che ha bisogno di calcolare più a lungo dovrà
+/// dirlo (passo A4 del piano): per ora qui ci sono solo task del sistema.
+const STUCK_US: u64 = 8_000_000;
+/// Oltre, riavvia il chip da solo: nessuno è più in grado di farlo.
+const MUTE_US: u64 = 12_000_000;
+/// Chi resta in piedi tanto è guarito.
+const HEALTHY_US: u64 = 60_000_000;
+
+/// Controlla che tutti vadano avanti, e nutre il watchdog del chip.
+fn guard(mut keeper: Keeper) -> ! {
+    let mut watch = rt::watch(STUCK_US);
+    let start = rt::now();
+    let mut well = false;
+    loop {
+        keeper.feed();
+        if let Some(name) = rt::stuck(&mut watch) {
+            panic!("il task '{name}' gira da {} secondi senza mai fermarsi", STUCK_US / 1_000_000);
+        }
+        if !well && rt::now() - start > HEALTHY_US {
+            well = true;
+            fate::healthy();
+        }
+        rt::sleep(1_000_000);
+    }
+}
+
+/// Un guasto fatto apposta, 20 secondi dopo l'avvio.
+#[cfg(any(feature = "fall-test", feature = "hang-test", feature = "mute-test"))]
+fn misbehave() -> ! {
+    rt::sleep(20_000_000);
+    info!("guasto: comincia");
+    if cfg!(feature = "mute-test") {
+        // Come chi si blocca con un lock in mano: da qui nemmeno il kernel gira più, su nessuno dei due core.
+        critical_section::with(|_| loop {
+            core::hint::spin_loop();
+        })
+    }
+    if cfg!(feature = "hang-test") {
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+    panic!("errore fatto apposta");
+}
+
 #[main]
 fn main() -> ! {
     let p = rusty_bsp::init();
     usb_log::init(p.USB_DEVICE, p.GPIO25, p.GPIO24);
     info!("rusty-thing, avvio per {:?}", esp_hal::system::reset_reason());
+    let past = fate::begin();
+    if past.fell {
+        log::error!("ripartita dopo un errore, {} di fila, avvio {:?}: {}", past.falls, past.boot, fate::Reason);
+    }
+    if past.boot == Boot::Stop {
+        // Cade anche con solo lo schermo: riprovare senza sosta scalda e basta. La luce è spenta.
+        loop {
+            esp_hal::interrupt::wait_for_interrupt();
+        }
+    }
+    let careful = past.boot == Boot::Careful;
+    let keeper = Keeper::new(Rtc::new(p.RTC_TIMER).rwdt, Duration::from_micros(MUTE_US));
     // L'orologio di `rt` non riparte da zero a ogni avvio.
     let born = rt::now();
     let journal = memory::open(p.FLASH);
@@ -440,45 +504,51 @@ fn main() -> ! {
     let mut cpu = CpuControl::new(p.CPU_CTRL);
     let _core1 = cpu.start_app_core(BOOT1.take(), || rt::run_second_core()).expect("secondo core");
     rt::spawn("log", PRIO_LOG, Cpu::ProCpu, LOG.take(), || rt::block_on(usb_log::pump()));
+    rt::spawn("guardia", PRIO_GUARD, Cpu::ProCpu, GUARD.take(), move || guard(keeper));
     let helper = rt::spawn("aiuto", PRIO_SCREEN, Cpu::AppCpu, HELPER.take(), || gfx::worker(other));
     service::notify(Task::current());
     let storage = STORAGE.take();
     let space = psram.split_off_mut(..storage::SPACE).expect("PSRAM finita");
     let screen = Task::current();
     // Il driver del controller si crea dentro il task: le sue interruzioni sono del core che lo usa.
-    rt::spawn("rete", PRIO_NET, Cpu::AppCpu, NET.take(), move || {
-        static HOST: StaticCell<SdHostController> = StaticCell::new();
-        let host: &'static SdHostController = HOST.init(SdHostController::new(p.SDHOST, Config::default()).expect("controller SDIO"));
-        // La microSD è sull'altro slot dello stesso controller. Si prepara qui, prima che la radio parli.
-        let card = host
-            .slot::<0>(SlotConfig::default())
-            .expect("slot 0")
-            .with_clk(p.GPIO43)
-            .with_cmd(p.GPIO44)
-            .with_data0(p.GPIO39)
-            .with_data1(p.GPIO40)
-            .with_data2(p.GPIO41)
-            .with_data3(p.GPIO42)
-            .into_async();
-        let slot = host
-            .slot::<1>(SlotConfig::default())
-            .expect("slot 1")
-            .with_clk(p.GPIO18)
-            .with_cmd(p.GPIO19)
-            .with_data0(p.GPIO14)
-            .with_data1(p.GPIO15)
-            .with_data2(p.GPIO16)
-            .with_data3(p.GPIO17)
-            .into_async();
-        let card = Sd::new(card, rusty_net::turns::give_way);
-        rt::spawn("archivio", PRIO_STORE, Cpu::ProCpu, STORE.take(), move || storage::run(card, screen, space));
-        service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage, memory::remember, memory::remember_gamepad)
-    });
+    // Dopo troppi errori di fila si parte senza radio, microSD e camera: almeno lo schermo risponde.
+    if !careful {
+        rt::spawn("rete", PRIO_NET, Cpu::AppCpu, NET.take(), move || {
+            static HOST: StaticCell<SdHostController> = StaticCell::new();
+            let host: &'static SdHostController = HOST.init(SdHostController::new(p.SDHOST, Config::default()).expect("controller SDIO"));
+            // La microSD è sull'altro slot dello stesso controller. Si prepara qui, prima che la radio parli.
+            let card = host
+                .slot::<0>(SlotConfig::default())
+                .expect("slot 0")
+                .with_clk(p.GPIO43)
+                .with_cmd(p.GPIO44)
+                .with_data0(p.GPIO39)
+                .with_data1(p.GPIO40)
+                .with_data2(p.GPIO41)
+                .with_data3(p.GPIO42)
+                .into_async();
+            let slot = host
+                .slot::<1>(SlotConfig::default())
+                .expect("slot 1")
+                .with_clk(p.GPIO18)
+                .with_cmd(p.GPIO19)
+                .with_data0(p.GPIO14)
+                .with_data1(p.GPIO15)
+                .with_data2(p.GPIO16)
+                .with_data3(p.GPIO17)
+                .into_async();
+            let card = Sd::new(card, rusty_net::turns::give_way);
+            rt::spawn("archivio", PRIO_STORE, Cpu::ProCpu, STORE.take(), move || storage::run(card, screen, space));
+            service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage, memory::remember, memory::remember_gamepad)
+        });
+    }
     if let Some(journal) = journal {
         rt::spawn("memoria", PRIO_MEMORY, Cpu::ProCpu, MEMORY.take(), move || memory::run(journal));
     }
     let screen = Task::current();
-    rt::spawn("camera", PRIO_CAMERA, Cpu::ProCpu, CAMERA.take(), move || camera::run(camera, screen));
+    if !careful {
+        rt::spawn("camera", PRIO_CAMERA, Cpu::ProCpu, CAMERA.take(), move || camera::run(camera, screen));
+    }
     let settings = memory::current();
     if let Some(n) = settings.network
         && let Some(known) = Credentials::new(n.name.get(), n.password.get())
@@ -495,6 +565,12 @@ fn main() -> ! {
             rt::spawn("touch", PRIO_TOUCH, Cpu::ProCpu, TOUCH.take(), move || touch_task(touch, screen));
         }
         Err(e) => log::error!("touch assente: {e:?}"),
+    }
+
+    #[cfg(any(feature = "fall-test", feature = "hang-test", feature = "mute-test"))]
+    {
+        static BAD: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
+        rt::spawn("guasto", 5, Cpu::AppCpu, BAD.take(), || misbehave());
     }
 
     #[cfg(feature = "latency-test")]
@@ -540,6 +616,7 @@ fn main() -> ! {
         log::error!("{left_out} app con la scheda illeggibile");
     }
     screen.settings.set(if settings.language == 1 { Lang::En } else { Lang::It }, settings.brightness, settings.screen_off);
+    screen.settings.set_fell(past.fell);
     screen.settings.set_look(Look::from_bytes(settings.look));
     let revision = chip_revision();
     screen.settings.set_info(Info {

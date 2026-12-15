@@ -1,5 +1,12 @@
 # Log delle sessioni
 
+## 2026-12-15 (si rialza da solo: scritto, non ancora provato sulla scheda)
+- 👤 **Windows apre i file scritti dalla scheda**, accenti compresi, senza proporre riparazioni.
+- Un errore fatale salva il suo messaggio nella RAM a basso consumo (`fw/bsp/src/fate.rs`) e riavvia. Un task "guardia" trova chi gira da 8 secondi senza mai fermarsi e
+  ne dice il nome; se tace anche lui, dopo 12 secondi riavvia il watchdog del chip. Dopo 3 cadute di fila si parte senza radio, microSD e camera; dopo 5 ci si ferma al buio.
+- Le impostazioni dicono "dopo un errore" accanto a da quanto è accesa.
+- Da provare: errore, ciclo senza uscita, blocco muto, cadute a catena.
+
 ## 2026-12-15 (la microSD scrive, e le pile si calcolano)
 - **La microSD dell'utente è in exFAT**, formattata dalla scheda con la sua conferma, in un secondo. Scritti e riletti 64 MB senza una parola diversa, 198 file
   piccoli, un file allungato 100 volte, uno spostato. Ci sono rimasti sopra: 👤 da aprire su Windows.

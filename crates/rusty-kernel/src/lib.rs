@@ -7,6 +7,7 @@
 //! - [`channel`]: canali tipizzati a capacità fissa tra task.
 //! - [`sched`]: lo scheduler preemptive dei task con pila propria, un core alla volta; il cambio
 //!   di contesto per il P4 sta in `fw/rt`.
+//! - [`watch`]: chi è bloccato, e come ripartire dopo un errore.
 //! - [`time`]: orologio e coda dei timer, guidati dall'interrupt del timer.
 //!
 //! Le sezioni critiche passano dal crate `critical-section`: sul P4 le
@@ -24,3 +25,4 @@ pub mod executor;
 pub mod sched;
 pub mod time;
 pub mod waiters;
+pub mod watch;

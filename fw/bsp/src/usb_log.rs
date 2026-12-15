@@ -88,6 +88,7 @@ impl log::Log for Logger {
 
     fn log(&self, r: &log::Record) {
         if self.enabled(r.metadata()) {
+            crate::fate::overhear(r.args());
             let mut line = Line { text: [0; 200], len: 0 };
             // `Line` non fallisce mai; potrebbe un argomento, e allora la riga resta a metà.
             let _ = writeln!(line, "{} - {}", r.level(), r.args());
@@ -183,6 +184,12 @@ pub async fn pump() -> ! {
 /// non gira più nessun task, quindi si torna a scrivere direttamente, prima ciò che era in coda.
 #[unsafe(no_mangle)]
 extern "Rust" fn custom_pre_backtrace() {
+    if !crate::fate::fall() {
+        // È caduto anche l'altro core: racconta il primo.
+        loop {
+            core::hint::spin_loop();
+        }
+    }
     if !QUEUED.swap(false, Ordering::SeqCst) {
         return;
     }

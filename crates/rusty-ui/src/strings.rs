@@ -89,6 +89,7 @@ strings! {
     Memory: "Memoria", "Memory";
     Address: "Indirizzo di rete", "Network address";
     UpTime: "Acceso da", "Running for";
+    AfterError: "dopo un errore", "after an error";
     Restart: "Riavvia", "Restart";
     RestartSure: "Tocca ancora per riavviare", "Tap again to restart";
     Restarting: "Riavvio…", "Restarting…";

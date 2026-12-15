@@ -9,6 +9,7 @@ pub mod camera;
 pub mod i2c;
 pub mod pixels;
 pub mod diag;
+pub mod fate;
 pub mod gt911;
 pub mod jd9165;
 pub mod panel;
