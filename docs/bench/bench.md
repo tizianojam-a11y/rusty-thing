@@ -96,5 +96,9 @@
 | 2026-12-15 | dopo 3da09a9 | microSD, rilettura dello stesso file | 16,3 MB/s, nessuna parola diversa | attraverso `rusty-fs` |
 | 2026-12-15 | dopo 3da09a9 | microSD, file piccoli e aggiunte in fondo | 27 ms per file nuovo, 26 ms per riga aggiunta | 200 file e 100 righe; ogni modifica va subito sulla scheda |
 | 2026-12-15 | dopo 3da09a9 | pila del task della microSD: calcolata / misurata | 13520 / 12196 byte | `tools/stacks.py` contro "pila libera"; prima di `Desk` 22720 calcolati |
+| 2026-12-15 | dopo 23da19b | da un errore al sistema che riparte: primo metodo / metodo finale | circa 12 s / 0,5 s | `fall-test`, errore sul core 1; il log del PC segna l'ora |
+| 2026-12-15 | dopo 23da19b | ciclo senza uscita, e lock mai lasciato: dal guasto al riavvio | 10,5 s tutti e due | `hang-test`, `lock-test`: 8 s di pazienza più il giro della guardia |
+| 2026-12-15 | dopo 23da19b | blocco che ferma anche la guardia: dal guasto al riavvio | 12,5 s | `mute-test`, watchdog del chip a 12 s |
+| 2026-12-15 | dopo 23da19b | quanto costa la guardia | 8 us al secondo su un core | task `guardia`, 144 s di firmware normale |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

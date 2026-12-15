@@ -281,6 +281,8 @@ fn idle() -> ! {
 
 /// Prepara una pila perché il primo cambio esegua `f`. Restituisce la prima cornice e il fondo.
 fn prepare<const BYTES: usize, F: FnOnce() + Send + 'static>(stack: &'static mut Stack<BYTES>, f: F) -> (*mut u32, *mut u32) {
+    /// # Safety
+    /// `f` punta a una `F` valida che nessun altro leggerà: la si porta via da lì. Lo garantisce [`prepare`].
     unsafe extern "C" fn entry<F: FnOnce()>(f: *mut ()) -> ! {
         // SAFETY: `f` è la funzione scritta qui sotto; questo ingresso si esegue una volta sola.
         let f = unsafe { f.cast::<F>().read() };

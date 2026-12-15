@@ -15,7 +15,7 @@ mod storage;
 
 use core::{cell::Cell, mem::MaybeUninit};
 use critical_section::Mutex;
-use esp_backtrace as _;
+use esp_backtrace::Backtrace;
 use esp_hal::{
     clock::cpu_clock,
     efuse::chip_revision,
@@ -433,6 +433,11 @@ const MUTE_US: u64 = 12_000_000;
 /// Chi resta in piedi tanto è guarito.
 const HEALTHY_US: u64 = 60_000_000;
 
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    fate::fall(info, Backtrace::capture().frames().iter().map(|f| f.program_counter()))
+}
+
 /// Controlla che tutti vadano avanti, e nutre il watchdog del chip.
 fn guard(mut keeper: Keeper) -> ! {
     let mut watch = rt::watch(STUCK_US);
@@ -451,13 +456,21 @@ fn guard(mut keeper: Keeper) -> ! {
     }
 }
 
-/// Un guasto fatto apposta, 20 secondi dopo l'avvio.
-#[cfg(any(feature = "fall-test", feature = "hang-test", feature = "mute-test"))]
+/// Un guasto fatto apposta, 20 secondi dopo l'avvio, o quanti ne dice `FAULT_AFTER` quando si compila.
+#[cfg(feature = "fault")]
 fn misbehave() -> ! {
-    rt::sleep(20_000_000);
+    rt::sleep(option_env!("FAULT_AFTER").and_then(|s| s.parse().ok()).unwrap_or(20) * 1_000_000);
     info!("guasto: comincia");
-    if cfg!(feature = "mute-test") {
-        // Come chi si blocca con un lock in mano: da qui nemmeno il kernel gira più, su nessuno dei due core.
+    if cfg!(feature = "overflow-test") {
+        #[inline(never)]
+        #[allow(unconditional_recursion)]
+        fn deeper(n: u32) -> u32 {
+            let here = core::hint::black_box([n; 16]);
+            deeper(n + 1) + here[n as usize % 16]
+        }
+        info!("guasto: {}", deeper(0));
+    }
+    if cfg!(any(feature = "lock-test", feature = "mute-test")) {
         critical_section::with(|_| loop {
             core::hint::spin_loop();
         })
@@ -567,10 +580,11 @@ fn main() -> ! {
         Err(e) => log::error!("touch assente: {e:?}"),
     }
 
-    #[cfg(any(feature = "fall-test", feature = "hang-test", feature = "mute-test"))]
+    #[cfg(feature = "fault")]
     {
         static BAD: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
-        rt::spawn("guasto", 5, Cpu::AppCpu, BAD.take(), || misbehave());
+        let core = if cfg!(feature = "mute-test") { Cpu::ProCpu } else { Cpu::AppCpu };
+        rt::spawn("guasto", 5, core, BAD.take(), || misbehave());
     }
 
     #[cfg(feature = "latency-test")]

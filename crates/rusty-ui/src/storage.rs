@@ -72,6 +72,9 @@ pub enum State {
     /// C'è qualcosa, ma non si riesce a leggere.
     Faulty,
     In(Card),
+    Formatting,
+    /// La formattazione si è fermata prima della fine.
+    Unfinished,
     /// Chiusa: si può sfilare.
     Out,
 }
@@ -81,13 +84,21 @@ pub enum State {
 pub enum Action {
     /// Chiudere tutto, per sfilare la scheda.
     Remove,
+    /// Cancellare tutta la scheda e rifarla vuota. L'utente ha già confermato.
+    Format,
     /// Ripensarci: la scheda è ancora lì.
     Use,
 }
 
 const TOP: Rect = Rect::new(24, 96, 976, 96);
 const BUTTON: Rect = Rect::new(TOP.right() - 16 - 216, TOP.y + 16, 216, 64);
+const FORMAT: Rect = Rect::new(BUTTON.x - 12 - 184, BUTTON.y, 184, BUTTON.h);
 const VALUE: Rect = Rect::new(360, TOP.y, BUTTON.x - 24 - 360, TOP.h);
+/// La domanda prima di cancellare, al posto dei volumi. Chi preme due volte "Formatta" non conferma niente: sotto il
+/// dito, lì, non c'è più nessun pulsante.
+const ASK: Rect = Rect::new(TOP.x, 204, TOP.w, 236);
+const KEEP: Rect = Rect::new(ASK.x + 24, ASK.bottom() - 24 - 72, 440, 72);
+const ERASE: Rect = Rect::new(ASK.right() - 24 - 440, KEEP.y, 440, 72);
 const NOTE: Rect = Rect::new(32, 552, 800, 36);
 const MORE: Rect = Rect::new(840, NOTE.y, 160, NOTE.h);
 /// Dove comincia la metà destra di un volume: quanto è pieno.
@@ -100,18 +111,36 @@ const fn row(i: usize) -> Rect {
 pub struct StoragePage {
     state: State,
     button: Button,
+    format: Button,
+    /// Si sta chiedendo se cancellare davvero.
+    asking: bool,
+    keep: Button,
+    erase: Button,
 }
 
 impl StoragePage {
     pub const fn new() -> Self {
-        Self { state: State::Looking, button: Button::new(BUTTON) }
+        Self {
+            state: State::Looking,
+            button: Button::new(BUTTON),
+            format: Button::new(FORMAT),
+            asking: false,
+            keep: Button::new(KEEP),
+            erase: Button::new(ERASE),
+        }
+    }
+
+    /// Si entra nella pagina: una domanda lasciata a metà non resta lì ad aspettare un dito.
+    pub fn enter(&mut self) {
+        *self = Self { state: self.state, ..Self::new() };
     }
 
     pub fn set_state(&mut self, state: State, dirty: &mut Bands) {
         if self.state != state {
+            // Un dito già su un pulsante premerebbe quello nuovo, che fa un'altra cosa. E la domanda valeva per la
+            // scheda di prima.
             self.state = state;
-            // Un dito già sul pulsante premerebbe quello nuovo, che fa un'altra cosa.
-            self.button.cancel(dirty);
+            self.enter();
             *dirty = Bands::ALL;
         }
     }
@@ -124,15 +153,31 @@ impl StoragePage {
             State::Missing => line.write_str(Text::CardMissing.get(lang)),
             State::Faulty => line.write_str(Text::CardFaulty.get(lang)),
             State::Out => line.write_str(Text::CardOut.get(lang)),
+            State::Formatting => line.write_str(Text::CardFormatting.get(lang)),
+            State::Unfinished => line.write_str(Text::CardUnfinished.get(lang)),
         };
     }
 
     pub fn touch(&mut self, g: Gesture, dirty: &mut Bands) -> Option<Action> {
+        if self.asking {
+            let (keep, erase) = (self.keep.touch(g, dirty), self.erase.touch(g, dirty));
+            if keep || erase {
+                self.enter();
+                *dirty = Bands::ALL;
+            }
+            return erase.then_some(Action::Format);
+        }
         let action = match self.state {
             State::In(_) => Action::Remove,
-            State::Out => Action::Use,
+            State::Out | State::Unfinished => Action::Use,
             _ => return None,
         };
+        if matches!(self.state, State::In(_)) && self.format.touch(g, dirty) {
+            self.enter();
+            self.asking = true;
+            *dirty = Bands::ALL;
+            return None;
+        }
         self.button.touch(g, dirty).then_some(action)
     }
 
@@ -144,18 +189,38 @@ impl StoragePage {
             let mut line = Line::new();
             self.summary(&mut line, lang);
             let ink = match self.state {
-                State::Faulty => Color::Error,
-                State::In(_) | State::Out => Color::Text,
+                State::Faulty | State::Unfinished => Color::Error,
+                State::In(_) | State::Out | State::Formatting => Color::Text,
                 _ => Color::Dim,
             };
-            let button = matches!(self.state, State::In(_) | State::Out);
-            let value = if button { VALUE } else { Rect { w: TOP.right() - 24 - VALUE.x, ..VALUE } };
+            let end = match self.state {
+                _ if self.asking => TOP.right(),
+                State::In(_) => FORMAT.x,
+                State::Out | State::Unfinished => BUTTON.x,
+                _ => TOP.right(),
+            };
+            let value = Rect { w: end - 24 - VALUE.x, ..VALUE };
             p.label(&BODY, value, Align::Right, line.chars(), ink, Color::Panel);
             match self.state {
-                State::In(_) => self.button.paint(p, Text::CardRemove.get(lang), None, Style::Normal, true, Color::Panel),
-                State::Out => self.button.paint(p, Text::CardUse.get(lang), None, Style::Normal, true, Color::Panel),
+                _ if self.asking => {}
+                State::In(_) => {
+                    self.format.paint(p, Text::CardFormat.get(lang), None, Style::Normal, true, Color::Panel);
+                    self.button.paint(p, Text::CardRemove.get(lang), None, Style::Normal, true, Color::Panel);
+                }
+                State::Out | State::Unfinished => self.button.paint(p, Text::CardUse.get(lang), None, Style::Normal, true, Color::Panel),
                 _ => {}
             }
+        }
+        if self.asking {
+            if p.touches(ASK) {
+                p.round(ASK, R16, Color::Panel, Color::Screen);
+                let line = Rect::new(ASK.x + 24, ASK.y + 24, ASK.w - 48, 40);
+                p.label(&BODY, line, Align::Left, Text::CardErase.get(lang).chars(), Color::Text, Color::Panel);
+                p.label(&SMALL, Rect { y: line.bottom() + 4, h: 32, ..line }, Align::Left, Text::CardEraseAll.get(lang).chars(), Color::Dim, Color::Panel);
+                self.keep.paint(p, Text::Cancel.get(lang), None, Style::Normal, true, Color::Panel);
+                self.erase.paint(p, Text::EraseAll.get(lang), None, Style::Danger, true, Color::Panel);
+            }
+            return;
         }
         let note = match &self.state {
             State::In(card) => {
@@ -174,10 +239,12 @@ impl StoragePage {
                     let _ = write!(line, "+{}", card.more);
                     p.label(&SMALL, MORE, Align::Right, line.chars(), Color::Dim, Color::Screen);
                 }
-                Text::CardReadOnly
+                Text::CardNote
             }
             State::Missing => Text::CardInsert,
             State::Faulty => Text::CardTryAgain,
+            State::Formatting => Text::CardKeepIn,
+            State::Unfinished => Text::CardFormatAgain,
             State::Looking | State::Out => return,
         };
         p.label(&SMALL, NOTE, Align::Left, note.get(lang).chars(), Color::Dim, Color::Screen);
@@ -297,12 +364,15 @@ mod tests {
         for lang in Lang::ALL {
             let body = |t: Text| BODY.width(t.get(lang).chars());
             let small = |t: Text| SMALL.width(t.get(lang).chars());
-            for t in [Text::CardLooking, Text::CardMissing, Text::CardFaulty, Text::CardOut] {
+            for t in [Text::CardLooking, Text::CardMissing, Text::CardFaulty, Text::CardOut, Text::CardFormatting, Text::CardUnfinished] {
                 assert!(body(t) <= VALUE.w, "{t:?} {lang:?}");
                 assert!(t.get(lang).len() <= 24, "{t:?} {lang:?}: non entra nella riga del menu");
             }
             assert!(body(Text::CardRemove) <= BUTTON.w - 24 && body(Text::CardUse) <= BUTTON.w - 24, "{lang:?}");
-            for t in [Text::CardReadOnly, Text::CardInsert, Text::CardTryAgain] {
+            assert!(body(Text::CardFormat) <= FORMAT.w - 24 && body(Text::Cancel) <= KEEP.w - 24 && body(Text::EraseAll) <= ERASE.w - 24, "{lang:?}");
+            assert!(BODY.width("999 MB".chars()).max(BODY.width("99,9 GB".chars())) <= FORMAT.x - 24 - VALUE.x);
+            assert!(body(Text::CardErase) <= ASK.w - 48 && small(Text::CardEraseAll) <= ASK.w - 48, "{lang:?}");
+            for t in [Text::CardNote, Text::CardInsert, Text::CardTryAgain, Text::CardKeepIn, Text::CardFormatAgain] {
                 assert!(small(t) <= NOTE.w, "{t:?} {lang:?}");
             }
             let room = TOP.right() - 24 - USE;

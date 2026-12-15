@@ -29,6 +29,7 @@ impl Watermark {
     /// Marca la parte ancora libera della pila del core che la chiama (solo il core 0).
     #[inline(never)]
     pub fn paint_main() -> Self {
+        // SAFETY: simbolo del linker. Se ne prende solo l'indirizzo, non si legge mai come variabile.
         unsafe extern "C" {
             static mut _stack_end_cpu0: u32;
         }

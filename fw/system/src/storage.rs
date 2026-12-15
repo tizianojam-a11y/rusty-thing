@@ -1,4 +1,4 @@
-//! Il task della microSD: riconosce la scheda e racconta che cosa c'è. Ci scrive solo nella prova `sd-format-test`.
+//! Il task della microSD: riconosce la scheda, racconta che cosa c'è, e la formatta quando l'utente l'ha confermato.
 
 use core::{cell::Cell, sync::atomic::{AtomicBool, AtomicU32, Ordering}};
 use critical_section::Mutex;
@@ -27,9 +27,11 @@ struct Wish {
     watched: bool,
     /// Ha chiesto di togliere la scheda.
     out: bool,
+    /// Ha confermato di cancellare tutto. Vale una volta, per la scheda che ha visto.
+    erase: bool,
 }
 
-static WISH: Mutex<Cell<Wish>> = Mutex::new(Cell::new(Wish { watched: false, out: false }));
+static WISH: Mutex<Cell<Wish>> = Mutex::new(Cell::new(Wish { watched: false, out: false, erase: false }));
 static TASK: Mutex<Cell<Option<rt::Task>>> = Mutex::new(Cell::new(None));
 static STATE: Mutex<Cell<State>> = Mutex::new(Cell::new(State::Looking));
 static REVISION: AtomicU32 = AtomicU32::new(0);
@@ -53,7 +55,11 @@ pub fn watch(on: bool) {
 }
 
 pub fn obey(action: Action) {
-    wish(|w| w.out = action == Action::Remove);
+    wish(|w| match action {
+        Action::Remove => w.out = true,
+        Action::Use => w.out = false,
+        Action::Format => w.erase = true,
+    });
 }
 
 fn wanted() -> Wish {
@@ -95,9 +101,17 @@ pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8]) -> ! {
     // Una volta all'avvio, perché la scheda sia già pronta per chi la usa.
     let mut inside = look(&mut card, screen, space, desk);
     loop {
-        let Wish { watched, out } = wanted();
-        if out && inside {
-            // Non c'è niente da chiudere: si legge soltanto. Da qui nessuno la usa più.
+        let Wish { watched, out, erase } = wanted();
+        if erase {
+            wish(|w| w.erase = false);
+            // Se nel frattempo l'hanno cambiata, quella nuova non risponde: non è lei che si voleva cancellare.
+            if inside && matches!(state(), State::In(_)) && card.is_there() {
+                inside = wipe(&mut card, screen, space, desk);
+            }
+            continue;
+        }
+        if out && inside && matches!(state(), State::In(_)) {
+            // Non c'è niente da chiudere: i volumi si aprono e si richiudono ogni volta. Da qui nessuno la usa più.
             tell(State::Out, screen);
         }
         if !watched {
@@ -110,7 +124,7 @@ pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8]) -> ! {
             // Tolta: ciò che si era chiesto è fatto, e la prossima che entra si usa.
             wish(|w| w.out = false);
         }
-        if !inside || !wanted().out && matches!(state(), State::Out) {
+        if !inside || !wanted().out && matches!(state(), State::Out | State::Unfinished) {
             inside = look(&mut card, screen, space, desk);
         }
         rt::park_until(rt::now() + CHECK);
@@ -132,6 +146,27 @@ fn look(card: &mut Sd, screen: rt::Task, space: &mut [u8], desk: &mut Desk) -> b
     info!("microSD: {} MB a {} MHz, riconosciuta in {} us", card.blocks() >> 11, card.hz() / 1_000_000, rt::now() - t);
     tell(survey(card, space, desk).map_or(State::Faulty, State::In), screen);
     true
+}
+
+/// Cancella tutta la scheda e la rifà vuota, in exFAT. `true` se la scheda c'è ancora.
+#[inline(never)]
+fn wipe(card: &mut Sd, screen: rt::Task, space: &mut [u8], desk: &mut Desk) -> bool {
+    tell(State::Formatting, screen);
+    let t = rt::now();
+    let done = renew(card, Blank { label: "RUSTY", serial: t as u32, cluster: 0 }, space);
+    match done {
+        Ok(_) => {
+            info!("microSD: formattata in {} ms", (rt::now() - t) / 1000);
+            look(card, screen, space, desk)
+        }
+        Err(e) => {
+            warn!("microSD: formattazione fermata, {e:?}");
+            // Finché non lo si chiede non si riprova da soli: l'utente deve vedere com'è andata.
+            wish(|w| w.out = true);
+            tell(State::Unfinished, screen);
+            true
+        }
+    }
 }
 
 /// I volumi, e quanto sono pieni.

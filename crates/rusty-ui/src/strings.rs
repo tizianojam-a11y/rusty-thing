@@ -57,7 +57,15 @@ strings! {
     CardRemove: "Rimuovi", "Remove";
     CardUse: "Usa di nuovo", "Use again";
     CardEmpty: "Nessun volume", "No volumes";
-    CardReadOnly: "Per ora la scheda si legge soltanto: non ci si scrive niente.", "For now the card is only read: nothing is written to it.";
+    CardNote: "Per ora nessuna app ci scrive: si legge e si formatta.", "No app writes to it yet: it can be read and formatted.";
+    CardFormat: "Formatta", "Format";
+    CardFormatting: "Si formatta...", "Formatting...";
+    CardUnfinished: "Non formattata", "Not formatted";
+    CardKeepIn: "Non toglierla adesso.", "Do not take it out now.";
+    CardFormatAgain: "Qualcosa è andato storto: va formattata di nuovo.", "Something went wrong: it has to be formatted again.";
+    CardErase: "Cancellare tutta la scheda?", "Erase the whole card?";
+    CardEraseAll: "Tutto ciò che contiene va perso, e non si può annullare.", "Everything on it will be lost, and this cannot be undone.";
+    EraseAll: "Cancella tutto", "Erase all";
     CardInsert: "Inseriscila: si riconosce da sola.", "Insert one: it is recognized by itself.";
     CardTryAgain: "Prova a toglierla e a rimetterla.", "Try taking it out and putting it back.";
     FreeOf: "liberi di", "free of";

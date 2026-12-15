@@ -27,6 +27,9 @@ const ITALIAN: (i32, i32) = (500, 144);
 const ENGLISH: (i32, i32) = (500, 256);
 const RESTART: (i32, i32) = (760, 544);
 const REMOVE: (i32, i32) = (880, 144);
+const FORMAT: (i32, i32) = (664, 144);
+const KEEP: (i32, i32) = (268, 380);
+const ERASE: (i32, i32) = (756, 380);
 
 /// Una microSD con un volume per ogni stato di salute dato.
 fn card(volumes: &[Health]) -> storage::State {
@@ -272,6 +275,48 @@ fn a_card_is_removed_with_one_tap_and_can_be_used_again() {
 }
 
 #[test]
+fn a_card_is_erased_only_after_a_clear_yes() {
+    let mut r = Rig::new();
+    r.open(Page::Storage);
+    let full = card(&[Health::Good { free: Some(1 << 30) }]);
+    // Senza una scheda letta non si può nemmeno chiedere.
+    for state in [storage::State::Looking, storage::State::Missing, storage::State::Faulty, storage::State::Out, storage::State::Formatting, storage::State::Unfinished] {
+        r.s.set_storage(state);
+        let before = r.pixels();
+        assert!([FORMAT, KEEP, ERASE].iter().all(|&at| r.tap(at).is_none()));
+        assert!(before == r.pixels());
+    }
+    r.s.set_storage(full);
+    let plain = r.pixels();
+    assert_eq!(r.tap(ERASE), None, "prima della domanda lì non c'è niente");
+    // Chiedere non cancella, e insistere nello stesso punto nemmeno.
+    for _ in 0..5 {
+        assert_eq!(r.tap(FORMAT), None);
+    }
+    let asked = r.pixels();
+    assert!(plain != asked);
+    assert_eq!(r.tap(REMOVE), None, "con la domanda aperta si risponde a quella");
+    assert_eq!(r.tap(KEEP), None);
+    assert!(plain == r.pixels());
+    // Uscire, o un'altra scheda, è un no.
+    r.tap(FORMAT);
+    r.open(Page::Storage);
+    assert!(plain == r.pixels());
+    r.tap(FORMAT);
+    r.s.set_storage(card(&[]));
+    assert_eq!(r.tap(ERASE), None);
+    r.s.set_storage(full);
+    assert!(plain == r.pixels());
+    // La stessa notizia ripetuta invece non toglie la domanda da sotto il dito.
+    r.tap(FORMAT);
+    r.s.set_storage(full);
+    assert_eq!(r.tap(ERASE).as_deref(), Some("Storage(Format)"));
+    assert_eq!(r.tap(ERASE), None, "una volta sola");
+    r.s.set_storage(storage::State::Unfinished);
+    assert_eq!(r.tap(REMOVE).as_deref(), Some("Storage(Use)"));
+}
+
+#[test]
 fn news_costs_one_row_on_the_system_page_and_nothing_elsewhere() {
     let mut r = Rig::new();
     for page in [Page::Screen, Page::Language] {
@@ -350,7 +395,9 @@ fn dirty_bands_never_miss_a_pixel_across_pages() {
                     r.s.bluetooth.set_devices(&list, rng.below(8) == 0);
                 }
                 8 => r.s.bluetooth.set_link([Link::Off, Link::Waiting, Link::Connecting, Link::Connected, Link::Failed(Text::PadSilent)][rng.below(5) as usize], rng.below(9)),
-                20 => r.s.set_storage(match rng.below(6) {
+                20 => r.s.set_storage(match rng.below(8) {
+                    6 => storage::State::Formatting,
+                    7 => storage::State::Unfinished,
                     0 => storage::State::Missing,
                     1 => storage::State::Out,
                     2 => storage::State::Looking,
@@ -366,7 +413,7 @@ fn dirty_bands_never_miss_a_pixel_across_pages() {
                 r.open(PAGES[rng.below(PAGES.len() as u64) as usize]);
             }
             r.s.set_minutes(step / 9 * 400);
-            let spots = [(500, 300), BACK, tile(0), tile(1), tile(2), tile(3), tile(4), tile(6), tile(7), REMOVE, (500, LIGHT_Y), ITALIAN, ENGLISH, (600, 120), off_after(1), off_after(4), RESTART];
+            let spots = [(500, 300), BACK, tile(0), tile(1), tile(2), tile(3), tile(4), tile(6), tile(7), REMOVE, FORMAT, FORMAT, KEEP, ERASE, (500, LIGHT_Y), ITALIAN, ENGLISH, (600, 120), off_after(1), off_after(4), RESTART];
             at = match at {
                 Some(_) if rng.below(4) == 0 => None,
                 Some((x, y)) => Some(((x + rng.below(41) as i32 - 20).clamp(0, 1023), y)),

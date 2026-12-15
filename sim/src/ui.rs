@@ -294,6 +294,10 @@ fn storage_pages(s: &mut Script, out: &Path) -> Result<(), String> {
         s.step(None);
         s.save(out, name)?;
     }
+    s.demo.screen.settings.set_storage(State::In(one));
+    s.tap(664, 144);
+    s.save(out, "storage-erase")?;
+    s.tap(268, 380);
     Ok(())
 }
 

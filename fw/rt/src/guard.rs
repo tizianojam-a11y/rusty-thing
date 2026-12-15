@@ -89,6 +89,10 @@ unsafe extern "C" fn spilled<const CORE: usize>() {
 /// resta com'era, così la traccia del panico arriva fino a chi ha consumato la pila.
 ///
 /// Se anche l'altro core è qui si ferma: il messaggio lo scrive il primo.
+///
+/// # Safety
+/// Si arriva qui solo da un gestore di interruzione che ha scoperto lo sforamento. La pila di emergenza è una sola: la
+/// protegge `taken`, che lascia passare un core e basta.
 #[unsafe(naked)]
 #[unsafe(link_section = ".rwtext")]
 pub unsafe extern "C" fn rescue() -> ! {

@@ -19,6 +19,8 @@ pub enum Style {
     /// L'azione principale, nel colore d'accento.
     Primary,
     Normal,
+    /// Cancella qualcosa che non torna.
+    Danger,
 }
 
 pub struct Button {
@@ -63,6 +65,8 @@ impl Button {
             (_, Style::Primary, true) => (Color::AccentPressed, Color::OnAccent),
             (_, Style::Normal, false) => (Color::Key, Color::Text),
             (_, Style::Normal, true) => (Color::Pressed, Color::Text),
+            (_, Style::Danger, false) => (Color::Key, Color::Error),
+            (_, Style::Danger, true) => (Color::Pressed, Color::Text),
         }
     }
 

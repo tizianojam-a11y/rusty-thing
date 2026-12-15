@@ -4,14 +4,17 @@
 //! La memoria è la RAM a basso consumo (LP): un riavvio non la tocca, togliere la corrente la perde. Non ci si scrive
 //! nessuna parola di rete né dati dell'utente: solo il messaggio del programma.
 
+use crate::usb_log;
 use core::{
-    fmt,
+    fmt::{self, Write},
+    panic::PanicInfo,
     sync::atomic::{AtomicBool, Ordering},
 };
 use esp_hal::{
     ram,
-    rtc_cntl::{Rwdt, SocResetReason},
-    system::{reset_reason, software_reset},
+    peripherals::RTC_TIMER,
+    rtc_cntl::{Rtc, Rwdt, RwdtStage, SocResetReason},
+    system::reset_reason,
     time::{Duration, Instant},
 };
 use portable_atomic::AtomicU32;
@@ -33,7 +36,7 @@ static LENGTH: AtomicU32 = AtomicU32::new(0);
 #[ram(unstable(rtc_fast, persistent))]
 static TEXT: [AtomicU32; WORDS] = [const { AtomicU32::new(0) }; WORDS];
 
-/// Si sta cadendo: ciò che va nel log va anche nella memoria che resta.
+/// Si sta cadendo: da qui si esce solo col riavvio.
 static FALLING: AtomicBool = AtomicBool::new(false);
 
 /// Che cosa era successo prima di questo avvio.
@@ -99,6 +102,8 @@ pub fn healthy() {
 fn add(text: &str) {
     let mut n = LENGTH.load(Ordering::Relaxed) as usize;
     for &b in text.as_bytes() {
+        // Sta tutto su una riga del log.
+        let b = if b == b'\n' { b' ' } else { b };
         let Some(w) = TEXT.get(n / 4) else { break };
         let shift = n % 4 * 8;
         w.store(w.load(Ordering::Relaxed) & !(0xFF << shift) | (b as u32) << shift, Ordering::Relaxed);
@@ -107,38 +112,54 @@ fn add(text: &str) {
     LENGTH.store(n as u32, Ordering::Relaxed);
 }
 
-/// Comincia la caduta. Torna `false` se un altro stava già cadendo.
-pub(crate) fn fall() -> bool {
-    if FALLING.swap(true, Ordering::SeqCst) {
-        return false;
-    }
-    LENGTH.store(0, Ordering::Relaxed);
-    FALLS.store(FALLS.load(Ordering::Relaxed).saturating_add(1) | TOLD, Ordering::Relaxed);
-    true
-}
-
-/// Il log passa di qui: durante una caduta si conserva.
-pub(crate) fn overhear(args: &fmt::Arguments) {
+/// La fine di ogni panico, da qualunque core: salva il perché, prova a scriverlo, riavvia.
+///
+/// L'ordine conta. Chi cade può avere in mano un lock, o averlo un altro che non lo lascerà più: perciò prima si arma
+/// il watchdog, poi si salva il messaggio senza lock, e solo alla fine si prova il log. Se si resta lì, pazienza.
+pub fn fall(info: &PanicInfo, trace: impl Iterator<Item = usize>) -> ! {
     struct Into;
-    impl fmt::Write for Into {
+    impl Write for Into {
         fn write_str(&mut self, s: &str) -> fmt::Result {
             add(s);
             Ok(())
         }
     }
-    // Le righe di soli segni non dicono niente.
-    if FALLING.load(Ordering::Relaxed) && args.as_str().is_none_or(|s| !s.is_empty() && !s.contains("===")) {
-        let _ = fmt::Write::write_fmt(&mut Into, format_args!("{args} "));
+    if FALLING.swap(true, Ordering::SeqCst) {
+        // È caduto anche l'altro core, o di nuovo questo mentre raccontava: vale il primo, e il watchdog è armato.
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+    // SAFETY: da qui non si torna, e il timer non si usa: serve solo per arrivare al watchdog.
+    let mut dog = Rtc::new(unsafe { RTC_TIMER::steal() }).rwdt;
+    let mut bite = |after| {
+        dog.enable();
+        dog.set_timeout(RwdtStage::Stage0, Duration::from_millis(after));
+        dog.feed();
+    };
+    bite(1_000);
+    LENGTH.store(0, Ordering::Relaxed);
+    FALLS.store(FALLS.load(Ordering::Relaxed).saturating_add(1) | TOLD, Ordering::Relaxed);
+    let _ = write!(Into, "{info}, da");
+    trace.for_each(|pc| {
+        let _ = write!(Into, " {pc:x}");
+    });
+
+    usb_log::direct();
+    log::error!("{Reason}");
+    wait(100);
+    // Non `software_reset`: per prima cosa ferma il core 1, e se a cadere è stato lui si ferma da solo e basta
+    // (`vendor/esp-hal/src/soc/esp32p4/cpu_control.rs`, `pre_system_reset`). Il watchdog riavvia tutto da chiunque.
+    loop {
+        // L'altro core può toccarlo nello stesso istante: nel dubbio si ripete.
+        bite(5);
+        wait(50);
     }
 }
 
-/// La fine di ogni panico: `esp-backtrace` la chiama (feature `custom-halt`) dopo aver scritto tutto.
-#[unsafe(no_mangle)]
-extern "Rust" fn custom_halt() -> ! {
-    // Il PC ha ancora da leggere le ultime righe.
+fn wait(millis: u64) {
     let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(100) {}
-    software_reset()
+    while start.elapsed() < Duration::from_millis(millis) {}
 }
 
 /// Il watchdog del chip: se nessuno lo nutre per `patience`, riavvia tutto. Non dipende dai processori né dal loro
@@ -148,12 +169,15 @@ pub struct Keeper(Rwdt);
 impl Keeper {
     pub fn new(mut dog: Rwdt, patience: Duration) -> Self {
         dog.enable();
-        dog.set_timeout(esp_hal::rtc_cntl::RwdtStage::Stage0, patience);
+        dog.set_timeout(RwdtStage::Stage0, patience);
         dog.feed();
         Self(dog)
     }
 
     pub fn feed(&mut self) {
-        self.0.feed();
+        // Chi sta cadendo l'ha armato per sé: nutrirlo lo terrebbe in vita a metà.
+        if !FALLING.load(Ordering::Relaxed) {
+            self.0.feed();
+        }
     }
 }

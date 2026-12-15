@@ -135,6 +135,10 @@ fn direct_interrupt() {
     static AT: AtomicU32 = AtomicU32::new(0);
     static CLEAR: AtomicU32 = AtomicU32::new(0);
     /// Segna l'ora, spegne la richiesta e torna. `t0` sta in `mscratch`, `t1` sulla pila.
+    ///
+    /// # Safety
+    /// Solo per il vettore delle interruzioni: finisce con `mret`. Rimette a posto i due registri che usa, e la pila che
+    /// presta 16 byte è quella del core interrotto, sempre valida.
     #[unsafe(naked)]
     #[unsafe(link_section = ".rwtext")]
     unsafe extern "C" fn arrived() {

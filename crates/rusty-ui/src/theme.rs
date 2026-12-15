@@ -164,6 +164,7 @@ mod tests {
             (OnAccent, AccentPressed, 4.5),
             (Error, Screen, 4.5),
             (Error, Panel, 4.5),
+            (Error, Key, 4.5),
         ];
         for (name, t) in [("scuro", &DARK), ("chiaro", &LIGHT)] {
             for (ink, bg, least) in pairs {

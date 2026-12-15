@@ -82,6 +82,10 @@ pub unsafe fn first_frame(top: *mut u32, entry: unsafe extern "C" fn(*mut ()) ->
 ///
 /// Cornice di base: il registro xN sta a `4 * N`; poi `mepc`, `mstatus`, `mcause` e, a 140, quali
 /// cornici aggiuntive la seguono più in basso (1 FPU, 2 PIE, 4 cicli hardware).
+///
+/// # Safety
+/// Solo per il vettore delle interruzioni, a interruzioni spente e con `t0` in `mscratch`. `sp` è la pila del task
+/// interrotto, con almeno `MAX_FRAME` byte liberi: li riservano la guardia e [`crate::prepare`].
 #[unsafe(naked)]
 #[unsafe(link_section = ".rwtext")]
 pub unsafe extern "C" fn handler() {
@@ -237,6 +241,9 @@ pub unsafe extern "C" fn handler() {
 
 /// Il gestore dell'interruzione del timer: prepara ciò che [`handler`] si aspetta da esp-hal. La
 /// richiesta si spegne quando il cambio riprogramma il comparatore.
+///
+/// # Safety
+/// Come [`handler`], a cui passa subito la mano: solo per il vettore delle interruzioni.
 #[unsafe(naked)]
 #[unsafe(link_section = ".rwtext")]
 pub unsafe extern "C" fn timer_handler() {

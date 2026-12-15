@@ -255,6 +255,10 @@ mod kernels {
     }
 
     /// Secondo giro di [`plane_row`]. `DOUBLE` è quante volte raddoppiare `ty * 64`.
+    ///
+    /// # Safety
+    /// Lo stesso contratto di [`plane_row`]: unità vettoriale accesa, `row` lunga almeno `blocks` blocchi, maschere
+    /// fatte sui lati della mappa.
     unsafe fn fetch<const DOUBLE: u32>(p: &PlaneTiles, masks: &Vectors<4>, x: &Coords, y: &Coords, row: &mut [u16], blocks: usize) {
         static KEY_WORD: u16 = KEY;
         macro_rules! run {

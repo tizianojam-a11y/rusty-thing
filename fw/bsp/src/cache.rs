@@ -20,6 +20,8 @@ const WAYS: u32 = 8;
 const L1_DATA: u32 = 1 << 4;
 const L2: u32 = 1 << 5;
 
+// SAFETY: funzioni della ROM del chip, con le firme che dichiara ESP-IDF (`esp32p4/rom/cache.h`); il linker ne mette
+// gli indirizzi. Non leggono memoria di Rust: i parametri sono numeri.
 unsafe extern "C" {
     fn Cache_WriteBack_All(map: u32);
     fn Cache_Set_L2_Cache_Mode(size: u32, ways: u32, line: u32);

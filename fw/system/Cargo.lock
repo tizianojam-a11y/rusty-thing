@@ -518,8 +518,6 @@ dependencies = [
  "esp-println",
  "heapless",
  "log",
- "riscv",
- "xtensa-lx",
 ]
 
 [[package]]

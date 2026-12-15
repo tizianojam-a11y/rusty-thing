@@ -146,6 +146,8 @@ fn vtable<H: Host>() -> &'static RawWakerVTable {
     const { &RawWakerVTable::new(|p| RawWaker::new(p, vtable::<H>()), wake::<H>, wake::<H>, |_| {}) }
 }
 
+/// # Safety
+/// `p` è il puntatore a uno `Slot` che vive per sempre: lo garantisce [`Executor::waker`], l'unico che crea queste sveglie.
 unsafe fn wake<H: Host>(p: *const ()) {
     // SAFETY: `p` è il puntatore a uno `Slot` `'static` creato in `Executor::waker`.
     let slot = unsafe { &*(p as *const Slot) };

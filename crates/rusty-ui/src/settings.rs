@@ -293,6 +293,7 @@ impl SettingsScreen {
         self.enter(touch);
         self.wifi.enter(touch);
         self.bluetooth.enter(touch);
+        self.storage.enter();
     }
 
     pub fn brightness(&self) -> u8 {

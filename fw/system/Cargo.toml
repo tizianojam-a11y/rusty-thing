@@ -18,10 +18,14 @@ camera-test = []
 sd-test = []
 # **Cancella la microSD inserita**: la formatta, ci scrive dei file e li rilegge. Va una volta sola per accensione.
 sd-format-test = []
-# Dopo 20 secondi fa un errore; con `hang-test` un ciclo senza uscita, con `mute-test` un blocco a interruzioni spente.
-fall-test = []
-hang-test = []
-mute-test = []
+# Guasti fatti apposta, 20 secondi dopo l'avvio: un errore, una pila finita, un ciclo senza uscita, un lock mai lasciato
+# sul core 1, e lo stesso sul core 0, dove ferma anche la guardia.
+fall-test = ["fault"]
+overflow-test = ["fault"]
+hang-test = ["fault"]
+lock-test = ["fault"]
+mute-test = ["fault"]
+fault = []
 # Due task si svegliano di continuo, uno per core, e dicono chi fa tardare le interruzioni.
 latency-test = ["rusty-rt/latency"]
 # Scrive nel log ogni pacchetto scambiato col dispositivo Bluetooth.
@@ -42,7 +46,7 @@ rusty-hal = { path = "../../crates/rusty-hal" }
 rusty-time = { path = "../../crates/rusty-time" }
 rusty-ui = { path = "../../crates/rusty-ui" }
 esp-hal = { version = "1.3.0", features = ["esp32p4", "log-04", "unstable"] }
-esp-backtrace = { version = "0.21.0", features = ["esp32p4", "panic-handler", "log-04", "custom-pre-backtrace", "custom-halt"] }
+esp-backtrace = { version = "0.21.0", features = ["esp32p4", "log-04"] }
 esp-bootloader-esp-idf = { version = "0.7.0", features = ["esp32p4"] }
 log = "0.4"
 static_cell = "2"
