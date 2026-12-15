@@ -1,12 +1,13 @@
-//! Le impostazioni: ogni componente ha la sua pagina, e si apre dalla schermata iniziale.
+//! Le impostazioni: ogni componente ha la sua pagina. Si apre dal menu, o dritta dalla schermata iniziale;
+//! "Indietro" torna da dove si è venuti.
 //!
 //! Come [`WifiScreen`] non conosce l'hardware: dice cosa ha scelto l'utente con [`Action`]. Quali
 //! pagine mancano, e perché, sta in `docs/impostazioni.md`.
 
 use crate::{
-    Align, Bands, Icon, Painter, R16, Rect,
+    Align, Bands, Icon, Painter, R12, R16, Rect,
     bluetooth::{self, BluetoothScreen},
-    font::{BODY, SMALL, TITLE},
+    font::{BODY, SMALL, TITLE, lossy},
     input::{Gesture, Pointer},
     strings::{Lang, Text},
     theme::Color,
@@ -44,6 +45,8 @@ pub const SCREEN_OFF: [u16; 5] = [30, 60, 120, 300, NEVER];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
+    /// Tutti i componenti, anche quelli da costruire.
+    Menu,
     Wifi,
     Bluetooth,
     Screen,
@@ -71,6 +74,36 @@ const fn card(i: i32) -> Rect {
     Rect::new(24, 96 + 112 * i, W - 48, 96)
 }
 
+/// Una voce del menu: la sua pagina, o che cosa le manca.
+type Entry = (Icon, Text, Result<Page, Text>);
+
+/// Le voci, a coppie: sinistra e destra.
+const MENU: [Entry; 14] = [
+    (Icon::Sun, Text::Screen, Ok(Page::Screen)),
+    (Icon::Wifi, Text::Wifi, Ok(Page::Wifi)),
+    (Icon::Bluetooth, Text::Bluetooth, Ok(Page::Bluetooth)),
+    (Icon::Globe, Text::Language, Ok(Page::Language)),
+    (Icon::Chip, Text::System, Ok(Page::System)),
+    (Icon::Card, Text::Storage, Err(Text::NeedsDriver)),
+    (Icon::Clock, Text::Clock, Err(Text::ToBuild)),
+    (Icon::Camera, Text::Camera, Err(Text::NeedsDriver)),
+    (Icon::Gamepad, Text::Controls, Err(Text::ToBuild)),
+    (Icon::Speaker, Text::Sound, Err(Text::NeedsSpeaker)),
+    (Icon::Lock, Text::Privacy, Err(Text::ToBuild)),
+    (Icon::Battery, Text::Power, Err(Text::NeedsBattery)),
+    (Icon::Code, Text::Developer, Err(Text::ToBuild)),
+    (Icon::Cable, Text::Wired, Err(Text::NeedsDriver)),
+];
+
+const fn entry(i: usize) -> Rect {
+    Rect::new(24 + 496 * (i as i32 % 2), 92 + 71 * (i as i32 / 2), 480, 64)
+}
+
+/// Dove sta una pagina nel menu.
+fn place(page: Page) -> Rect {
+    entry(MENU.iter().position(|e| e.2 == Ok(page)).unwrap_or(0))
+}
+
 const BACK: Rect = Rect::new(16, 16, 64, 64);
 const LIGHT: Rect = card(0);
 const OFF: Rect = card(1);
@@ -96,6 +129,11 @@ enum Restart {
 pub struct SettingsScreen {
     lang: Lang,
     view: Page,
+    /// Da dove si è entrati: uscendo da qui si lasciano le impostazioni.
+    root: Page,
+    entries: [Button; MENU.len()],
+    /// Il gamepad è collegato, come si vede nel menu.
+    gamepad: bool,
     dirty: Bands,
     pointer: Pointer,
     /// Il Wi-Fi riceve le notizie della rete anche quando non si vede.
@@ -124,7 +162,18 @@ impl SettingsScreen {
         let light = Rect::new(CONTROLS - 8, LIGHT.y + 16, PERCENT.x - CONTROLS, 64);
         let mut s = Self {
             lang,
-            view: Page::Screen,
+            view: Page::Menu,
+            root: Page::Menu,
+            entries: {
+                let mut all = [const { Button::new(entry(0)) }; MENU.len()];
+                let mut i = 0;
+                while i < MENU.len() {
+                    all[i].rect = entry(i);
+                    i += 1;
+                }
+                all
+            },
+            gamepad: false,
             dirty: Bands::ALL,
             pointer: Pointer::new(),
             wifi: WifiScreen::new(lang),
@@ -172,8 +221,13 @@ impl SettingsScreen {
         self.lang
     }
 
-    /// Si apre una pagina: le dita già appoggiate non contano finché non si staccano.
+    /// Si entra da questa pagina: le dita già appoggiate non contano finché non si staccano.
     pub fn open(&mut self, page: Page, touch: &TouchState) {
+        self.root = page;
+        self.go(page, touch);
+    }
+
+    fn go(&mut self, page: Page, touch: &TouchState) {
         (self.view, self.restart) = (page, Restart::No);
         self.enter(touch);
         self.wifi.enter(touch);
@@ -205,6 +259,15 @@ impl SettingsScreen {
         match self.view {
             Page::Wifi => dirty.add(wifi),
             Page::Bluetooth => dirty.add(bluetooth),
+            Page::Menu => {
+                // Le levette si muovono di continuo: qui conta solo se il gamepad è collegato.
+                if core::mem::replace(&mut self.gamepad, self.bluetooth.connected()) != self.bluetooth.connected() {
+                    dirty.mark(place(Page::Bluetooth));
+                }
+                if !wifi.is_empty() {
+                    dirty.mark(place(Page::Wifi));
+                }
+            }
             // Qualunque novità della rete, qui, è una riga sola.
             Page::System if !wifi.is_empty() => dirty.mark(fact(3)),
             _ => {}
@@ -231,33 +294,63 @@ impl SettingsScreen {
     pub fn handle(&mut self, touch: &TouchState, now: u64) -> Option<Action<'_>> {
         match self.view {
             Page::Wifi => {
-                return Some(match self.wifi.handle(touch, now)? {
-                    wifi::Action::Close => Action::Close,
-                    other => Action::Wifi(other),
-                });
+                return match self.wifi.handle(touch, now)? {
+                    wifi::Action::Close if self.root == Page::Wifi => Some(Action::Close),
+                    wifi::Action::Close => {
+                        self.pointer.ignore(touch);
+                        (self.view, self.dirty) = (Page::Menu, Bands::ALL);
+                        None
+                    }
+                    other => Some(Action::Wifi(other)),
+                };
             }
             Page::Bluetooth => {
                 return Some(match self.bluetooth.handle(touch, now)? {
                     bluetooth::Action::Search(on) => Action::SearchBluetooth(on),
                     bluetooth::Action::Connect(id) => Action::ConnectGamepad(id),
                     bluetooth::Action::Forget => Action::ForgetGamepad,
-                    bluetooth::Action::Close => Action::SearchBluetooth(false),
+                    bluetooth::Action::Close => {
+                        if self.root != Page::Bluetooth {
+                            self.go(Page::Menu, touch);
+                        }
+                        Action::SearchBluetooth(false)
+                    }
                 });
             }
             _ => {}
         }
         let mut action = None;
         for g in self.pointer.update(touch, false).into_iter().flatten() {
+            let page = self.view;
             action = action.or(self.touch(g));
+            if self.view != page {
+                // Un'altra pagina: ciò che resta del dito non è per lei.
+                self.go(self.view, touch);
+                break;
+            }
         }
         action
     }
 
     fn touch(&mut self, g: Gesture) -> Option<Action<'static>> {
         if self.back.touch(g, &mut self.dirty) {
-            return Some(Action::Close);
+            if self.view == self.root {
+                return Some(Action::Close);
+            }
+            self.view = Page::Menu;
+            return None;
         }
         match self.view {
+            Page::Menu => {
+                for (b, entry) in self.entries.iter_mut().zip(&MENU) {
+                    if let Ok(page) = entry.2
+                        && b.touch(g, &mut self.dirty)
+                    {
+                        self.view = page;
+                        return (page == Page::Bluetooth).then_some(Action::SearchBluetooth(true));
+                    }
+                }
+            }
             Page::Screen => {
                 if self.light.touch(g, &mut self.dirty).is_some() {
                     self.dirty.mark(PERCENT);
@@ -304,6 +397,7 @@ impl SettingsScreen {
         let title = match self.view {
             Page::Wifi => return self.wifi.paint(p),
             Page::Bluetooth => return self.bluetooth.paint(p),
+            Page::Menu => Text::Settings,
             Page::Screen => Text::Screen,
             Page::Language => Text::Language,
             Page::System => Text::System,
@@ -312,6 +406,7 @@ impl SettingsScreen {
         self.back.paint_icon(p, Icon::Back, Color::Text, Color::Screen);
         p.label(&TITLE, Rect::new(96, 16, W - 128, 64), Align::Left, title.get(self.lang).chars(), Color::Text, Color::Screen);
         match self.view {
+            Page::Menu => self.paint_menu(p),
             Page::Screen => self.paint_screen(p),
             Page::Language => {
                 for (b, lang) in self.languages.iter().zip(Lang::ALL) {
@@ -319,6 +414,47 @@ impl SettingsScreen {
                 }
             }
             _ => self.paint_system(p),
+        }
+    }
+
+    fn paint_menu(&self, p: &mut Painter) {
+        for (b, &(icon, name, page)) in self.entries.iter().zip(&MENU) {
+            let r = b.rect;
+            if !p.touches(r) {
+                continue;
+            }
+            // Ciò che funziona è un tasto acceso; il resto è scritto sullo sfondo, e non si preme.
+            let (face, ink, text) = match page {
+                Ok(_) => (if b.pressed() { Color::Pressed } else { Color::Panel }, Color::Accent, Color::Text),
+                Err(_) => (Color::Screen, Color::Pressed, Color::Dim),
+            };
+            if page.is_ok() {
+                p.round(r, R12, face, Color::Screen);
+            }
+            p.icon(icon, Rect::new(r.x + 18, r.y, 32, r.h), ink, face);
+            let name = name.get(self.lang);
+            p.label(&BODY, Rect::new(r.x + 66, r.y, r.w - 84, r.h), Align::Left, name.chars(), text, face);
+            let x = r.x + 66 + BODY.width(name.chars()) + 16;
+            let value = Rect::new(x, r.y, r.right() - 18 - x, r.h);
+            let mut line = Line::<24>::new();
+            let shown = match page {
+                Err(why) => why.get(self.lang),
+                Ok(Page::Wifi) => match self.wifi.summary() {
+                    Ok(name) => {
+                        p.label(&SMALL, value, Align::Right, lossy(name), Color::Dim, face);
+                        continue;
+                    }
+                    Err((text, _)) => text.get(self.lang),
+                },
+                Ok(Page::Bluetooth) => if self.gamepad { Text::Connected } else { Text::NotConnected }.get(self.lang),
+                Ok(Page::Screen) => {
+                    let _ = write!(line, "{}%", self.brightness());
+                    line.as_str()
+                }
+                Ok(Page::Language) => self.lang.name(),
+                Ok(_) => self.info.version,
+            };
+            p.label(&SMALL, value, Align::Right, shown.chars(), Color::Dim, face);
         }
     }
 
@@ -418,6 +554,12 @@ mod tests {
                 fits(t, RESTART.w - 16);
             }
             fits(Text::Never, 96);
+            for (i, (_, name, page)) in MENU.into_iter().enumerate() {
+                let room = entry(i).w - 100 - BODY.width(name.get(lang).chars());
+                let why = page.err().unwrap_or(Text::NotConnected).get(lang);
+                assert!(SMALL.width(why.chars()) <= room, "{name:?} {lang:?}");
+                assert!(entry(i).bottom() <= SCREEN_H as i32 && entry(i).right() <= W);
+            }
             assert!(SMALL.width(Text::ScreenOffNote.get(lang).chars()) <= OFF.w - 16);
         }
         for s in ["30 s", "5 min"] {

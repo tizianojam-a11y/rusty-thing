@@ -41,6 +41,16 @@ pub enum Main<'a> {
     File(&'a str),
 }
 
+impl<'a> Main<'a> {
+    fn parse(value: &'a str) -> Result<Self, Error> {
+        match value.strip_prefix("system:") {
+            Some(page) => Ok(Self::System(page)),
+            None if inside(value) => Ok(Self::File(value)),
+            None => Err(Error::Outside),
+        }
+    }
+}
+
 /// La scheda dell'app.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Manifest<'a> {
@@ -103,12 +113,7 @@ impl<'a> Fields<'a> {
 impl<'a> Manifest<'a> {
     pub fn parse(text: &'a str) -> Result<Self, Error> {
         let f = Fields::read(text)?;
-        let main = f.main.ok_or(Error::Missing("main"))?;
-        let main = match main.strip_prefix("system:") {
-            Some(page) => Main::System(page),
-            None if inside(main) => Main::File(main),
-            None => return Err(Error::Outside),
-        };
+        let main = Main::parse(f.main.ok_or(Error::Missing("main"))?)?;
         Ok(Self {
             id: f.id.ok_or(Error::Missing("id"))?,
             name: f.name.ok_or(Error::Missing("name"))?,
@@ -128,12 +133,14 @@ pub struct SuiteManifest<'a> {
     /// Che cosa manca perché le sue app partano, in una riga. `None` se è pronta.
     pub needs: Option<&'a str>,
     pub needs_en: Option<&'a str>,
+    /// Che cosa parte toccando la suite. `None`: l'app che ha nel fuoco.
+    pub main: Option<Main<'a>>,
 }
 
 impl<'a> SuiteManifest<'a> {
     pub fn parse(text: &'a str) -> Result<Self, Error> {
         let f = Fields::read(text)?;
-        Ok(Self { id: f.id.ok_or(Error::Missing("id"))?, name: f.name.ok_or(Error::Missing("name"))?, name_en: f.name_en, needs: f.needs, needs_en: f.needs_en })
+        Ok(Self { id: f.id.ok_or(Error::Missing("id"))?, name: f.name.ok_or(Error::Missing("name"))?, name_en: f.name_en, needs: f.needs, needs_en: f.needs_en, main: f.main.map(Main::parse).transpose()? })
     }
 }
 
@@ -200,7 +207,9 @@ mod tests {
 
     #[test]
     fn a_suite_needs_only_to_say_who_it_is() {
-        assert_eq!(SuiteManifest::parse("id = a\nname = Ufficio\nneeds = carta"), Ok(SuiteManifest { id: "a", name: "Ufficio", name_en: None, needs: Some("carta"), needs_en: None }));
+        assert_eq!(SuiteManifest::parse("id = a\nname = Ufficio\nneeds = carta"), Ok(SuiteManifest { id: "a", name: "Ufficio", name_en: None, needs: Some("carta"), needs_en: None, main: None }));
+        assert_eq!(SuiteManifest::parse("id = a\nname = b\nmain = system:menu").map(|m| m.main), Ok(Some(Main::System("menu"))));
+        assert_eq!(SuiteManifest::parse("id = a\nname = b\nmain = ../x"), Err(Error::Outside));
         assert_eq!(SuiteManifest::parse("name = Ufficio"), Err(Error::Missing("id")));
     }
 

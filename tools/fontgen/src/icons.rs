@@ -154,6 +154,31 @@ fn gamepad(p: P) -> bool {
     body.abs() < PEN - 0.25 || cross < 1.0 || dot(19.4, 14.8) || dot(22.8, 12.0)
 }
 
+fn clock(p: P) -> bool {
+    ring(p, (16.0, 16.0), 11.2).min(polyline(p, &[(16.0, 9.5), (16.0, 16.0), (20.6, 18.8)])) < PEN - 0.1
+}
+
+fn speaker(p: P) -> bool {
+    let cone = polyline(p, &[(4.5, 12.5), (9.0, 12.5), (15.5, 7.0), (15.5, 25.0), (9.0, 19.5), (4.5, 19.5), (4.5, 12.5)]);
+    cone.min(arc(p, (15.5, 16.0), 5.2, -45.0, 45.0)).min(arc(p, (15.5, 16.0), 10.2, -45.0, 45.0)) < PEN - 0.1
+}
+
+fn camera(p: P) -> bool {
+    let body = polyline(p, &[(4.5, 10.5), (10.5, 10.5), (12.8, 6.8), (19.2, 6.8), (21.5, 10.5), (27.5, 10.5), (27.5, 25.0), (4.5, 25.0), (4.5, 10.5)]);
+    body.min(ring(p, (16.0, 17.2), 4.4)) < PEN - 0.1
+}
+
+fn battery(p: P) -> bool {
+    block(p, (14.5, 16.0), (10.5, 6.3), 2.4).abs() < PEN - 0.1 || segment(p, (28.0, 14.0), (28.0, 18.0)) < PEN - 0.1 || block(p, (10.5, 16.0), (3.2, 3.0), 0.6) < 0.0
+}
+
+/// Una presa di rete: il connettore coi suoi contatti.
+fn cable(p: P) -> bool {
+    let edge = [(5.0, 24.5), (5.0, 8.0), (27.0, 8.0), (27.0, 24.5), (21.0, 24.5), (21.0, 27.5), (11.0, 27.5), (11.0, 24.5), (5.0, 24.5)];
+    let pins = [10.5, 14.2, 17.8, 21.5].iter().map(|&x| segment(p, (x, 11.5), (x, 16.0))).fold(f32::MAX, f32::min);
+    polyline(p, &edge) < PEN - 0.1 || pins < 1.0
+}
+
 fn draw(shape: fn(P) -> bool, size: usize) -> Image {
     let cover = |i: usize| {
         let at = |k: usize, s: usize| (k as f32 + (s as f32 + 0.5) / SAMPLES as f32) * SIZE as f32 / size as f32;
@@ -167,7 +192,9 @@ fn draw(shape: fn(P) -> bool, size: usize) -> Image {
 
 /// Nell'ordine di `rusty_ui::Icon`.
 pub fn all() -> Vec<Image> {
-    let shapes: [fn(P) -> bool; 16] = [lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe, bluetooth, gamepad];
+    let shapes: [fn(P) -> bool; 24] = [
+        lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe, bluetooth, gamepad, clock, card, chip, speaker, camera, battery, cable, code,
+    ];
     shapes.map(|s| draw(s, SIZE)).into()
 }
 

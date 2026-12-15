@@ -10,7 +10,7 @@
 
 mod memory;
 
-use core::cell::Cell;
+use core::{cell::Cell, mem::MaybeUninit};
 use critical_section::Mutex;
 use esp_backtrace as _;
 use esp_hal::{
@@ -73,7 +73,6 @@ static MEMORY: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new())
 static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::new(Lang::It, 80));
-static SPLASH: ConstStaticCell<Splash> = ConstStaticCell::new(Splash::new());
 
 /// L'ultimo stato delle dita, e quando il chip l'ha segnalato.
 static FINGERS: Mutex<Cell<(TouchState, u64)>> =
@@ -146,6 +145,11 @@ fn robot(screen: Task) -> ! {
     swipe(830, 430, 280, 30);
     swipe(830, 280, 430, 30);
     info!("robot: orbite girate");
+    // Il menu interno, e ritorno: da sinistra.
+    tap(236, 300);
+    tap(264, 124);
+    tap(48, 48);
+    tap(48, 48);
     // Ogni app delle impostazioni, dalla seconda in giù: il tocco sul corpo vicino la apre.
     tap(833, 457);
     rt::sleep(15_000_000);
@@ -346,7 +350,7 @@ fn main() -> ! {
     let born = rt::now();
     let journal = memory::open(p.FLASH);
     let mut light = Backlight::new(p.RMT, p.RMT_CH0, p.GPIO23);
-    let (mut panel, _psram) = panel::init(p.MIPI_DSI, p.VDMA_CH0, p.PSRAM, p.GPIO0);
+    let (mut panel, psram) = panel::init(p.MIPI_DSI, p.VDMA_CH0, p.PSRAM, p.GPIO0);
     let touch = Gt911::new(p.I2C0, p.GPIO7, p.GPIO8, p.GPIO21, p.GPIO22);
     let mut lane = Lane::new(MEM0.take(), p.DMA_AXI_CH0).expect("DMA del core 0");
     let other = Lane::new(MEM1.take(), p.DMA_AXI_CH1).expect("DMA del core 1");
@@ -429,7 +433,12 @@ fn main() -> ! {
     let mut report = Report::default();
     let mut answered = 0;
     // L'apertura non fa aspettare nessuno: radio, rete e impostazioni lavorano intanto. Un tocco la salta.
-    let splash = SPLASH.take();
+    // Sta nella PSRAM, e finita l'apertura non occupa più niente: la RAM interna è per le app.
+    let (_, room, _) = {
+        // SAFETY: `MaybeUninit` accetta qualunque contenuto, e `align_to_mut` pensa all'allineamento.
+        unsafe { psram.align_to_mut::<MaybeUninit<Splash>>() }
+    };
+    let splash = room.first_mut().expect("PSRAM finita").write(Splash::new());
     while splash.advance(rt::now()) && critical_section::with(|cs| FINGERS.borrow(cs).get()).0.count == 0 {
         let bands = buffers.plan(splash.take_dirty(), panel.back_index());
         if !bands.is_empty() {

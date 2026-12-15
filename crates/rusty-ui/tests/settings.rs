@@ -18,12 +18,17 @@ fn finger(x: i32, y: i32) -> TouchState {
 }
 
 const NOBODY: TouchState = TouchState { points: [TouchPoint { id: 0, x: 0, y: 0 }; rusty_hal::MAX_TOUCHES], count: 0 };
-const PAGES: [Page; 5] = [Page::Wifi, Page::Bluetooth, Page::Screen, Page::Language, Page::System];
+const PAGES: [Page; 6] = [Page::Menu, Page::Wifi, Page::Bluetooth, Page::Screen, Page::Language, Page::System];
 const BACK: (i32, i32) = (48, 48);
 const LIGHT_Y: i32 = 144;
 const ITALIAN: (i32, i32) = (500, 144);
 const ENGLISH: (i32, i32) = (500, 256);
 const RESTART: (i32, i32) = (760, 544);
+
+/// Una voce del menu, contando per righe.
+const fn tile(i: i32) -> (i32, i32) {
+    (264 + 496 * (i % 2), 124 + 71 * (i / 2))
+}
 
 /// Il pulsante di una durata.
 const fn off_after(i: usize) -> (i32, i32) {
@@ -101,6 +106,46 @@ fn a_language_is_reported_once_and_changes_every_page() {
     for ((it, en), page) in italian.iter().zip(all(&mut r)).zip(PAGES) {
         assert!(*it != en, "{page:?} resta in italiano");
     }
+}
+
+#[test]
+fn back_returns_where_one_came_from() {
+    let mut r = Rig::new();
+    r.open(Page::Menu);
+    let menu = r.pixels();
+    // Nell'ordine del menu: Schermo, Wi-Fi, Bluetooth, Lingua, Sistema.
+    for (i, page) in [Page::Screen, Page::Wifi, Page::Bluetooth, Page::Language, Page::System].into_iter().enumerate() {
+        let search = |on| (page == Page::Bluetooth).then(|| format!("SearchBluetooth({on})"));
+        assert_eq!(r.tap(tile(i as i32)), search(true));
+        let inside = r.pixels();
+        assert!(menu != inside, "{page:?}");
+        assert_eq!(r.tap(BACK), search(false), "{page:?}: si resta nelle impostazioni");
+        assert!(menu == r.pixels(), "{page:?}");
+        // Aperta dritta è la stessa pagina, ma indietro esce.
+        r.open(page);
+        assert!(inside == r.pixels());
+        assert_eq!(r.tap(BACK), search(false).or(Some("Close".into())));
+        r.open(Page::Menu);
+    }
+    // Ciò che è da costruire si vede, ma non si preme.
+    for i in 5..14 {
+        assert_eq!(r.tap(tile(i)), None);
+        assert!(menu == r.pixels(), "voce {i}");
+    }
+    assert_eq!(r.tap(BACK).as_deref(), Some("Close"));
+}
+
+#[test]
+fn the_menu_follows_the_radios_and_ignores_the_sticks() {
+    let mut r = Rig::new();
+    r.open(Page::Menu);
+    r.s.take_dirty();
+    r.s.wifi.set_status(Status::Connecting);
+    assert!((1..=9).contains(&r.s.take_dirty().len()));
+    r.s.bluetooth.set_link(Link::Connected, 1);
+    assert!((1..=9).contains(&r.s.take_dirty().len()));
+    r.s.bluetooth.set_pad(rusty_hal::Pad { left: (9_000, 0), ..Default::default() });
+    assert!(r.s.take_dirty().is_empty() && !r.s.animating());
 }
 
 #[test]
@@ -222,10 +267,10 @@ fn dirty_bands_never_miss_a_pixel_across_pages() {
                 _ => {}
             }
             if rng.below(40) == 0 {
-                r.open(PAGES[rng.below(5) as usize]);
+                r.open(PAGES[rng.below(6) as usize]);
             }
             r.s.set_minutes(step / 9 * 400);
-            let spots = [(500, 300), BACK, (500, LIGHT_Y), ITALIAN, ENGLISH, (600, 120), off_after(1), off_after(4), RESTART];
+            let spots = [(500, 300), BACK, tile(0), tile(1), tile(2), tile(3), tile(4), tile(6), (500, LIGHT_Y), ITALIAN, ENGLISH, (600, 120), off_after(1), off_after(4), RESTART];
             at = match at {
                 Some(_) if rng.below(4) == 0 => None,
                 Some((x, y)) => Some(((x + rng.below(41) as i32 - 20).clamp(0, 1023), y)),

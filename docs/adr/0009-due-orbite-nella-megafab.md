@@ -9,6 +9,7 @@ Data: 2026-12-15. Stato: accettata (idee e correzioni dell'utente, viste sul PC;
 - Attorno ai due chip nel fuoco il nero è strappato, in tondo, e sotto si vede il circuito in verde. **Il bordo non si muove mai**: si anima
   solo ciò che c'è dentro, e solo dal lato che il pollice gira. Cambiando mondo, a destra il chip si accende e passa un impulso.
 - Dietro c'è il corridoio di una megafab, scuro, coi carrelli dei wafer sui binari: avanzano con l'orbita del loro lato.
+- Toccare un mondo scelto apre il suo menu, se la sua scheda ne indica uno (`main` in `suite.toml`), altrimenti l'app nel fuoco.
 - **A schermo fermo non si muove niente**, e non si ricompone nessun quadro.
 
 ## Alternative scartate (dall'utente)

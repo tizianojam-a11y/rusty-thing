@@ -287,6 +287,11 @@ pub fn run_headless(out: &Path) -> Result<(), String> {
     s.hold(236, 300);
     s.save(out, "home-folder")?;
     s.tap(48, 48);
+    s.tap(236, 300);
+    s.settle();
+    s.save(out, "menu")?;
+    s.tap(48, 48);
+    s.settle();
     for name in ["bluetooth", "screen", "language", "system"] {
         s.tap(833, 457);
         s.settle();

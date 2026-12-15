@@ -112,14 +112,20 @@ impl App {
 
     /// Che cosa parte, se si può. I programmi della cartella aspettano il caricatore (piano, tappa A).
     fn page(&self) -> Option<Page> {
-        match self.manifest.main {
-            Main::System("wifi") => Some(Page::Wifi),
-            Main::System("bluetooth") => Some(Page::Bluetooth),
-            Main::System("screen") => Some(Page::Screen),
-            Main::System("language") => Some(Page::Language),
-            Main::System("system") => Some(Page::System),
-            _ => None,
-        }
+        page(self.manifest.main)
+    }
+}
+
+/// La pagina del sistema con questo nome.
+fn page(main: Main) -> Option<Page> {
+    match main {
+        Main::System("settings") => Some(Page::Menu),
+        Main::System("wifi") => Some(Page::Wifi),
+        Main::System("bluetooth") => Some(Page::Bluetooth),
+        Main::System("screen") => Some(Page::Screen),
+        Main::System("language") => Some(Page::Language),
+        Main::System("system") => Some(Page::System),
+        _ => None,
     }
 }
 
@@ -331,7 +337,7 @@ impl HomeScreen {
         }
         for g in self.pointer.update(touch, false).into_iter().flatten() {
             match self.view {
-                View::Folder(at) => self.touch_folder(g, at, now),
+                View::Folder(at) => self.touch_folder(g, at),
                 _ => self.touch_space(g, now),
             }
         }
@@ -411,33 +417,38 @@ impl HomeScreen {
                     self.orbit(t.side).turn_to(i);
                     match t.side {
                         // Il primo tocco sceglie il mondo, il secondo ci entra.
-                        Side::Left if chosen => self.launch(At::World(i), now),
+                        Side::Left if chosen => self.launch(At::World(i)),
                         Side::Left => {}
-                        Side::Right => self.launch(At::App(i), now),
+                        Side::Right => self.launch(At::App(i)),
                     }
                 }
             }
         }
     }
 
-    /// Avvia l'app, se si può: altrimenti mostra la sua cartella. Di un mondo avvia l'app nel fuoco.
-    fn launch(&mut self, at: At, now: u64) {
+    /// Avvia l'app, se si può: altrimenti mostra la sua cartella. Un mondo apre il suo menu, se ce l'ha, o
+    /// l'app nel fuoco.
+    fn launch(&mut self, at: At) {
         let Some(&it) = self.get(at) else { return };
-        match it {
-            Shown::App(app) => match app.page() {
-                Some(page) => {
-                    // Tornando, l'app si trova già nel fuoco.
-                    self.left.settle();
-                    self.right.settle();
-                    self.opening = Some((at, page));
-                }
-                None => self.show(View::Folder(at)),
+        let page = match it {
+            Shown::App(app) => app.page(),
+            Shown::Suite(_, m) => match m.main {
+                Some(main) => page(main),
+                None => return self.launch(At::App(self.right.focus())),
             },
-            Shown::Suite(..) => self.launch(At::App(self.right.focus()), now),
+        };
+        match page {
+            Some(page) => {
+                // Tornando, ciò che si è aperto si trova già nel fuoco.
+                self.left.settle();
+                self.right.settle();
+                self.opening = Some((at, page));
+            }
+            None => self.show(View::Folder(at)),
         }
     }
 
-    fn touch_folder(&mut self, g: Gesture, at: At, now: u64) {
+    fn touch_folder(&mut self, g: Gesture, at: At) {
         if self.back.touch(g, &mut self.dirty) {
             self.show(View::Space);
         } else if self.start.touch(g, &mut self.dirty) && self.get(at).is_some_and(Shown::ready) {
@@ -449,7 +460,7 @@ impl HomeScreen {
                 self.left.turn_to(i);
                 self.load_world(i);
             }
-            self.launch(at, now);
+            self.launch(at);
         }
     }
 

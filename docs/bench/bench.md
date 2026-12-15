@@ -77,5 +77,7 @@
 | 2026-12-15 | dopo 55f43b0 | schermo spento da solo: quadri ricomposti / dal tocco alla luce, a pagina ferma | 0 in 10 s / 12 us | come sopra; il tocco che riaccende non preme il pulsante che ha sotto |
 | 2026-12-15 | dopo 55f43b0 | quadro verticale intero ruotato: PPA da RAM interna / PPA da PSRAM / CPU | **7,3** / 10,4 / 19,8 ms | fw/turn, pannello acceso, fasce da 32 righe, media di 20; la CPU è una fascia moltiplicata per 32, un core |
 | 2026-12-15 | dopo 55f43b0 | una fascia verticale da 32 righe ruotata dalla PPA | 0,23 ms | come sopra, da RAM interna; da PSRAM 0,38 |
+| 2026-12-15 | dopo 3587c59 | sistema fermo, Wi-Fi collegato: tempo usato in 10 s | core 0: 10,6 ms (0,11%); core 1: 16,5 ms (0,17%) | fw/system, conti del kernel, due finestre senza quadri |
+| 2026-12-15 | dopo 3587c59 | apertura con la griglia in PSRAM invece che in RAM interna: quadro peggiore | 4,1 ms, come prima; 62 KB di RAM interna in più | fw/system, due avvii |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

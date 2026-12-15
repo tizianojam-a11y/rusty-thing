@@ -8,6 +8,9 @@
 - La microSD dell'utente risponde: 7600 MB, finora solo interrogata. Non ci si scrive senza il suo permesso.
 - Lezione: l'orologio di `rt` non riparte da zero a ogni avvio, e lo schermo si spegneva appena acceso. E col dito finto il touch vero va ignorato:
   l'utente la stava usando, e le due cose si mescolavano.
+- Dopo averlo provato, l'utente ha rivoluto il menu interno: toccando Impostazioni si vedono i 14 componenti (5 funzionano), da destra si va dritti.
+- Regola per le app in `docs/adr/0011`: in primo piano hanno tutta la macchina. A schermo fermo il sistema usa meno dello 0,2% di un core; la zavorra
+  era la memoria, e i 68 KB dell'apertura sono stati restituiti.
 - Prossimo: mondo SD, B1 (leggere la scheda mentre il Wi-Fi lavora: il controller è lo stesso).
 
 ## 2026-12-15 (schermata iniziale: due orbite nella megafab)

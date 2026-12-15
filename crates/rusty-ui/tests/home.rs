@@ -102,9 +102,16 @@ fn two_taps_reach_any_app_of_a_near_world() {
     assert_eq!(r.h.view(), View::Running(At::App(1)));
     assert_eq!(r.tap(BACK).as_deref(), Some("SearchBluetooth(false)"));
     assert_eq!(r.h.view(), View::Space);
-    // Il mondo nel fuoco entra nell'app nel fuoco.
-    assert_eq!(r.tap(LEFT).as_deref(), Some("SearchBluetooth(true)"));
+    // Il mondo nel fuoco apre il suo menu, qualunque app ci sia a destra.
+    assert_eq!(r.tap(LEFT), None);
+    assert_eq!(r.h.view(), View::Running(At::World(0)));
+    let menu = r.pixels();
+    // Dal menu al Bluetooth, e indietro: si resta nel menu.
+    assert_eq!(r.tap((264, 195)).as_deref(), Some("SearchBluetooth(true)"));
+    assert_eq!(r.tap(BACK).as_deref(), Some("SearchBluetooth(false)"));
+    assert!(r.h.view() == View::Running(At::World(0)) && menu == r.pixels());
     r.tap(BACK);
+    assert_eq!(r.h.view(), View::Space);
     // Il vicino prima si sceglie, poi si apre: è da costruire, quindi si vede la cartella.
     r.tap(LEFT_NEXT);
     assert_eq!(r.h.view(), View::Space);
@@ -193,7 +200,7 @@ fn holding_shows_the_folder() {
     r.hold(LEFT);
     assert_eq!(r.h.view(), View::Folder(At::World(0)));
     r.tap(START);
-    assert_eq!(r.h.view(), View::Running(At::App(0)));
+    assert_eq!(r.h.view(), View::Running(At::World(0)));
     r.tap(BACK);
     // Anche la cartella di un mondo vicino.
     r.hold(LEFT_NEXT);

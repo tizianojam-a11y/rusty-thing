@@ -4,13 +4,17 @@ Aggiornato: 2026-12-15. È la parte C6 di `docs/piano.md`, aperta in passi suoi 
 
 ## Forma
 
-Non c'è una pagina unica con un elenco. **Ogni componente è un'app dell'orbita destra**, con la sua cartella, la sua icona e la sua pagina: il
-pollice gira, tocca, e ci è dentro. Un componente compare solo quando c'è almeno una regolazione che funziona davvero.
+Due strade, volute dall'utente:
+- **da sinistra**, toccando il mondo Impostazioni, si apre il **menu**: tutti i componenti, accesi quelli che funzionano, spenti quelli da
+  costruire, con scritto che cosa manca;
+- **da destra** ogni componente che funziona è un'app, e si entra dritti nella sua pagina.
+
+"Indietro" torna da dove si è venuti: al menu o alla schermata iniziale.
 
 Regole per tutte le pagine:
 - una regolazione vale subito e resta dopo lo spegnimento (`rusty-settings`), senza pulsante "Salva";
 - ciò che può far perdere qualcosa chiede una seconda conferma;
-- nessuna voce finta: se manca l'hardware o il driver sta qui sotto, non sullo schermo.
+- nessuna voce finta: ciò che manca si vede spento e non si preme.
 
 ## Audit: che cosa c'è e che cosa manca
 

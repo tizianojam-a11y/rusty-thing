@@ -1,3 +1,5 @@
 id = rusty.settings
 name = Impostazioni
 name.en = Settings
+# Toccare la suite apre il suo menu. Senza questa voce partirebbe l'app nel fuoco.
+main = system:settings

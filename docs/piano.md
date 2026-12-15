@@ -55,6 +55,8 @@ A App e launcher ──> B File ──> C Sistema completo ──> D Sviluppo da
 | ⬜ A6 | **Caricatore**: avvia il programma di una cartella e gli collega i moduli della sua `lib/`, poi quelli in comune della suite. Dalla flash interna finché non c'è la microSD | nuovo `rusty-loader`, `rusty-bundle` | un'app con un modulo suo e uno in comune parte, si chiude e riparte cento volte |
 | ⬜ A7 | **SDK in Rust**, la stessa app sul PC e sulla scheda | nuovo `rusty-sdk`, `sim` | la stessa app dà gli stessi pixel nei due posti |
 
+Le regole che A3-A6 devono rispettare, e come si verificano, sono in `docs/adr/0011`: **l'app in primo piano ha la macchina**.
+
 ### B. File
 
 | Passo | Che cosa | Moduli | Chiuso quando |
