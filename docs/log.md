@@ -1,5 +1,27 @@
 # Log delle sessioni
 
+## 2026-12-15 (notte, stessa sessione: scheda vista e dump fatto)
+- Scheda vista dal PC sulla USB-C **esterna** (delle due affiancate, quella verso il bordo): è la USB-Serial/JTAG nativa del P4
+  (`VID_303A&PID_1001`, COM3, driver usbser di Windows). Nessun ponte CH340/CP210x, al contrario di quanto ipotizzava day1.md.
+- Letto con esptool 5.7 (`chip-id`, `flash-id`): ESP32-P4 revisione **v3.2**, dual core + LP core 400 MHz, quarzo 40 MHz,
+  flash **16 MB** (produttore 0x68, dispositivo 0x4018), MAC 1c:64:65:00:5e:37. PSRAM non ancora letta.
+- Osservato: col firmware di fabbrica la porta compare e sparisce dopo ~2 s (04:58:46 -> 04:58:48 nei log PnP di Windows); il solo
+  RESET non l'ha fatta ricomparire. Agganciata al volo con uno script che lancia esptool appena la porta appare e lascia il chip
+  nel bootloader (`--after no-reset`): da lì la porta resta. La causa non è verificata.
+- Dump di fabbrica fatto PRIMA di qualsiasi flash: `factory/factory.bin`, 16.777.216 byte, SHA-256
+  9d4cc8769a52124f73928c879032d7e25e42d6c2f255ae7baf2f467db5adf67e (in `factory/factory.sha256`). Non è nel repo: copiarlo su un secondo disco.
+- Layout letto dal dump: bootloader a 0x2000, tabella partizioni a 0x10000: nvs 0x11000 (24 KB), phy_init 0x17000 (4 KB),
+  factory (app) 0x20000 (7 MB), storage 0x720000 (8 MB, sottotipo 0x82).
+- Il firmware di fabbrica era una demo con quattro disegni (detto dall'utente): niente foto, si ripristina dal dump se serve.
+- **Primo firmware nostro sulla scheda.** `fw/hello` flashato con espflash 4.7 (`espflash flash --chip esp32p4 --port COM3`,
+  bootloader v3 di espflash, app da 69.568 byte). Sulla seriale: `INFO - tick N  spins/s 793650`, un tick al secondo. Fase 0 chiusa.
+- `fw/hello` ora logga con `esp_log::init_usb!` (USB-Serial/JTAG) invece di `init_uart!`: UART0 (GPIO37) su questa scheda non
+  arriva al PC, il cavo è sulla USB del P4. Col nostro firmware la porta COM3 resta visibile.
+- esp-hal 1.3.0 supporta il P4 solo da revisione v3.0 in su (README di esp-hal): la nostra v3.2 va bene.
+- Per leggere la seriale senza resettare il chip: aprire la porta con DTR e RTS bassi.
+- Prossimo: (utente) copia di factory.bin su un secondo disco. (Claude) PSRAM e display dal firmware (pinout della V3),
+  xtask + CI, scheduler preemptive e allocatore, Paratrooper RT sul simulatore.
+
 ## 2026-12-14 (sera, seconda sessione: Claude sul PC)
 - Claude ora lavora direttamente sul PC di sviluppo (non più nella VM): compila, testa e apre la finestra del simulatore da solo.
 - Toolchain installata sul PC: Rust stable 1.100.1 (rustup via winget), target riscv32imafc-unknown-none-elf, esptool 5.7, espflash 4.7.

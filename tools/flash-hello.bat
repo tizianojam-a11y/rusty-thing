@@ -8,5 +8,5 @@ echo ==== build %date% %time% > %LOG%
 cargo build --release >> %LOG% 2>&1
 echo [build exit %errorlevel%] >> %LOG%
 type %LOG%
-espflash flash --monitor target\riscv32imafc-unknown-none-elf\release\rusty-hello
+espflash flash --chip esp32p4 --monitor target\riscv32imafc-unknown-none-elf\release\rusty-hello
 pause

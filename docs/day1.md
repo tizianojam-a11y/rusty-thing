@@ -1,6 +1,6 @@
 # Giorno 1: dalla scatola al primo "rusty-thing" sulla seriale
 
-Tutto in PowerShell su Windows. La scheda va sulla USB-C **full-speed** (quella vicino al connettore UART1, n. 7 nella foto Guition): è la seriale di flash. L'altra USB-C (high-speed) è l'USB 2.0 del P4, per dopo.
+Tutto in PowerShell su Windows. La scheda va sulla USB-C **esterna** delle due affiancate (quella verso il bordo): è la USB-Serial/JTAG nativa del P4, la seriale di flash. L'altra USB-C è per dopo.
 
 ## 1. Toolchain (una volta sola)
     winget install Rustlang.Rustup          # oppure da https://rustup.rs
@@ -10,7 +10,8 @@ Tutto in PowerShell su Windows. La scheda va sulla USB-C **full-speed** (quella 
     pip install esptool                     # dump, chip_id, efuse (Python)
     winget install Git.Git                  # se manca
 
-Driver USB: la full-speed di solito è un ponte CH340/CP210x: Windows lo installa da solo. In Gestione dispositivi compare "COMx".
+Driver USB: non c'è un ponte CH340/CP210x. La porta è il P4 stesso (`VID_303A&PID_1001`, "USB JTAG/serial debug unit") e Windows installa da solo il driver seriale: in Gestione dispositivi compare "Dispositivo seriale USB (COMx)", sulla nostra scheda COM3.
+Col firmware di fabbrica la porta sparisce un paio di secondi dopo l'accensione: se esptool non la trova, tieni premuto BOOT mentre colleghi il cavo, oppure lancia il comando subito dopo aver collegato.
 
 ## 2. Identificare la scheda
     cd E:\PROGETTI\rusty-thing

@@ -12,7 +12,9 @@ esp_bootloader_esp_idf::esp_app_desc!();
 #[main]
 fn main() -> ! {
     let peripherals = esp_hal::init(esp_hal::Config::default());
-    esp_log::init_uart!(peripherals);
+    // Log sulla USB-Serial/JTAG del P4: è la porta su cui è collegato il cavo (COM3 sul PC),
+    // la stessa da cui si flasha. UART0 (GPIO37) su questa scheda non arriva al PC.
+    esp_log::init_usb!(peripherals);
 
     log::info!("rusty-thing  |  ESP32-P4  |  fase 0: hello");
     log::info!("build: {} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
