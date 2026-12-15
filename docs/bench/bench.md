@@ -64,5 +64,9 @@
 | 2026-12-15 | dopo 945ec86 | come sopra, col log di prima (`esp_log`) | massimo 5,4 e 8,4 us, più un caso da 32,4 | differenza piccola: il log era una delle cause, non la principale |
 | 2026-12-15 | dopo 945ec86 | Wi-Fi, PC -> scheda, finestra AMPDU 32 / 16 | ingressi fermi (0 Mbit/s in entrambe le prove) 7 su 9 / 1 su 8; a metà 0 / 2; buoni, 28-35 Mbit/s: 2 / 5 | UDP offerto a 35 Mbit/s per 2 s, due prove a ingresso, riavvio del solo chip radio; in parte alternati, in parte a caso |
 | 2026-12-15 | dopo 945ec86 | Wi-Fi, scheda -> PC, UDP a 40 Mbit/s, mentre l'altro verso è fermo | 37,8 Mbit/s, 1,8% persi | segnale -39 dBm, canale 11, 802.11n a 20 MHz |
+| 2026-12-15 | d26591f | Bluetooth, dall'apertura della pagina al primo dispositivo / a una decina | 0,5 / 5 s | fw/system, una stanza, letti sulla seriale |
+| 2026-12-15 | d26591f | ritardo del timer del kernel mentre si cercano dispositivi Bluetooth | sempre entro 8 us | `latency-test`; il task della rete usa 1,6 ms in più ogni 10 s |
+| 2026-12-15 | prima di 7461796 | controller Xbox: domanda e risposta mentre lo si prepara | **mediana 60 ms, da 30 a 179** | 23 scambi in 2 abbinamenti, Wi-Fi collegato, ritmo chiesto 7,5-15 ms, `bluetooth-trace`. Da migliorare |
+| 2026-12-15 | prima di 7461796 | controller Xbox: dal collegamento ai tasti, abbinamento compreso | circa 1 s | un abbinamento, orologio del PC sulla seriale |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

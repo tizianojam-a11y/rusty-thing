@@ -1,5 +1,15 @@
 # Log delle sessioni
 
+## 2026-12-15 (Bluetooth e piano di sviluppo)
+- **Il controller Xbox dell'utente si collega e i tasti arrivano** (provato dall'utente). Si cerca, si tocca la riga, si abbina; resta salvato e
+  si ricollega da solo. Scelte, limiti e le due stranezze del controller in `docs/adr/0007`.
+- Mappa dei tasti riscontrata sui byte veri, tranne i clic delle due levette (non premuti nella registrazione).
+- Lezione: la prima correzione era una supposizione, e non è servita. Prima i dati grezzi, un livello alla volta, poi il codice.
+- **Aperto**: il dialogo col controller è lento, 60 ms di mediana. Da misurare una causa alla volta: passo A1 del piano. Non ancora misurato
+  nemmeno quanto il Bluetooth pesa sul Wi-Fi.
+- Se il router accetta la scheda ma non le dà un indirizzo, ora esce e rientra da sola. **Non ancora visto scattare sulla scheda.**
+- Nuovo `docs/piano.md`: roadmap, tappe, sottopiani e moduli. Da qui in poi si sceglie da lì il passo seguente.
+
 ## 2026-12-15 (punti aperti: radio e ritardi)
 - **Una rete nota non si arrende più.** Dopo uno spegnimento brusco il router rifiuta spesso i primi ingressi (motivi 15 e 205), e dopo tre la
   scheda chiedeva la password: visto dall'utente. Ora continua da sola, e dopo 7 rifiuti dice che la password potrebbe essere cambiata.
