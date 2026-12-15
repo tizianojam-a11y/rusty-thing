@@ -1,5 +1,13 @@
 # Log delle sessioni
 
+## 2026-12-15 (prima rete vera, impostazioni salvate)
+- **L'utente è entrato nella sua rete**: indirizzo IP e ora da internet giusti. Il blocco di prima era il motivo 8, "me ne vado io": il chip lo
+  manda al primo ingresso e poi non riprova, e noi lo ignoravamo. Ora vale come tentativo fallito e si riprova dopo mezzo secondo.
+- Il chip radio fa una cosa alla volta: ricerca, ingresso e uscita non si sovrappongono più. La ricerca aspetta il suo turno.
+- Impostazioni nella flash (ADR 0006): rete, luminosità, lingua. All'avvio si rientra nella rete salvata. Provato con una rete finta:
+  ritrovata dopo il riavvio, poi dimenticata. **Da provare con la rete vera**; perché il chip mandi il motivo 8 resta da capire.
+- Prossimo: schermata delle impostazioni (luminosità e lingua si salvano ma non si possono ancora cambiare a schermo); velocità della rete.
+
 ## 2026-12-15 (ingresso in rete che non finisce)
 - Primo ingresso con una rete vera: la schermata resta su "connessione" e il task della rete dorme per sempre. Causa esatta **non dimostrata**:
   il firmware di allora non annotava gli eventi. Trovati e chiusi i modi in cui poteva succedere: evento rimasto in coda mentre il task

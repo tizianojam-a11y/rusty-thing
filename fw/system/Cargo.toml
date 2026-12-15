@@ -5,7 +5,12 @@ edition = "2024"
 publish = false
 description = "Rusty-thing: il sistema che gira sulla scheda. Per ora le impostazioni del Wi-Fi."
 
+[features]
+# Prova la memoria delle impostazioni con una rete finta: salva, riavvia, ritrova, dimentica.
+memory-test = []
+
 [dependencies]
+rusty-settings = { path = "../../crates/rusty-settings" }
 rusty-bsp = { path = "../bsp" }
 rusty-rt = { path = "../rt" }
 rusty-gfx = { path = "../gfx" }

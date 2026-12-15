@@ -8,6 +8,8 @@
 #![no_std]
 #![no_main]
 
+mod memory;
+
 use core::cell::Cell;
 use critical_section::Mutex;
 use esp_backtrace as _;
@@ -38,7 +40,6 @@ use static_cell::ConstStaticCell;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-const BRIGHTNESS: u8 = 80;
 /// Passo del pannello: 59,06 quadri al secondo.
 const FRAME_US: u64 = 16_934;
 
@@ -46,6 +47,7 @@ const FRAME_US: u64 = 16_934;
 const PRIO_SCREEN: u8 = 20;
 const PRIO_TOUCH: u8 = 21;
 const PRIO_NET: u8 = 10;
+const PRIO_MEMORY: u8 = 3;
 const PRIO_LOG: u8 = 2;
 
 static MEM0: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new());
@@ -54,6 +56,7 @@ static BOOT1: ConstStaticCell<esp_hal::system::Stack<4096>> = ConstStaticCell::n
 static HELPER: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new());
 static TOUCH: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static NET: ConstStaticCell<Stack<{ 12 * 1024 }>> = ConstStaticCell::new(Stack::new());
+static MEMORY: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
 static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 static SCREEN: ConstStaticCell<WifiScreen> = ConstStaticCell::new(WifiScreen::new(Lang::It));
@@ -120,7 +123,11 @@ fn obey(action: Action) {
     let command = match action {
         Action::Rescan => Some(Command::Scan),
         Action::Connect { name, password } => Credentials::new(name, password).map(Command::Join),
-        Action::Disconnect | Action::Forget { .. } => Some(Command::Leave),
+        Action::Disconnect => Some(Command::Leave),
+        Action::Forget { .. } => {
+            memory::change(|s| s.network = None);
+            Some(Command::Leave)
+        }
     };
     if !command.is_some_and(service::command) {
         log::warn!("comando alla rete non accettato");
@@ -132,6 +139,7 @@ fn main() -> ! {
     let p = rusty_bsp::init();
     usb_log::init(p.USB_DEVICE, p.GPIO25, p.GPIO24);
     info!("rusty-thing");
+    let journal = memory::open(p.FLASH);
     let mut light = Backlight::new(p.RMT, p.RMT_CH0, p.GPIO23);
     let (mut panel, _psram) = panel::init(p.MIPI_DSI, p.VDMA_CH0, p.PSRAM, p.GPIO0);
     let touch = Gt911::new(p.I2C0, p.GPIO7, p.GPIO8, p.GPIO21, p.GPIO22);
@@ -158,8 +166,17 @@ fn main() -> ! {
             .with_data2(p.GPIO16)
             .with_data3(p.GPIO17)
             .into_async();
-        service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage)
+        service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage, memory::remember)
     });
+    if let Some(journal) = journal {
+        rt::spawn("memoria", PRIO_MEMORY, Cpu::ProCpu, MEMORY.take(), move || memory::run(journal));
+    }
+    let settings = memory::current();
+    if let Some(n) = settings.network
+        && let Some(known) = Credentials::new(n.name.get(), n.password.get())
+    {
+        service::command(Command::Rejoin(known));
+    }
     service::command(Command::Scan);
     match touch {
         Ok(touch) => {
@@ -171,6 +188,7 @@ fn main() -> ! {
 
     let (width, _) = panel.size();
     let screen = SCREEN.take();
+    screen.set_lang(if settings.language == 1 { Lang::En } else { Lang::It });
     let mut buffers = Buffers::<{ panel::BUFFERS }>::new();
     let mut seen = None;
     let mut report = Report::default();
@@ -198,7 +216,7 @@ fn main() -> ! {
                 log::error!("il DMA del display non avanza");
             }
             // La luce si accende quando il primo quadro è già a schermo.
-            light.set(BRIGHTNESS);
+            light.set(settings.brightness);
         } else if screen.animating() {
             rt::sleep(FRAME_US);
         } else {

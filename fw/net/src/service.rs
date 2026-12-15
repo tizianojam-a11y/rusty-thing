@@ -7,7 +7,7 @@ use crate::{
     link::{Buffers, Error, Link},
     wifi::Wifi,
 };
-use core::{cell::RefCell, ptr, sync::atomic};
+use core::{cell::RefCell, mem, ptr, sync::atomic};
 use critical_section::Mutex;
 use esp_hal::{Async, gpio::Output, sdmmc::Slot};
 use rusty_hosted::{
@@ -17,13 +17,14 @@ use rusty_hosted::{
 use rusty_kernel::channel::Channel;
 use rusty_rt as rt;
 
-/// Motivo 802.11 "me ne vado io": la disconnessione l'abbiamo chiesta noi.
-const LEFT: u32 = 8;
 pub const MAX_NETWORKS: usize = 32;
 /// Tentativi prima di dire che non si riesce a entrare: il primo fallisce spesso per caso.
 const ATTEMPTS: u32 = 3;
 /// Quanto si aspetta che il chip dica com'è andato un ingresso: lui ci mette al massimo pochi secondi.
 const JOIN_TIME: u64 = 12_000_000;
+/// Una ricerca dura 2,4 s, un'uscita pochi millisecondi.
+const SCAN_TIME: u64 = 10_000_000;
+const LEAVE_TIME: u64 = 2_000_000;
 /// Quanto si aspetta un indirizzo prima di segnalarlo.
 const ADDRESS_TIME: u64 = 15_000_000;
 
@@ -75,6 +76,8 @@ impl Drop for Credentials {
 pub enum Command {
     Scan,
     Join(Credentials),
+    /// Torna in una rete in cui si è già stati: riprova finché non ci riesce.
+    Rejoin(Credentials),
     Leave,
 }
 
@@ -181,23 +184,37 @@ impl Default for Storage {
     }
 }
 
+/// Una scadenza che non c'è.
+const NEVER: u64 = u64::MAX;
+
 struct Service<'d> {
     wifi: Wifi<'d>,
     ip: Ip,
+    /// Riceve nome e password di una rete appena si è ottenuto un indirizzo: ora si sa che sono giusti.
+    proven: fn(&[u8], &[u8]),
     wanted: Option<Credentials>,
     /// Tentativi falliti di fila.
     failures: u32,
     /// Si è già stati in questa rete: da qui in poi si riprova per sempre.
     trusted: bool,
+    /// Il chip è dentro una rete.
+    associated: bool,
+    /// È stata chiesta una ricerca: parte appena il chip è libero.
+    scan: bool,
+    /// Quando entrare di nuovo.
     retry: u64,
-    /// Entro quando il chip deve dire com'è andato l'ingresso in corso.
+    /// Entro quando il chip deve finire ciò che sta facendo. Fa una cosa alla volta: una ricerca durante
+    /// un ingresso la rifiuta, e un ingresso chiesto mentre esce da una rete o cerca può fallire.
+    searching: u64,
     answer: u64,
+    leaving: u64,
     /// Entro quando deve arrivare un indirizzo.
     address: u64,
 }
 
 /// Esegue la rete, per sempre. Se il chip radio smette di rispondere lo riavvia e rientra nella rete.
-pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut Storage) -> ! {
+/// `proven` riceve nome e password di ogni rete nuova in cui si è entrati davvero, per salvarli.
+pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut Storage, proven: fn(&[u8], &[u8])) -> ! {
     let Storage { buffers, assembler, memory } = storage;
     let mut wifi = Wifi::new(Link::new(slot, buffers), assembler);
     let mac = loop {
@@ -206,12 +223,26 @@ pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut St
             Err(e) => rest(e),
         }
     };
-    let mut service = Service { wifi, ip: Ip::new(memory, mac), wanted: None, failures: 0, trusted: false, retry: u64::MAX, answer: u64::MAX, address: u64::MAX };
+    let mut service = Service {
+        wifi,
+        ip: Ip::new(memory, mac),
+        proven,
+        wanted: None,
+        failures: 0,
+        trusted: false,
+        associated: false,
+        scan: false,
+        retry: NEVER,
+        searching: NEVER,
+        answer: NEVER,
+        leaving: NEVER,
+        address: NEVER,
+    };
     publish(|v| v.phase = Phase::Idle);
     loop {
         let Err(mut e) = service.step() else { continue };
-        service.ip.set_up(false);
-        (service.address, service.answer) = (u64::MAX, u64::MAX);
+        service.down();
+        (service.searching, service.answer, service.leaving) = (NEVER, NEVER, NEVER);
         publish(|v| (v.phase, v.scanning) = (Phase::Starting, false));
         loop {
             rest(e);
@@ -221,7 +252,7 @@ pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut St
             }
         }
         let joining = service.wanted.is_some();
-        service.retry = if joining { 0 } else { u64::MAX };
+        service.retry = if joining { 0 } else { NEVER };
         publish(|v| v.phase = if joining { Phase::Joining } else { Phase::Idle });
     }
 }
@@ -247,46 +278,69 @@ impl Service<'_> {
         }
         let next = self.ip.advance(&mut self.wifi.link.wire)?;
         self.watch_address();
-        if rt::now() >= self.retry {
-            self.join()?;
-        }
-        if rt::now() >= self.answer {
-            log::warn!("wifi: il chip non dice com'è andato l'ingresso");
-            self.answer = u64::MAX;
-            tolerate(self.wifi.leave())?;
-            self.fail(Failure::NoAnswer);
+        self.check_answers()?;
+        if self.free() {
+            if rt::now() >= self.retry {
+                self.join()?;
+            } else if self.scan && self.address == NEVER {
+                // Cercando la radio cambia canale: finché si aspetta l'indirizzo non la si distrae.
+                self.scan = false;
+                if tolerate(self.wifi.begin_scan())? {
+                    self.searching = rt::now() + SCAN_TIME;
+                }
+                publish(|v| v.scanning = self.searching != NEVER);
+            }
         }
         // Con un evento in coda non si dorme: nessun avviso del chip verrebbe a ricordarlo.
         if read > 0 || self.wifi.has_events() {
             return Ok(());
         }
-        let deadline = next.min(self.retry).min(self.answer).min(self.address);
+        // Finché il chip è occupato un nuovo tentativo aspetta: lo sblocca una di queste scadenze.
+        let retry = if self.free() { self.retry } else { NEVER };
+        let deadline = [next, retry, self.searching, self.answer, self.leaving, self.address].into_iter().min().unwrap_or(next);
         match self.wifi.link.wait_or(deadline, COMMANDS.recv()) {
             Some(Some(command)) => self.obey(command),
             _ => Ok(()),
         }
     }
 
+    /// Il chip non sta cercando, entrando o uscendo.
+    fn free(&self) -> bool {
+        self.searching == NEVER && self.answer == NEVER && self.leaving == NEVER
+    }
+
+    /// Il chip non ha detto com'è andata: si va avanti lo stesso.
+    fn check_answers(&mut self) -> Result<(), Error> {
+        let now = rt::now();
+        if now >= self.searching {
+            log::warn!("wifi: la ricerca non finisce");
+            self.searching = NEVER;
+            publish(|v| v.scanning = false);
+        }
+        if now >= self.leaving {
+            log::warn!("wifi: il chip non conferma l'uscita");
+            (self.leaving, self.associated) = (NEVER, false);
+        }
+        if now >= self.answer {
+            log::warn!("wifi: il chip non dice com'è andato l'ingresso");
+            self.answer = NEVER;
+            tolerate(self.wifi.leave())?;
+            self.fail(Failure::NoAnswer);
+        }
+        Ok(())
+    }
+
     fn obey(&mut self, command: Command) -> Result<(), Error> {
         match command {
             Command::Scan => {
-                // Durante l'ingresso in una rete il chip rifiuta la ricerca: non è un guasto.
-                let scanning = tolerate(self.wifi.begin_scan())?;
-                publish(|v| v.scanning = scanning);
+                self.scan = true;
+                publish(|v| v.scanning = true);
             }
-            Command::Join(wanted) => {
-                publish(|v| {
-                    v.phase = Phase::Joining;
-                    v.name = wanted.name.clone();
-                });
-                (self.wanted, self.failures, self.trusted) = (Some(wanted), 0, false);
-                self.ip.set_up(false);
-                self.join()?;
-            }
+            Command::Join(wanted) => self.want(wanted, false)?,
+            Command::Rejoin(wanted) => self.want(wanted, true)?,
             Command::Leave => {
-                (self.wanted, self.retry, self.answer, self.address) = (None, u64::MAX, u64::MAX, u64::MAX);
-                self.ip.set_up(false);
-                tolerate(self.wifi.leave())?;
+                (self.wanted, self.retry) = (None, NEVER);
+                self.abandon()?;
                 publish(|v| {
                     v.phase = Phase::Idle;
                     v.name.len = 0;
@@ -296,8 +350,34 @@ impl Service<'_> {
         Ok(())
     }
 
+    fn want(&mut self, wanted: Credentials, trusted: bool) -> Result<(), Error> {
+        publish(|v| {
+            v.phase = Phase::Joining;
+            v.name = wanted.name.clone();
+        });
+        (self.wanted, self.failures, self.trusted, self.retry) = (Some(wanted), 0, trusted, 0);
+        self.abandon()
+    }
+
+    /// Lascia la rete in cui si è, o l'ingresso in corso.
+    fn abandon(&mut self) -> Result<(), Error> {
+        self.down();
+        if self.associated || self.answer != NEVER {
+            self.answer = NEVER;
+            if tolerate(self.wifi.leave())? {
+                self.leaving = rt::now() + LEAVE_TIME;
+            }
+        }
+        Ok(())
+    }
+
+    fn down(&mut self) {
+        self.ip.set_up(false);
+        self.address = NEVER;
+    }
+
     fn join(&mut self) -> Result<(), Error> {
-        self.retry = u64::MAX;
+        self.retry = NEVER;
         if let Some(c) = &self.wanted {
             log::info!("wifi: ingresso, tentativo {}", self.failures + 1);
             if tolerate(self.wifi.join(c.name.get(), c.password.get()))? {
@@ -322,26 +402,33 @@ impl Service<'_> {
                         let _ = found.push(n);
                     }
                 })?;
+                self.searching = NEVER;
                 publish(|v| (v.networks, v.scanning) = (found, false));
             }
             Event::Connected { .. } => {
-                (self.failures, self.answer) = (0, u64::MAX);
-                self.address = rt::now() + ADDRESS_TIME;
-                self.ip.set_up(true);
+                self.associated = true;
+                // Se intanto si è chiesto di uscire, l'uscita è già stata comandata.
+                if self.leaving == NEVER && self.wanted.is_some() {
+                    (self.failures, self.answer) = (0, NEVER);
+                    self.address = rt::now() + ADDRESS_TIME;
+                    self.ip.set_up(true);
+                }
             }
             Event::Disconnected { reason } => {
-                self.ip.set_up(false);
-                self.address = u64::MAX;
-                // Se un tentativo è in corso o in programma, siamo noi ad aver lasciato la rete di prima:
-                // la risposta a quel tentativo deve ancora arrivare, e la sua scadenza resta.
-                let ours = reason == LEFT && (self.answer != u64::MAX || self.retry != u64::MAX);
-                if self.wanted.is_some() && !ours {
-                    self.answer = u64::MAX;
+                let inside = mem::take(&mut self.associated);
+                let joining = self.answer != NEVER;
+                self.down();
+                if self.leaving != NEVER {
+                    self.leaving = NEVER; // l'abbiamo chiesto noi
+                } else if (joining || inside) && self.wanted.is_some() {
+                    // Vale anche per il motivo 8, "me ne vado io": al primo ingresso dopo un riavvio il
+                    // chip lo manda da solo, e poi non riprova.
+                    self.answer = NEVER;
                     self.fail(Failure::from_reason(reason));
                 }
             }
             Event::Booted => return Err(Error::Protocol), // il chip si è riavviato da solo
-            Event::Started | Event::Other(_) => {}
+            Event::Started | Event::Other(..) => {}
         }
         Ok(())
     }
@@ -349,12 +436,13 @@ impl Service<'_> {
     /// Un ingresso fallito: si riprova, o si rinuncia e lo si dice.
     fn fail(&mut self, why: Failure) {
         self.failures += 1;
-        if self.trusted || self.failures < ATTEMPTS {
+        // Una password rifiutata più volte è cambiata: continuare non serve.
+        if self.failures < ATTEMPTS || self.trusted && why != Failure::WrongPassword {
             // Pause di 0,5, 1, 2... secondi, fino a mezzo minuto.
             self.retry = rt::now() + (500_000 << self.failures.min(7) >> 1).min(30_000_000);
             publish(|v| v.phase = Phase::Joining);
         } else {
-            (self.wanted, self.retry) = (None, u64::MAX);
+            (self.wanted, self.retry) = (None, NEVER);
             publish(|v| v.phase = Phase::Failed(why));
         }
     }
@@ -362,11 +450,16 @@ impl Service<'_> {
     fn watch_address(&mut self) {
         let phase = match self.ip.address() {
             Some(a) => {
-                (self.trusted, self.address) = (true, u64::MAX);
+                self.address = NEVER;
+                if let Some(c) = &self.wanted
+                    && !mem::replace(&mut self.trusted, true)
+                {
+                    (self.proven)(c.name.get(), c.password.get());
+                }
                 Phase::Online { address: a.address().octets() }
             }
             None if rt::now() >= self.address => {
-                self.address = u64::MAX;
+                self.address = NEVER;
                 Phase::Failed(Failure::NoAddress)
             }
             None => return,

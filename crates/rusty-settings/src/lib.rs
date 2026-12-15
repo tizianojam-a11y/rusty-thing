@@ -1,0 +1,341 @@
+//! Le impostazioni che restano dopo lo spegnimento.
+//!
+//! Sulla flash c'è un registro circolare: ogni salvataggio scrive una pagina nuova dopo l'ultima, con
+//! un numero progressivo e una somma di controllo. Vale la più recente che sia integra. Così la
+//! corrente può mancare in qualunque istante senza perdere le impostazioni di prima, e l'usura si
+//! spalma su tutti i settori.
+
+#![cfg_attr(not(test), no_std)]
+
+/// Parole in una registrazione: una pagina della flash, che si programma in un colpo solo.
+pub const WORDS: usize = 64;
+const PAGE: u32 = 4 * WORDS as u32;
+pub const SECTOR: u32 = 4096;
+const PER_SECTOR: u32 = SECTOR / PAGE;
+/// "RST" e la versione del formato.
+const MAGIC: u32 = u32::from_le_bytes(*b"RST\x01");
+const ERASED: u32 = u32::MAX;
+/// Numero progressivo e contenuto stanno fra la sigla e la somma di controllo.
+const BODY: usize = 8;
+
+/// La zona di flash che ospita il registro. Gli indirizzi partono da zero.
+pub trait Store {
+    type Error;
+    /// Almeno due: mentre se ne cancella uno, l'altro conserva le impostazioni in vigore.
+    fn sectors(&self) -> u32;
+    fn read(&mut self, at: u32, page: &mut [u32; WORDS]) -> Result<(), Self::Error>;
+    fn write(&mut self, at: u32, page: &[u32; WORDS]) -> Result<(), Self::Error>;
+    fn erase(&mut self, sector: u32) -> Result<(), Self::Error>;
+}
+
+/// Testo corto senza allocare.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Text<const N: usize> {
+    bytes: [u8; N],
+    len: u8,
+}
+
+impl<const N: usize> Text<N> {
+    pub fn new(text: &[u8]) -> Option<Self> {
+        let mut bytes = [0; N];
+        bytes.get_mut(..text.len())?.copy_from_slice(text);
+        Some(Self { bytes, len: text.len() as u8 })
+    }
+
+    pub fn get(&self) -> &[u8] {
+        &self.bytes[..self.len as usize]
+    }
+}
+
+/// Una rete in cui si è già entrati. Non si può stampare: la password non deve finire in un log.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SavedNetwork {
+    pub name: Text<32>,
+    pub password: Text<64>,
+}
+
+impl SavedNetwork {
+    pub fn new(name: &[u8], password: &[u8]) -> Option<Self> {
+        (!name.is_empty()).then_some(())?;
+        Some(Self { name: Text::new(name)?, password: Text::new(password)? })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Settings {
+    /// Luminosità dello schermo, in percentuale.
+    pub brightness: u8,
+    /// 0 = italiano, 1 = inglese.
+    pub language: u8,
+    pub network: Option<SavedNetwork>,
+}
+
+impl Settings {
+    pub const DEFAULT: Self = Self { brightness: 80, language: 0, network: None };
+
+    fn encode(&self, number: u32) -> [u32; WORDS] {
+        let mut b = [0u8; PAGE as usize];
+        b[..4].copy_from_slice(&MAGIC.to_le_bytes());
+        b[4..BODY].copy_from_slice(&number.to_le_bytes());
+        b[BODY] = self.brightness;
+        b[BODY + 1] = self.language;
+        if let Some(n) = &self.network {
+            (b[BODY + 2], b[BODY + 3]) = (n.name.len, n.password.len);
+            b[BODY + 4..BODY + 36].copy_from_slice(&n.name.bytes);
+            b[BODY + 36..BODY + 100].copy_from_slice(&n.password.bytes);
+        }
+        let mut page = [0; WORDS];
+        for (w, b) in page.iter_mut().zip(b.as_chunks::<4>().0) {
+            *w = u32::from_le_bytes(*b);
+        }
+        page[WORDS - 1] = checksum(&page[..WORDS - 1]);
+        page
+    }
+
+    /// Numero progressivo e impostazioni, se la pagina è integra.
+    fn decode(page: &[u32; WORDS]) -> Option<(u32, Self)> {
+        if page[0] != MAGIC || page[WORDS - 1] != checksum(&page[..WORDS - 1]) {
+            return None;
+        }
+        let mut b = [0u8; PAGE as usize];
+        for (b, w) in b.as_chunks_mut::<4>().0.iter_mut().zip(page) {
+            *b = w.to_le_bytes();
+        }
+        let part = |from: usize, len: u8, room: usize| b[from..from + room].get(..len as usize);
+        let network = match b[BODY + 2] {
+            0 => None,
+            len => Some(SavedNetwork::new(part(BODY + 4, len, 32)?, part(BODY + 36, b[BODY + 3], 64)?)?),
+        };
+        Some((page[1], Self { brightness: b[BODY].min(100), language: b[BODY + 1], network }))
+    }
+}
+
+/// CRC-32 (IEEE 802.3).
+fn checksum(words: &[u32]) -> u32 {
+    !words.iter().flat_map(|w| w.to_le_bytes()).fold(u32::MAX, |crc, byte| {
+        (0..8).fold(crc ^ byte as u32, |c, _| (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg()))
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error<E> {
+    Store(E),
+    /// La flash non conserva ciò che si scrive.
+    Worn,
+}
+
+impl<E> From<E> for Error<E> {
+    fn from(e: E) -> Self {
+        Self::Store(e)
+    }
+}
+
+pub struct Journal<S> {
+    store: S,
+    /// Pagina e numero dell'ultima registrazione valida.
+    last: Option<(u32, u32)>,
+    saved: Settings,
+}
+
+impl<S: Store> Journal<S> {
+    /// Cerca le impostazioni in vigore. Su una flash mai usata valgono quelle di partenza.
+    pub fn open(mut store: S) -> Result<Self, Error<S::Error>> {
+        let mut last: Option<(u32, u32)> = None;
+        let mut saved = Settings::DEFAULT;
+        let mut page = [0; WORDS];
+        for at in 0..store.sectors() * PER_SECTOR {
+            store.read(at * PAGE, &mut page)?;
+            if let Some((number, settings)) = Settings::decode(&page)
+                && last.is_none_or(|(_, n)| number > n)
+            {
+                (last, saved) = (Some((at, number)), settings);
+            }
+        }
+        Ok(Self { store, last, saved })
+    }
+
+    /// Le impostazioni che si ritroverebbero dopo uno spegnimento adesso.
+    pub fn saved(&self) -> &Settings {
+        &self.saved
+    }
+
+    /// Salva, se qualcosa è cambiato. Quando una rete si dimentica o si sostituisce, cancella anche
+    /// tutte le copie vecchie: la sua password non deve restare nella flash.
+    pub fn save(&mut self, settings: &Settings) -> Result<(), Error<S::Error>> {
+        if *settings == self.saved {
+            return Ok(());
+        }
+        let wipe = self.saved.network.is_some() && self.saved.network != settings.network;
+        let pages = self.store.sectors() * PER_SECTOR;
+        let number = self.last.map_or(1, |(_, n)| n + 1);
+        let page = settings.encode(number);
+        let home = self.last.map(|(at, _)| at / PER_SECTOR);
+        let mut at = match self.last {
+            None => 0,
+            Some((at, _)) if wipe => (at / PER_SECTOR + 1) * PER_SECTOR % pages,
+            Some((at, _)) => (at + 1) % pages,
+        };
+        // Si salta ciò che un'interruzione di corrente ha lasciato a metà, senza mai tornare a
+        // cancellare il settore delle impostazioni in vigore.
+        for _ in 0..pages {
+            let sector = at / PER_SECTOR;
+            if at.is_multiple_of(PER_SECTOR) {
+                if Some(sector) == home {
+                    break;
+                }
+                self.store.erase(sector)?;
+            }
+            let mut check = [0; WORDS];
+            self.store.read(at * PAGE, &mut check)?;
+            if check == [ERASED; WORDS] {
+                self.store.write(at * PAGE, &page)?;
+                self.store.read(at * PAGE, &mut check)?;
+                if check == page {
+                    (self.last, self.saved) = (Some((at, number)), *settings);
+                    if wipe {
+                        for other in (0..self.store.sectors()).filter(|s| *s != sector) {
+                            self.store.erase(other)?;
+                        }
+                    }
+                    return Ok(());
+                }
+            }
+            at = (at + 1) % pages;
+        }
+        Err(Error::Worn)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Flash finta: la scrittura può solo abbassare i bit, e la corrente può mancare a metà.
+    #[derive(Clone)]
+    struct Fake {
+        words: Vec<u32>,
+        erased: [u32; 3],
+        /// Parole che si riescono ancora a scrivere, e settori a cancellare, prima del buio.
+        power: usize,
+    }
+
+    impl Fake {
+        fn new(fill: u32) -> Self {
+            Self { words: vec![fill; 3 * 1024], erased: [0; 3], power: usize::MAX }
+        }
+
+        fn contains(&self, text: &[u8]) -> bool {
+            let bytes: Vec<u8> = self.words.iter().flat_map(|w| w.to_le_bytes()).collect();
+            bytes.windows(text.len()).any(|w| w == text)
+        }
+    }
+
+    impl Store for Fake {
+        type Error = ();
+
+        fn sectors(&self) -> u32 {
+            3
+        }
+
+        fn read(&mut self, at: u32, page: &mut [u32; WORDS]) -> Result<(), ()> {
+            page.copy_from_slice(&self.words[at as usize / 4..][..WORDS]);
+            Ok(())
+        }
+
+        fn write(&mut self, at: u32, page: &[u32; WORDS]) -> Result<(), ()> {
+            for (w, new) in self.words[at as usize / 4..].iter_mut().zip(page) {
+                self.power = self.power.checked_sub(1).ok_or(())?;
+                *w &= new;
+            }
+            Ok(())
+        }
+
+        fn erase(&mut self, sector: u32) -> Result<(), ()> {
+            for w in &mut self.words[sector as usize * 1024..][..1024] {
+                self.power = self.power.checked_sub(1).ok_or(())?;
+                *w = ERASED;
+            }
+            self.erased[sector as usize] += 1;
+            Ok(())
+        }
+    }
+
+    fn with(brightness: u8, password: &[u8]) -> Settings {
+        Settings { brightness, language: 1, network: SavedNetwork::new(b"Casa", password) }
+    }
+
+    fn reopen(flash: &Fake) -> Settings {
+        let mut flash = flash.clone();
+        flash.power = usize::MAX;
+        *Journal::open(flash).unwrap().saved()
+    }
+
+    #[test]
+    fn checksum_is_the_standard_one() {
+        assert_eq!(checksum(&[u32::from_le_bytes(*b"1234"), u32::from_le_bytes(*b"5678")]), 0x9AE0_DAAF);
+    }
+
+    #[test]
+    fn starts_from_defaults_on_any_content() {
+        for fill in [ERASED, 0, 0xDEAD_BEEF] {
+            let mut j = Journal::open(Fake::new(fill)).unwrap();
+            assert!(*j.saved() == Settings::DEFAULT);
+            j.save(&with(50, b"segreta-1")).unwrap();
+            assert!(reopen(&j.store) == with(50, b"segreta-1"));
+        }
+    }
+
+    #[test]
+    fn keeps_the_latest_and_spreads_the_wear() {
+        let mut j = Journal::open(Fake::new(ERASED)).unwrap();
+        for i in 0..480u32 {
+            j.save(&with((i % 100) as u8, b"segreta-1")).unwrap();
+            assert!(reopen(&j.store) == with((i % 100) as u8, b"segreta-1"));
+        }
+        assert_eq!(j.store.erased, [10; 3]);
+        // Salvare le stesse cose non consuma niente.
+        let before = j.store.words.clone();
+        j.save(&with(79, b"segreta-1")).unwrap();
+        assert!(j.store.words == before);
+    }
+
+    #[test]
+    fn forgetting_leaves_no_password_behind() {
+        let mut j = Journal::open(Fake::new(ERASED)).unwrap();
+        for i in 0..40 {
+            j.save(&with(i, b"segreta-1")).unwrap();
+        }
+        j.save(&with(40, b"segreta-2")).unwrap();
+        assert!(!j.store.contains(b"segreta-1") && j.store.contains(b"segreta-2"));
+        j.save(&Settings { network: None, ..with(40, b"") }).unwrap();
+        assert!(!j.store.contains(b"segreta-2") && !j.store.contains(b"Casa"));
+        assert!(reopen(&j.store).network.is_none() && reopen(&j.store).brightness == 40);
+    }
+
+    /// La corrente manca in ogni punto possibile: restano le impostazioni di prima o le nuove, e il
+    /// salvataggio seguente funziona.
+    #[test]
+    fn survives_a_power_cut_anywhere() {
+        for saves in [1, 15, 16, 47, 48] {
+            for new in [with(99, b"segreta-1"), with(99, b"segreta-2")] {
+                let mut j = Journal::open(Fake::new(ERASED)).unwrap();
+                for i in 0..saves {
+                    j.save(&with(i, b"segreta-1")).unwrap();
+                }
+                let old = *j.saved();
+                for power in 0..3300 {
+                    let mut flash = j.store.clone();
+                    flash.power = power;
+                    let mut cut = Journal::open(flash).unwrap();
+                    let _ = cut.save(&new);
+                    let mut flash = cut.store;
+                    flash.power = usize::MAX;
+                    let mut again = Journal::open(flash).unwrap();
+                    assert!(*again.saved() == old || *again.saved() == new, "{saves} {power}");
+                    again.save(&with(7, b"segreta-3")).unwrap();
+                    assert!(reopen(&again.store) == with(7, b"segreta-3"));
+                }
+            }
+        }
+    }
+}

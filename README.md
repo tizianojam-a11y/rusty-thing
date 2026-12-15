@@ -18,6 +18,7 @@ Documento funzionale: il doc condiviso "Rusty-thing — Documento Funzionale".
 - `fw/kernel`            prove e misure del kernel sulla scheda (`--features overflow`: prova della pila finita)
 - `crates/rusty-time`    data, ora legale, ora da internet
 - `crates/rusty-ui`      l'interfaccia a tocco: caratteri, tastiera, schermata Wi-Fi
+- `crates/rusty-settings` le impostazioni che restano dopo lo spegnimento
 - `tools/fontgen`        prepara i caratteri per rusty-ui
 - `fw/system`            **il sistema**: schermo, touch e rete insieme
 - `fw/gfx`               composizione dei quadri a fasce, su due core

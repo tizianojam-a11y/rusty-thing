@@ -9,6 +9,7 @@ pub mod diag;
 pub mod gt911;
 pub mod jd9165;
 pub mod panel;
+pub mod settings;
 pub mod stack;
 pub mod usb_log;
 

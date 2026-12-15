@@ -6,6 +6,7 @@ publish = false
 description = "Supporto per la scheda Guition JC1060P470C V3: log, pannello, touch, luminosità."
 
 [dependencies]
+rusty-settings = { path = "../../crates/rusty-settings" }
 rusty-hal = { path = "../../crates/rusty-hal" }
 rusty-kernel = { path = "../../crates/rusty-kernel" }
 critical-section = "1.2"

@@ -52,7 +52,7 @@ fn main() -> ! {
             .with_data2(p.GPIO16)
             .with_data3(p.GPIO17)
             .into_async();
-        service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage)
+        service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage, |_, _| ())
     });
 
     let mut seen = u32::MAX;

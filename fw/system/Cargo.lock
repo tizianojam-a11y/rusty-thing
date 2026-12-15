@@ -1179,6 +1179,7 @@ dependencies = [
  "log",
  "rusty-hal",
  "rusty-kernel",
+ "rusty-settings",
  "static_cell",
 ]
 
@@ -1235,6 +1236,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-settings"
+version = "0.0.1"
+
+[[package]]
 name = "rusty-system"
 version = "0.0.1"
 dependencies = [
@@ -1249,6 +1254,7 @@ dependencies = [
  "rusty-hosted",
  "rusty-net",
  "rusty-rt",
+ "rusty-settings",
  "rusty-time",
  "rusty-ui",
  "static_cell",

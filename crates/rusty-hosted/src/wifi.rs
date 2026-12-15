@@ -151,7 +151,9 @@ pub enum Event {
     Connected { channel: u8 },
     /// Il motivo è quello dello standard 802.11, o oltre 200 uno di ESP-IDF (`wifi_err_reason_t`).
     Disconnected { reason: u32 },
-    Other(u32),
+    /// Un altro messaggio. Per il 773, che porta gli eventi senza dettagli, il secondo numero dice quale
+    /// (`wifi_event_t` di ESP-IDF).
+    Other(u32, u32),
 }
 
 impl Event {
@@ -164,7 +166,7 @@ impl Event {
             774 => Event::ScanDone,
             775 => Event::Connected { channel: detail(4) as u8 },
             776 => Event::Disconnected { reason: detail(4) },
-            _ => Event::Other(id),
+            _ => Event::Other(id, if id == 773 { f.get(2).map_or(0, |v| v.uint() as u32) } else { 0 }),
         }
     }
 }
@@ -213,7 +215,7 @@ mod tests {
         let body = w.finish().unwrap();
         assert_eq!(Event::parse(776, body), Event::Disconnected { reason: 15 });
         assert_eq!(Event::parse(773, &[0x10, 2]), Event::Started);
-        assert_eq!(Event::parse(773, &[0x10, 3]), Event::Other(773));
+        assert_eq!(Event::parse(773, &[0x10, 3]), Event::Other(773, 3));
         assert_eq!(outcome(536, &[0x08, 0x81, 0x60]), 0x3001);
         assert_eq!(mac(&[0x0A, 6, 1, 2, 3, 4, 5, 6]), Some([1, 2, 3, 4, 5, 6]));
         assert_eq!(outcome(513, &[0x0A, 6, 1, 2, 3, 4, 5, 6]), 0);

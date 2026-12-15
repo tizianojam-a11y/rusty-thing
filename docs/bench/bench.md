@@ -44,5 +44,8 @@
 | 2026-12-15 | dopo bc811cc | carico massimo PPU: 8 layer pieni + 200 sprite | 10,7 ms a quadro | fw/demo con `probe`, due core |
 | 2026-12-15 | dopo bc811cc | interfaccia: schermata Wi-Fi ricomposta per intero (75 fasce) | 4,1 ms | fw/system, due core, fasce in RAM interna e copia DMA |
 | 2026-12-15 | dopo bc811cc | interfaccia ferma: lavoro del core 0 in 10 s | circa 5,5 ms, cioè lo 0,06% | come sopra, righe di log comprese; nessun quadro ricomposto |
+| 2026-12-15 | dopo 366e5ab | salvare le impostazioni | circa 1 ms; 80 ms quando si dimentica una rete | 80 salvataggi, fw/system `memory-test`; nel secondo caso si cancellano anche le copie vecchie |
+| 2026-12-15 | dopo 366e5ab | ritardo massimo di un task puntuale mentre si salva, core 0 / core 1 | 3 / 2 us | come sopra; a riposo, con schermo e radio accesi, 11 / 18 us |
+| 2026-12-15 | 366e5ab | ingresso in una rete vera: dal comando al collegamento / poi all'indirizzo | 2,8 / 0,4 s | un solo ingresso, secondo tentativo; tempi letti dal PC sulla seriale |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.
