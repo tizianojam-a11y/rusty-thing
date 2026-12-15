@@ -29,10 +29,10 @@ use esp_hal::{
     time::Instant,
 };
 use log::info;
-use rusty_bsp::{backlight::Backlight, diag, gt911::Gt911, panel, usb_log};
+use rusty_bsp::{backlight::Backlight, diag, gt911::Gt911, i2c, panel, usb_log};
 use rusty_demo::{Demo, SceneKind};
 use rusty_gfx::{self as gfx, Lane, LaneMemory};
-use rusty_hal::{Display, Touch, TouchState};
+use rusty_hal::{Display, TouchState};
 use rusty_ppu::Scene;
 use rusty_rt::{self as rt, Stack};
 use static_cell::ConstStaticCell;
@@ -66,7 +66,7 @@ fn touch_task(mut touch: Gt911) {
     let mut errors = 0;
     let mut at = rt::now();
     loop {
-        let state = touch.read().unwrap_or_else(|_| {
+        let state = rt::block_on(touch.read()).unwrap_or_else(|_| {
             errors += 1;
             TouchState::default()
         });
@@ -129,7 +129,7 @@ fn main() -> ! {
     enable_vectors();
     let mut light = Backlight::new(p.RMT, p.RMT_CH0, p.GPIO23);
     let (mut panel, _psram) = panel::init(p.MIPI_DSI, p.VDMA_CH0, p.PSRAM, p.GPIO0);
-    let touch = match Gt911::new(p.I2C0, p.GPIO7, p.GPIO8, p.GPIO21, p.GPIO22) {
+    let touch = match Gt911::new(i2c::bus(p.I2C0, p.GPIO7, p.GPIO8), p.GPIO21, p.GPIO22) {
         Ok(t) => Some(t),
         Err(e) => {
             info!("touch assente: {e:?}");

@@ -1199,10 +1199,12 @@ name = "rusty-bsp"
 version = "0.0.1"
 dependencies = [
  "critical-section",
+ "embassy-sync 0.8.0",
  "embedded-io 0.7.1",
  "esp-hal",
  "esp32p4",
  "log",
+ "rusty-camera",
  "rusty-hal",
  "rusty-kernel",
  "rusty-settings",
@@ -1211,6 +1213,10 @@ dependencies = [
 
 [[package]]
 name = "rusty-bundle"
+version = "0.0.1"
+
+[[package]]
+name = "rusty-camera"
 version = "0.0.1"
 
 [[package]]
@@ -1286,6 +1292,7 @@ dependencies = [
  "esp-hal",
  "log",
  "rusty-bsp",
+ "rusty-camera",
  "rusty-gfx",
  "rusty-hal",
  "rusty-hosted",
@@ -1306,6 +1313,7 @@ name = "rusty-ui"
 version = "0.0.1"
 dependencies = [
  "rusty-bundle",
+ "rusty-camera",
  "rusty-hal",
  "rusty-time",
 ]

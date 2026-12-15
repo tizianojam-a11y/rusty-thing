@@ -1,13 +1,15 @@
 //! Rusty-thing: il sistema che gira sulla scheda.
 //!
-//! Quattro task, che dormono finché non c'è qualcosa da fare:
+//! Cinque task, che dormono finché non c'è qualcosa da fare:
 //! - "schermo" (core 0) e "aiuto" (core 1) ricompongono solo le fasce cambiate, al ritmo del pannello;
 //! - "touch" legge il dito quando il chip lo chiama;
+//! - "camera" la tiene accesa solo mentre si guarda;
 //! - "rete" (core 1) tiene il Wi-Fi e cerca i dispositivi Bluetooth: con lo schermo si parlano per comandi e stato, senza aspettarsi.
 
 #![no_std]
 #![no_main]
 
+mod camera;
 mod memory;
 
 use core::{cell::Cell, mem::MaybeUninit};
@@ -22,11 +24,19 @@ use esp_hal::{
     system::{Cpu, CpuControl, software_reset},
 };
 use log::info;
-use rusty_bsp::{backlight::Backlight, gt911::Gt911, panel, usb_log};
+use rusty_bsp::{
+    backlight::Backlight,
+    camera as eye,
+    gt911::Gt911,
+    i2c, panel,
+    pixels::{Shrink, Stamp},
+    usb_log,
+};
+use rusty_camera::Look;
 use rusty_gfx::{self as gfx, Lane, LaneMemory};
-use rusty_hal::{Display, Touch, TouchState};
+use rusty_hal::{Display, TouchState};
 use rusty_hosted::{
-    hci::{Class, State},
+    hci::{self, Class},
     peer::{Address, Bond, Fault, Link as Pairing},
     wifi::Security,
 };
@@ -39,6 +49,7 @@ use rusty_time::DateTime;
 use rusty_ui::{
     Buffers, Painter,
     bluetooth::{Device, Link, MAX_DEVICES},
+    camera::State,
     home::{HomeScreen, SYSTEM},
     idle::{Idle, Light},
     settings::{self, Info, SettingsScreen},
@@ -59,6 +70,8 @@ const RESTART_US: u64 = 1_200_000;
 /// Priorità dei task: ciò che si vede e si tocca prima di tutto, il log per ultimo.
 const PRIO_SCREEN: u8 = 20;
 const PRIO_TOUCH: u8 = 21;
+/// Da un quadro all'altro ha 12 ms per ridare un buffer al sensore, e ne usa pochi milionesimi.
+const PRIO_CAMERA: u8 = 22;
 const PRIO_NET: u8 = 10;
 const PRIO_MEMORY: u8 = 3;
 const PRIO_LOG: u8 = 2;
@@ -68,6 +81,7 @@ static MEM1: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new(
 static BOOT1: ConstStaticCell<esp_hal::system::Stack<4096>> = ConstStaticCell::new(esp_hal::system::Stack::new());
 static HELPER: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new());
 static TOUCH: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
+static CAMERA: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
 static NET: ConstStaticCell<Stack<{ 12 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static MEMORY: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
 static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
@@ -86,11 +100,11 @@ fn touch_task(mut touch: Gt911, screen: Task) -> ! {
         let patience = if last.count > 0 { 50_000 } else { 1_000_000 };
         rt::block_on_until(touch.ready(), rt::now() + patience);
         let at = rt::now();
-        let state = touch.read().unwrap_or_default();
+        let state = rt::block_on(touch.read()).unwrap_or_default();
         if state != last {
             last = state;
             // Durante la prova comanda solo il dito finto: uno vero falserebbe le misure.
-            if cfg!(feature = "touch-test") {
+            if cfg!(any(feature = "touch-test", feature = "camera-test")) {
                 continue;
             }
             critical_section::with(|cs| FINGERS.borrow(cs).set((state, at)));
@@ -198,6 +212,55 @@ fn robot(screen: Task) -> ! {
     }
 }
 
+/// Un dito finto nella pagina della camera: ogni cursore da un capo all'altro, ripristino, chiusura e
+/// riapertura. Nel log solo numeri.
+#[cfg(feature = "camera-test")]
+fn robot(screen: Task) -> ! {
+    let put = |at: Option<(i32, i32)>| {
+        let mut t = TouchState::default();
+        if let Some((x, y)) = at {
+            t.points[0] = rusty_hal::TouchPoint { id: 0, x: x as u16, y: y as u16 };
+            t.count = 1;
+        }
+        critical_section::with(|cs| FINGERS.borrow(cs).set((t, rt::now())));
+        screen.unpark();
+        rt::sleep(10_000);
+    };
+    let tap = |x, y| {
+        (0..5).for_each(|_| put(Some((x, y))));
+        put(None);
+        rt::sleep(700_000);
+    };
+    let before = memory::current().look;
+    rt::sleep(9_000_000);
+    tap(236, 300);
+    for turn in 0..2 {
+        info!("robot: apre la camera, {turn}");
+        tap(760, 266);
+        rt::sleep(22_000_000);
+        if turn == 0 {
+            info!("robot: muove i cursori");
+            for y in [152, 240, 328, 416] {
+                for x in (846..1000).chain((700..1000).rev()).chain(700..=846).step_by(4) {
+                    put(Some((x, y)));
+                }
+                put(None);
+                rt::sleep(300_000);
+            }
+            rt::sleep(1_000_000);
+            info!("robot: regolazioni {:?}", Look::from_bytes(memory::current().look));
+            tap(846, 546);
+        }
+        tap(48, 48);
+        rt::sleep(12_000_000);
+    }
+    memory::change(|s| s.look = before);
+    info!("robot: finito");
+    loop {
+        rt::park();
+    }
+}
+
 struct Page<'a>(&'a HomeScreen);
 
 impl gfx::Picture for Page<'_> {
@@ -282,7 +345,7 @@ fn refresh_nearby(screen: &mut SettingsScreen) {
         };
         *to = Device { id: pack(Address { bytes: d.address, random: d.random }), name: d.name(), kind, signal: d.signal };
     }
-    screen.bluetooth.set_devices(&list[..near.devices.len().min(MAX_DEVICES)], near.state == State::Broken);
+    screen.bluetooth.set_devices(&list[..near.devices.len().min(MAX_DEVICES)], near.state == hci::State::Broken);
     let (link, peer) = near.gamepad;
     let link = match link {
         Pairing::Off => Link::Off,
@@ -312,6 +375,7 @@ fn unpack(id: u64) -> Address {
 fn obey(action: settings::Action) {
     let action = match action {
         settings::Action::Brightness(b) => return memory::change(|s| s.brightness = b),
+        settings::Action::Camera(look) => return memory::change(|s| s.look = look.to_bytes()),
         settings::Action::ScreenOff(s) => return memory::change(|all| all.screen_off = s),
         // Prima si saluta la rete: il punto d'accesso non deve credere che ci siamo ancora.
         settings::Action::Restart => return send(Some(Command::Leave)),
@@ -350,8 +414,12 @@ fn main() -> ! {
     let born = rt::now();
     let journal = memory::open(p.FLASH);
     let mut light = Backlight::new(p.RMT, p.RMT_CH0, p.GPIO23);
-    let (mut panel, psram) = panel::init(p.MIPI_DSI, p.VDMA_CH0, p.PSRAM, p.GPIO0);
-    let touch = Gt911::new(p.I2C0, p.GPIO7, p.GPIO8, p.GPIO21, p.GPIO22);
+    let (mut panel, mut psram) = panel::init(p.MIPI_DSI, p.VDMA_CH0, p.PSRAM, p.GPIO0);
+    let bus = i2c::bus(p.I2C0, p.GPIO7, p.GPIO8);
+    let touch = Gt911::new(bus, p.GPIO21, p.GPIO22);
+    let shrink = Shrink::new(p.PPA, p.DMA2D_TX_CH0, p.DMA2D_RX_CH0);
+    let stamp = Stamp::new(p.DMA2D_TX_CH1, p.DMA2D_RX_CH1, &shrink);
+    let (camera, mut preview) = eye::new(bus, p.VDMA_CH1, shrink, stamp, &mut psram);
     let mut lane = Lane::new(MEM0.take(), p.DMA_AXI_CH0).expect("DMA del core 0");
     let other = Lane::new(MEM1.take(), p.DMA_AXI_CH1).expect("DMA del core 1");
 
@@ -380,6 +448,8 @@ fn main() -> ! {
     if let Some(journal) = journal {
         rt::spawn("memoria", PRIO_MEMORY, Cpu::ProCpu, MEMORY.take(), move || memory::run(journal));
     }
+    let screen = Task::current();
+    rt::spawn("camera", PRIO_CAMERA, Cpu::ProCpu, CAMERA.take(), move || camera::run(camera, screen));
     let settings = memory::current();
     if let Some(n) = settings.network
         && let Some(known) = Credentials::new(n.name.get(), n.password.get())
@@ -404,7 +474,7 @@ fn main() -> ! {
         rt::spawn("sonda", 30, core, STACKS[i].take(), move || latency(i));
     }
 
-    #[cfg(feature = "touch-test")]
+    #[cfg(any(feature = "touch-test", feature = "camera-test"))]
     {
         static ROBOT: ConstStaticCell<Stack<6144>> = ConstStaticCell::new(Stack::new());
         let screen = Task::current();
@@ -418,6 +488,7 @@ fn main() -> ! {
         log::error!("{left_out} app con la scheda illeggibile");
     }
     screen.settings.set(if settings.language == 1 { Lang::En } else { Lang::It }, settings.brightness, settings.screen_off);
+    screen.settings.set_look(Look::from_bytes(settings.look));
     let revision = chip_revision();
     screen.settings.set_info(Info {
         version: env!("CARGO_PKG_VERSION"),
@@ -458,6 +529,7 @@ fn main() -> ! {
     let mut idle = Idle::new(None, rt::now());
     let mut lit = Light::Full;
     let mut restart = None;
+    let mut pictures = preview.count();
     screen.enter(&critical_section::with(|cs| FINGERS.borrow(cs).get()).0);
     report.print();
     loop {
@@ -480,6 +552,7 @@ fn main() -> ! {
         if lit == Light::Off {
             // Al buio non si disegna niente: ciò che cambia resta segnato per quando si riaccende.
             light.set(0);
+            camera::want(None);
             if before != Light::Off {
                 info!("schermo: spento");
             }
@@ -498,11 +571,32 @@ fn main() -> ! {
             light.set(0);
             software_reset();
         }
-        let bands = buffers.plan(screen.take_dirty(), panel.back_index());
-        if !bands.is_empty() {
+        // L'immagine della camera non passa dal compositore: va sopra alle fasce, in ogni quadro mostrato.
+        let window = screen.preview();
+        camera::want(window.map(|_| screen.settings.look()));
+        let state = camera::state();
+        screen.settings.set_camera(state);
+        let window = window.filter(|_| matches!(state, State::Live { .. }));
+        let fresh = core::mem::replace(&mut pictures, preview.count()) != pictures && window.is_some();
+        let mut bands = buffers.plan(screen.take_dirty(), panel.back_index());
+        if fresh {
+            bands.add(buffers.catch_up(panel.back_index()));
+        }
+        let shown = !bands.is_empty() || fresh;
+        if shown {
             let t = rt::now();
-            gfx::compose(&Page(screen), panel.back_buffer(), width, bands.iter(), &mut lane, Some(helper));
-            let painted = rt::now();
+            if !bands.is_empty() {
+                gfx::compose(&Page(screen), panel.back_buffer(), width, bands.iter(), &mut lane, Some(helper));
+            }
+            let mut painted = rt::now();
+            if let Some(r) = window {
+                let put = preview.put(panel.back_buffer(), width, (r.x as usize, r.y as usize));
+                if !matches!(rt::block_on_until(put, painted + 50_000), Some(Ok(_))) {
+                    log::error!("camera: l'anteprima non arriva allo schermo");
+                }
+                report.picture(rt::now() - painted);
+                painted = rt::now();
+            }
             if panel.present().is_err() {
                 log::error!("il DMA del display non avanza");
             }
@@ -520,7 +614,7 @@ fn main() -> ! {
         if before == Light::Off {
             info!("schermo: riacceso {} us dopo il tocco", rt::now().saturating_sub(at));
         }
-        if !bands.is_empty() {
+        if shown {
             // Il quadro ha già dato il passo.
         } else if screen.animating() || restart.is_some() {
             rt::sleep(FRAME_US);
@@ -545,6 +639,8 @@ struct Report {
     worst: u64,
     show: u64,
     reply: u64,
+    /// Quadri con l'anteprima della camera, e quanto ci ha messo al massimo ad arrivarci.
+    pictures: (u32, u64),
 }
 
 impl Report {
@@ -564,6 +660,10 @@ impl Report {
         self.reply = self.reply.max(reply.unwrap_or(0));
     }
 
+    fn picture(&mut self, took: u64) {
+        self.pictures = (self.pictures.0 + 1, self.pictures.1.max(took));
+    }
+
     fn print(&mut self) {
         if rt::now() < self.next {
             return;
@@ -572,6 +672,9 @@ impl Report {
             "schermo: {} quadri, {} fasce, composizione {} us in tutto e {} al massimo, consegna {} us al massimo, risposta al dito {} us al massimo",
             self.frames, self.bands, self.paint, self.worst, self.show, self.reply
         );
+        if self.pictures.0 > 0 {
+            info!("  anteprima: {} quadri, copia {} us al massimo", self.pictures.0, self.pictures.1);
+        }
         rt::usage(|u| info!("  {:>8} core {}: {:>9} us, pila libera {:?}", u.name, u.core, u.micros, u.stack_free));
         if let Some(now) = ip::clock() {
             let t = DateTime::central_europe(now);

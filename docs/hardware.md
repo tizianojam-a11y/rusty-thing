@@ -10,7 +10,7 @@ Scheda Guition JC1060P470C_I_W_Y, revisione V3. Audit del 2026-12-15 via USB con
 | PSRAM 32 MB | scritta e riletta tutta, 0 errori per 3 giri | interna al chip |
 | Display JD9165 1024x600 | acceso con `fw/display`, visto dall'utente | MIPI-DSI 2 linee, reset GPIO0, luce GPIO23 |
 | Touch GT911 | id "911", firmware 0x1060, risoluzione dichiarata **1085x600** | I2C 0x5D (risponde anche a 0x14), reset GPIO22, INT GPIO21 |
-| **Camera OV02C10** (2 MP) | id 0x5602 nei registri 300A/300B | I2C 0x36, immagini su MIPI-CSI |
+| **Camera OV02C10** (2 MP) | id 0x5602 nei registri 300A/300B; **immagini a 30 quadri/s** il 2026-12-15 | I2C 0x36, MIPI-CSI a 1 linea, 1288x728 RAW10; 1164 righe da 28,50 us |
 | Codec audio ES8311 | id 83 11 | I2C 0x18; I2S MCLK 13, BCLK 12, WS 10, DOUT 9, DIN 48 |
 | Microfono | livello fermo a 13 a stanza vuota, salti fino a 780 con l'utente nella stanza (`fw/audio`); qualità non valutata | ingresso analogico del codec ES8311 |
 | Orologio, probabile RX8130 | i secondi avanzano (49 -> 51 in 2,1 s); il modello non ha un id | I2C 0x32 |
@@ -26,7 +26,6 @@ Bus I2C comune: SDA GPIO7, SCL GPIO8. Indirizzi visti: 0x14, 0x18, 0x32, 0x36, 0
 | **microSD** | scheda dell'utente da 7600 MB: risponde, si presenta come "SD08G" (costruttore 0x27), alta capacità. Interrogata in sola lettura il 2026-12-15 | leggerla davvero: driver sullo slot 0, tappa B |
 | Batteria | GPIO53 legge ~2690 su 4095, non calibrato: non dice se una batteria è collegata | misurare con e senza batteria |
 | RS485 | il firmware di fabbrica usa UART1, TX 26, RX 27 | serve un altro dispositivo RS485 |
-| Immagine della camera | il sensore risponde; nessun fotogramma acquisito | driver MIPI-CSI |
 
 ## Da sapere
 - GPIO35 è sia il tasto BOOT sia un pin dei dati Ethernet (TXD1): con l'Ethernet attiva il tasto non si legge.

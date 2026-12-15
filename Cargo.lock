@@ -420,6 +420,10 @@ name = "rusty-bundle"
 version = "0.0.1"
 
 [[package]]
+name = "rusty-camera"
+version = "0.0.1"
+
+[[package]]
 name = "rusty-demo"
 version = "0.0.1"
 dependencies = [
@@ -478,6 +482,7 @@ name = "rusty-ui"
 version = "0.0.1"
 dependencies = [
  "rusty-bundle",
+ "rusty-camera",
  "rusty-hal",
  "rusty-time",
 ]

@@ -79,5 +79,11 @@
 | 2026-12-15 | dopo 55f43b0 | una fascia verticale da 32 righe ruotata dalla PPA | 0,23 ms | come sopra, da RAM interna; da PSRAM 0,38 |
 | 2026-12-15 | dopo 3587c59 | sistema fermo, Wi-Fi collegato: tempo usato in 10 s | core 0: 10,6 ms (0,11%); core 1: 16,5 ms (0,17%) | fw/system, conti del kernel, due finestre senza quadri |
 | 2026-12-15 | dopo 3587c59 | apertura con la griglia in PSRAM invece che in RAM interna: quadro peggiore | 4,1 ms, come prima; 62 KB di RAM interna in più | fw/system, due avvii |
+| 2026-12-15 | dopo ea32b55 | camera, anteprima dal vivo a pagina ferma / con un cursore in movimento | 30,1 quadri al secondo, **0 persi** / 30,1, 0 persi su 3200 | fw/system `camera-test`, due core, luce scarsa |
+| 2026-12-15 | dopo ea32b55 | camera, tempo di CPU del suo task con l'anteprima accesa | 0,9 ms al secondo, meno dello 0,1% di un core | come sopra, conti del kernel |
+| 2026-12-15 | dopo ea32b55 | camera, un quadro: riduzione a metà (PPA) / copia sullo schermo (2D-DMA) | 13,4 / 2,8 ms; sotto carico fino a 18 / 6,3 | la CPU dorme durante tutte e due |
+| 2026-12-15 | dopo ea32b55 | camera: accensione la prima volta / riaperta; prima immagine giusta | 34,4 ms / 0,13 ms; 470 ms | la prima volta si scrive la tabella del sensore, 226 registri |
+| 2026-12-15 | dopo ea32b55 | camera al buio: luce media a 30 quadri al secondo / lasciandola scendere a 17 | 18-29 / 37-44 su 255 | stessa stanza, guadagno analogico al massimo in tutti e due |
+| 2026-12-15 | dopo ea32b55 | riduzioni PPA mai finite, senza e con il rimedio DIG-734 | 14 su 160 / **0 su 160**, e 0 nelle 3200 successive | turni alterni da 10 quadri, schermo in movimento |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

@@ -5,6 +5,7 @@ edition = "2024"
 description = "Interfaccia a tocco di Rusty-thing: disegno a fasce, caratteri, widget, tastiera e schermata Wi-Fi. no_std, nessuna allocazione."
 
 [dependencies]
+rusty-camera = { path = "../rusty-camera" }
 rusty-hal = { path = "../rusty-hal" }
 rusty-bundle = { path = "../rusty-bundle" }
 rusty-time = { path = "../rusty-time" }

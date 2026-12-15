@@ -4,15 +4,14 @@
 //! (bit 7 = dati pronti, bit 3:0 = numero di dita), 0x814F primo punto, 8 byte a punto
 //! (id, x basso, x alto, y basso, y alto, dimensione, riservato).
 
+use crate::i2c::Bus;
 use esp_hal::{
-    Blocking,
     delay::Delay,
     gpio::{Flex, Level, Output, OutputConfig},
-    i2c::master::{Config, Error, I2c},
-    peripherals::{GPIO7, GPIO8, GPIO21, GPIO22, I2C0},
-    time::Rate,
+    i2c::master::Error,
+    peripherals::{GPIO21, GPIO22},
 };
-use rusty_hal::{MAX_TOUCHES, SCREEN_H, SCREEN_W, Touch, TouchPoint, TouchState};
+use rusty_hal::{MAX_TOUCHES, SCREEN_H, SCREEN_W, TouchPoint, TouchState};
 
 /// Indirizzo scelto tenendo INT basso mentre si rilascia il reset.
 const ADDR: u8 = 0x5D;
@@ -21,7 +20,7 @@ const REG_STATUS: [u8; 2] = [0x81, 0x4E];
 const REG_POINTS: [u8; 2] = [0x81, 0x4F];
 
 pub struct Gt911 {
-    i2c: I2c<'static, Blocking>,
+    bus: &'static Bus,
     _reset: Output<'static>,
     int: Flex<'static>,
     last: TouchState,
@@ -35,13 +34,8 @@ fn clamp(raw: u16, size: usize) -> u16 {
 }
 
 impl Gt911 {
-    pub fn new(
-        i2c: I2C0<'static>,
-        sda: GPIO7<'static>,
-        scl: GPIO8<'static>,
-        int: GPIO21<'static>,
-        reset: GPIO22<'static>,
-    ) -> Result<Self, Error> {
+    /// Va creato prima che altri usino il bus.
+    pub fn new(bus: &'static Bus, int: GPIO21<'static>, reset: GPIO22<'static>) -> Result<Self, Error> {
         let delay = Delay::new();
         let mut int = Flex::new(int);
         int.apply_output_config(&OutputConfig::default());
@@ -55,12 +49,9 @@ impl Gt911 {
         int.set_input_enable(true);
         delay.delay_millis(60);
 
-        let i2c = I2c::new(i2c, Config::default().with_frequency(Rate::from_khz(400)))
-            .expect("configurazione I2C rifiutata")
-            .with_sda(sda)
-            .with_scl(scl);
-        let mut s = Self { i2c, _reset: reset, int, last: TouchState::default(), raw_max: (0, 0) };
-        let id = s.id()?;
+        let mut id = [0u8; 4];
+        bus.try_lock().expect("I2C già in uso").write_read(ADDR, &REG_ID, &mut id)?;
+        let s = Self { bus, _reset: reset, int, last: TouchState::default(), raw_max: (0, 0) };
         log::info!("touch: GT{}", core::str::from_utf8(&id[..3]).unwrap_or("?"));
         Ok(s)
     }
@@ -71,19 +62,11 @@ impl Gt911 {
         self.int.wait_for_falling_edge().await;
     }
 
-    pub fn id(&mut self) -> Result<[u8; 4], Error> {
-        let mut id = [0u8; 4];
-        self.i2c.write_read(ADDR, &REG_ID, &mut id)?;
-        Ok(id)
-    }
-}
-
-impl Touch for Gt911 {
-    type Error = Error;
-
-    fn read(&mut self) -> Result<TouchState, Error> {
+    /// Lo stato delle dita. Mentre i byte passano sul filo la CPU è libera.
+    pub async fn read(&mut self) -> Result<TouchState, Error> {
         let mut status = [0u8; 1];
-        self.i2c.write_read(ADDR, &REG_STATUS, &mut status)?;
+        let mut bus = self.bus.lock().await;
+        bus.write_read_async(ADDR, &REG_STATUS, &mut status).await?;
         if status[0] & 0x80 == 0 {
             // Nessuna novità dal chip: il dito, se c'era, è ancora dov'era.
             return Ok(self.last);
@@ -91,10 +74,11 @@ impl Touch for Gt911 {
         let count = (status[0] & 0x0F).min(MAX_TOUCHES as u8);
         let mut raw = [0u8; 8 * MAX_TOUCHES];
         if count > 0 {
-            self.i2c.write_read(ADDR, &REG_POINTS, &mut raw[..8 * count as usize])?;
+            bus.write_read_async(ADDR, &REG_POINTS, &mut raw[..8 * count as usize]).await?;
         }
         // Il chip prepara la lettura successiva solo dopo che lo stato è stato azzerato.
-        self.i2c.write(ADDR, &[REG_STATUS[0], REG_STATUS[1], 0])?;
+        bus.write_async(ADDR, &[REG_STATUS[0], REG_STATUS[1], 0]).await?;
+        drop(bus);
 
         let mut state = TouchState { count, ..Default::default() };
         for (p, r) in state.points.iter_mut().zip(raw.chunks_exact(8)).take(count as usize) {

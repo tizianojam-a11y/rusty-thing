@@ -7,6 +7,7 @@
 use crate::{
     Align, Bands, Icon, Painter, R12, R16, Rect,
     bluetooth::{self, BluetoothScreen},
+    camera::{self, CameraPage},
     font::{BODY, SMALL, TITLE, lossy},
     input::{Gesture, Pointer},
     strings::{Lang, Text},
@@ -15,6 +16,7 @@ use crate::{
     wifi::{self, WifiScreen},
 };
 use core::fmt::Write;
+use rusty_camera::Look;
 use rusty_hal::{SCREEN_H, SCREEN_W, TouchState};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,6 +34,8 @@ pub enum Action<'a> {
     /// Dopo quanti secondi si spegne lo schermo; [`NEVER`] = mai.
     ScreenOff(u16),
     Language(Lang),
+    /// Arriva a ogni passo del dito.
+    Camera(Look),
     /// Già confermato.
     Restart,
 }
@@ -52,6 +56,7 @@ pub enum Page {
     Screen,
     Language,
     System,
+    Camera,
 }
 
 /// Com'è fatta la scheda: lo dice chi la conosce.
@@ -84,9 +89,9 @@ const MENU: [Entry; 14] = [
     (Icon::Bluetooth, Text::Bluetooth, Ok(Page::Bluetooth)),
     (Icon::Globe, Text::Language, Ok(Page::Language)),
     (Icon::Chip, Text::System, Ok(Page::System)),
+    (Icon::Camera, Text::Camera, Ok(Page::Camera)),
     (Icon::Card, Text::Storage, Err(Text::NeedsDriver)),
     (Icon::Clock, Text::Clock, Err(Text::ToBuild)),
-    (Icon::Camera, Text::Camera, Err(Text::NeedsDriver)),
     (Icon::Gamepad, Text::Controls, Err(Text::ToBuild)),
     (Icon::Speaker, Text::Sound, Err(Text::NeedsSpeaker)),
     (Icon::Lock, Text::Privacy, Err(Text::ToBuild)),
@@ -139,6 +144,7 @@ pub struct SettingsScreen {
     /// Il Wi-Fi riceve le notizie della rete anche quando non si vede.
     pub wifi: WifiScreen,
     pub bluetooth: BluetoothScreen,
+    camera: CameraPage,
     back: Button,
     /// Parte da zero: la luminosità è [`MIN_BRIGHTNESS`] più questo.
     light: Slider,
@@ -178,6 +184,7 @@ impl SettingsScreen {
             pointer: Pointer::new(),
             wifi: WifiScreen::new(lang),
             bluetooth: BluetoothScreen::new(lang),
+            camera: CameraPage::new(),
             back: Button::new(BACK),
             light: Slider::new(light, 0, (100 - MIN_BRIGHTNESS) as i32),
             screen_off: 120,
@@ -197,6 +204,30 @@ impl SettingsScreen {
         self.light.value = steps(brightness);
         self.screen_off = if SCREEN_OFF.contains(&screen_off) { screen_off } else { 120 };
         self.set_lang(lang);
+    }
+
+    /// Le regolazioni salvate della camera.
+    pub fn set_look(&mut self, look: Look) {
+        self.camera.set_look(look);
+        self.dirty = Bands::ALL;
+    }
+
+    pub fn look(&self) -> Look {
+        self.camera.look()
+    }
+
+    /// Che cosa fa la camera. Si può chiamare a ogni quadro.
+    pub fn set_camera(&mut self, state: camera::State) {
+        let mut dirty = Bands::NONE;
+        self.camera.set_state(state, &mut dirty);
+        if self.view == Page::Camera {
+            self.dirty.add(dirty);
+        }
+    }
+
+    /// Dove mettere l'immagine della camera, se la pagina è aperta: fuori di lì va tenuta spenta.
+    pub fn preview(&self) -> Option<Rect> {
+        (self.view == Page::Camera).then_some(camera::PREVIEW)
     }
 
     pub fn set_info(&mut self, info: Info) {
@@ -364,6 +395,7 @@ impl SettingsScreen {
                     }
                 }
             }
+            Page::Camera => return self.camera.touch(g, &mut self.dirty).map(Action::Camera),
             Page::Language => {
                 for (b, lang) in self.languages.iter_mut().zip(Lang::ALL) {
                     if b.touch(g, &mut self.dirty) && lang != self.lang {
@@ -401,6 +433,7 @@ impl SettingsScreen {
             Page::Screen => Text::Screen,
             Page::Language => Text::Language,
             Page::System => Text::System,
+            Page::Camera => Text::Camera,
         };
         p.fill(Rect::new(0, 0, W, SCREEN_H as i32), Color::Screen);
         self.back.paint_icon(p, Icon::Back, Color::Text, Color::Screen);
@@ -408,6 +441,7 @@ impl SettingsScreen {
         match self.view {
             Page::Menu => self.paint_menu(p),
             Page::Screen => self.paint_screen(p),
+            Page::Camera => self.camera.paint(p, self.lang),
             Page::Language => {
                 for (b, lang) in self.languages.iter().zip(Lang::ALL) {
                     b.paint(p, lang.name(), (lang == self.lang).then_some(Icon::Check), Style::Normal, true, Color::Screen);
@@ -452,6 +486,7 @@ impl SettingsScreen {
                     line.as_str()
                 }
                 Ok(Page::Language) => self.lang.name(),
+                Ok(Page::Camera) => Text::Ready.get(self.lang),
                 Ok(_) => self.info.version,
             };
             p.label(&SMALL, value, Align::Right, shown.chars(), Color::Dim, face);

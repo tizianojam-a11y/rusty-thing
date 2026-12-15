@@ -1,5 +1,15 @@
 # Log delle sessioni
 
+## 2026-12-15 (la camera dal vivo nelle impostazioni)
+- Pagina **Camera** con anteprima a 30 quadri al secondo e cursori per luce, contrasto, colore, calore, specchio. Driver scritti da zero
+  (MIPI-CSI, ISP, riduzione e copia in hardware): la CPU non tocca un pixel. Accesa solo a pagina aperta, e l'immagine non esce dalla scheda. `docs/adr/0012`.
+- Due guasti sotto carico, capiti e corretti: un difetto del chip nella PPA (DIG-734) e un errore nostro nella pulizia della cache fra i due core.
+  Del secondo manca la prova lunga: 4500 passaggi senza errori, e prima ne capitava uno ogni 2300-3300. Si completa con le prove della microSD.
+- 👤 Colori, orientamento e specchio li deve giudicare l'utente: le immagini vere non si guardano dal PC.
+- Deciso che cosa si legge sulle microSD, `docs/adr/0013`: exFAT per primo, FAT32 e FAT16, niente NTFS.
+- Lezione: una prova lunga deve parlare mentre gira e fermarsi al primo errore. Nove minuti buttati, e se n'è accorto prima l'utente.
+- Prossimo: driver microSD sullo slot 0, in sola lettura, insieme al Wi-Fi.
+
 ## 2026-12-15 (impostazioni: un'app per componente)
 - Audit e sottopiano in `docs/impostazioni.md`: 13 componenti, passi S1-S12, con la camera e la sua anteprima chieste dall'utente.
 - Fatti e provati sulla scheda: Schermo, Lingua e Sistema come app a sé, **schermo che si spegne da solo** (2 minuti, si sceglie), riavvio ordinato.

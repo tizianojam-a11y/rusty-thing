@@ -357,6 +357,12 @@ pub fn run_headless(out: &Path) -> Result<(), String> {
     s.step(None);
     s.save(out, "scrolled")?;
     // Il cursore tenuto in fondo, poi la lingua.
+    s.page(settings::Page::Camera);
+    s.save(out, "camera-starting")?;
+    s.demo.screen.settings.set_camera(rusty_ui::camera::State::Live { exposure: 400, gain: 23, light: 3560 });
+    s.step(Some((900, 152)));
+    s.save(out, "camera")?;
+    s.step(None);
     s.page(settings::Page::Screen);
     for x in (340..800).rev().step_by(20) {
         s.step(Some((x, 144)));

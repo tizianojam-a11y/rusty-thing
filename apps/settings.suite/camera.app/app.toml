@@ -1,0 +1,4 @@
+id = rusty.settings.camera
+name = Camera
+version = 0.1.0
+main = system:camera

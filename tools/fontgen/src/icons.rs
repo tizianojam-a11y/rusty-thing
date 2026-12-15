@@ -297,13 +297,14 @@ pub const APP_SIZE: usize = 64;
 
 /// Le suite e le app di `apps/`: la cartella e l'icona.
 pub fn apps() -> Vec<(&'static str, Image)> {
-    let shapes: [(&'static str, fn(P) -> bool); 23] = [
+    let shapes: [(&'static str, fn(P) -> bool); 24] = [
         ("settings.suite", gear),
         ("settings.suite/wifi.app", wifi),
         ("settings.suite/bluetooth.app", bluetooth),
         ("settings.suite/screen.app", sun),
         ("settings.suite/language.app", globe),
         ("settings.suite/system.app", chip),
+        ("settings.suite/camera.app", camera),
         ("sandbox.suite", cube),
         ("sandbox.suite/projects.app", code),
         ("sandbox.suite/try.app", play),

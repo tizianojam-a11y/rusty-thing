@@ -106,6 +106,12 @@ impl<const N: usize> Buffers<N> {
         }
         self.stale[back].take()
     }
+
+    /// Ciò che manca al buffer `back`, per chi lo mostra comunque: sopra c'è un'immagine nuova che
+    /// l'interfaccia non conosce.
+    pub fn catch_up(&mut self, back: usize) -> Bands {
+        self.stale[back].take()
+    }
 }
 
 impl<const N: usize> Default for Buffers<N> {
@@ -153,5 +159,8 @@ mod tests {
         // Niente di nuovo: niente da fare, ma i ritardi degli altri restano segnati.
         assert_eq!(t.plan(Bands::NONE, 1), Bands::NONE);
         assert_eq!(t.plan(one(6), 1).iter().collect::<Vec<_>>(), [2, 5, 6]);
+        // Mostrato comunque: gli si dà ciò che gli manca, una volta.
+        assert_eq!(t.catch_up(2).iter().collect::<Vec<_>>(), [5, 6]);
+        assert_eq!(t.catch_up(2), Bands::NONE);
     }
 }

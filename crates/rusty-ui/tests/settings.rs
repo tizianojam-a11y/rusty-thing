@@ -18,7 +18,7 @@ fn finger(x: i32, y: i32) -> TouchState {
 }
 
 const NOBODY: TouchState = TouchState { points: [TouchPoint { id: 0, x: 0, y: 0 }; rusty_hal::MAX_TOUCHES], count: 0 };
-const PAGES: [Page; 6] = [Page::Menu, Page::Wifi, Page::Bluetooth, Page::Screen, Page::Language, Page::System];
+const PAGES: [Page; 7] = [Page::Menu, Page::Wifi, Page::Bluetooth, Page::Screen, Page::Language, Page::System, Page::Camera];
 const BACK: (i32, i32) = (48, 48);
 const LIGHT_Y: i32 = 144;
 const ITALIAN: (i32, i32) = (500, 144);
@@ -113,8 +113,8 @@ fn back_returns_where_one_came_from() {
     let mut r = Rig::new();
     r.open(Page::Menu);
     let menu = r.pixels();
-    // Nell'ordine del menu: Schermo, Wi-Fi, Bluetooth, Lingua, Sistema.
-    for (i, page) in [Page::Screen, Page::Wifi, Page::Bluetooth, Page::Language, Page::System].into_iter().enumerate() {
+    // Nell'ordine del menu: Schermo, Wi-Fi, Bluetooth, Lingua, Sistema, Camera.
+    for (i, page) in [Page::Screen, Page::Wifi, Page::Bluetooth, Page::Language, Page::System, Page::Camera].into_iter().enumerate() {
         let search = |on| (page == Page::Bluetooth).then(|| format!("SearchBluetooth({on})"));
         assert_eq!(r.tap(tile(i as i32)), search(true));
         let inside = r.pixels();
@@ -128,7 +128,7 @@ fn back_returns_where_one_came_from() {
         r.open(Page::Menu);
     }
     // Ciò che è da costruire si vede, ma non si preme.
-    for i in 5..14 {
+    for i in 6..14 {
         assert_eq!(r.tap(tile(i)), None);
         assert!(menu == r.pixels(), "voce {i}");
     }
@@ -182,6 +182,50 @@ fn restarting_takes_two_taps_in_a_row() {
 }
 
 #[test]
+fn the_camera_page_moves_only_what_changes() {
+    use rusty_camera::Look;
+    use rusty_ui::camera::{PREVIEW, State};
+    let mut r = Rig::new();
+    r.open(Page::Menu);
+    r.s.take_dirty();
+    let live = |exposure| State::Live { exposure, gain: 10, light: 4150 };
+    // Altrove la camera è spenta, e le sue notizie non costano niente.
+    assert_eq!(r.s.preview(), None);
+    r.s.set_camera(live(100));
+    assert!(r.s.take_dirty().is_empty());
+    r.s.set_camera(State::Starting);
+    r.open(Page::Camera);
+    assert_eq!(r.s.preview(), Some(PREVIEW));
+    r.s.take_dirty();
+    r.s.set_camera(live(100));
+    assert!(!r.s.take_dirty().is_empty());
+    // Da accesa cambia solo la riga dei numeri, sotto l'immagine.
+    r.s.set_camera(live(200));
+    let d = r.s.take_dirty();
+    assert!((1..=6).contains(&d.len()) && d.iter().all(|b| (b * BAND) as i32 >= PREVIEW.bottom()));
+    r.s.set_camera(live(200));
+    assert!(r.s.take_dirty().is_empty() && !r.s.animating());
+
+    // Ogni cursore arriva ai due estremi, e "Ripristina" torna da dove si era partiti.
+    for i in 0..4 {
+        let y = 92 + 88 * i + 60;
+        r.step(finger(850, y));
+        for x in [690, 1015] {
+            r.step(finger(x, y));
+            let l = r.s.look();
+            assert_eq!([l.light, l.contrast, l.color, l.warmth][i as usize], if x < 800 { -10 } else { 10 });
+        }
+        r.step(NOBODY);
+    }
+    assert!(r.tap((960, 476)).unwrap().contains("straight: true"));
+    assert!(r.tap((846, 546)).unwrap().starts_with("Camera(Look"));
+    assert_eq!(r.s.look(), Look::default());
+    let all = Look { light: -3, contrast: 4, color: 10, warmth: -10, straight: true };
+    r.s.set_look(all);
+    assert_eq!(r.s.look(), all);
+}
+
+#[test]
 fn news_costs_one_row_on_the_system_page_and_nothing_elsewhere() {
     let mut r = Rig::new();
     for page in [Page::Screen, Page::Language] {
@@ -211,7 +255,7 @@ fn fingers_left_from_the_other_page_do_nothing() {
         t
     };
     // Il secondo dito sta dove comparirà qualcosa da toccare.
-    for (page, at) in [(Page::Wifi, (600, 120)), (Page::Screen, off_after(0)), (Page::Language, ENGLISH), (Page::System, RESTART)] {
+    for (page, at) in [(Page::Wifi, (600, 120)), (Page::Screen, off_after(0)), (Page::Language, ENGLISH), (Page::System, RESTART), (Page::Camera, (846, 546))] {
         let mut r = Rig::new();
         r.s.open(page, &two(at));
         let still = r.pixels();

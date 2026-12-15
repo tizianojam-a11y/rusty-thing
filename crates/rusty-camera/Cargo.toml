@@ -1,0 +1,8 @@
+[package]
+name = "rusty-camera"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "La camera, la parte che decide: esposizione, bianco e colore da ciò che l'hardware misura."
+
+[dependencies]

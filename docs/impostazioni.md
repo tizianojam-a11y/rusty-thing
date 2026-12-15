@@ -31,7 +31,7 @@ Hardware interrogato il 2026-12-15 con `fw/audit`, con la microSD inserita. "Ogg
 | **Energia** | piedino della batteria GPIO53, da tarare | niente | riavvia, spegni, risparmio da fermo, livello della batteria |
 | **Suono** | codec ES8311, microfono | niente | volume, suono dei tocchi, microfono. Serve la cassa |
 | **Comandi** | touch GT911, controller | niente | sensibilità, zone dei pollici, tasti del controller, mouse e tastiera |
-| **Camera** | OV02C10, 2 MP: risponde; mai acquisito un fotogramma | niente | **anteprima dal vivo** mentre si regola: esposizione, guadagno, bianco, contrasto, specchio, rotazione; formato e quadri al secondo |
+| **Camera** | OV02C10, 2 MP, 1288x728 fino a 30 quadri/s | ✅ anteprima dal vivo, luce, contrasto, colore, calore, specchio | **anteprima dal vivo** mentre si regola: esposizione, guadagno, bianco, contrasto, specchio, rotazione; formato e quadri al secondo |
 | **Riservatezza** | camera, microfono | niente | blocco con PIN, interruttori di camera e microfono, permessi delle app, password cifrate nella flash |
 | **Rete col cavo** | IP101, risponde; cavo scollegato | niente | indirizzo automatico o fisso, precedenza sul Wi-Fi |
 | **Sistema** | - | niente | informazioni, riavvio, aggiornamento, ritorno alle impostazioni di partenza |
@@ -54,10 +54,9 @@ Segni come in `piano.md`: ✅ fatto · 🔶 in parte · ⬜ da fare · 👤 serv
 | ⬜ S9 | **Comandi**: controller, zone dei pollici, poi mouse e tastiera | `rusty-input` | tutto si usa senza toccare lo schermo |
 | ⬜ S10 | **Riservatezza**: PIN, interruttori di camera e microfono, password cifrate | `rusty-settings` `fw/bsp` | una flash letta da fuori non mostra la password. Senza eFuse: da studiare se e quanto si può |
 | ⬜ S11 | **Suono, cavo, aggiornamenti, sviluppo**: ognuno col suo driver | tappe D, E, G | - |
-| ⬜ S12 | **Camera**, chiesta dall'utente il 2026-12-15: i cursori sopra l'anteprima dal vivo. Sotto serve il driver, un gradino alla volta: il sensore si accende (I2C) → le immagini arrivano (MIPI-CSI) → diventano a colori (ISP) → si rimpiccioliscono in hardware (PPA, già nella libreria) | `fw/camera` `rusty-ui` | si muove un cursore e l'anteprima cambia, almeno 25 quadri al secondo; la camera è spenta quando la pagina è chiusa, e quando è accesa si vede |
+| 🔶 S12 | Fatta e provata sulla scheda, 👤 colori da giudicare a occhio ([ADR 0012](adr/0012-la-camera-senza-cpu.md)). **Camera**, chiesta dall'utente il 2026-12-15: i cursori sopra l'anteprima dal vivo. Sotto serve il driver, un gradino alla volta: il sensore si accende (I2C) → le immagini arrivano (MIPI-CSI) → diventano a colori (ISP) → si rimpiccioliscono in hardware (PPA, già nella libreria) | `rusty-camera` `fw/bsp` `rusty-ui` | si muove un cursore e l'anteprima cambia, almeno 25 quadri al secondo; la camera è spenta quando la pagina è chiusa, e quando è accesa si vede |
 
-Ordine: S1-S3 fatti; ora il mondo SD con S7, come chiesto dall'utente; S4 quando il disegno verticale è approvato; S12 si può anticipare: non
-aspetta né la scheda SD né la cassa.
+Ordine: S1-S3 e S12 fatti; ora il mondo SD con S7, come chiesto dall'utente; S4 quando il disegno verticale è approvato.
 
 ## Da sapere
 - **Il nero non fa risparmiare**: è un LCD, la luce dietro è la stessa. Contano la luminosità e lo spegnimento, quindi S2.

@@ -4,7 +4,7 @@
 //! riserva 256 (`l2-cache-size` in `esp_config.yml`): metà resterebbe memoria persa. Verificato sulla
 //! scheda: all'ingresso di `main` il registro della dimensione vale 0x200, cioè 128 KB.
 
-use esp_hal::system::Cpu;
+use esp_hal::{dma::aligned::DmaAlignedMut, system::Cpu};
 
 /// Bit di `L2_CACHE_CACHESIZE_CONF` (PAC): 9 = 128 KB, 10 = 256, 11 = 512. Sono anche i valori che
 /// vuole la funzione della ROM (`cache_size_t`, `esp_rom/esp32p4/include/esp32p4/rom/cache.h`).
@@ -44,4 +44,15 @@ pub fn enlarge() {
             Cache_Invalidate_All(L2);
         }
     });
+}
+
+/// Butta ciò che le cache ricordano di questa PSRAM: la scriverà un DMA.
+///
+/// Passa da esp-hal, e non dalla funzione della ROM, perché il circuito che pulisce le cache è uno per
+/// i due core e il lucchetto che lo protegge lo ha lei. Senza, due pulizie insieme si rovinano a
+/// vicenda: alla camera succedeva una volta ogni 3000 quadri.
+///
+/// Inizio e lunghezza sono multipli di [`LINE_BYTES`], o si perderebbero i dati del vicino.
+pub fn discard(memory: &mut [u8]) {
+    DmaAlignedMut::new(memory).expect("righe di cache intere").invalidate();
 }

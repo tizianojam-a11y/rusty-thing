@@ -37,6 +37,7 @@
 extern crate std;
 
 pub mod bluetooth;
+pub mod camera;
 pub mod font;
 mod fab;
 mod geom;

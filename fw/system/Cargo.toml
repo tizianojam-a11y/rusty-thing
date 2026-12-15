@@ -12,12 +12,15 @@ memory-test = []
 speed-test = ["rusty-net/speed-test"]
 # Un dito finto usa la pagina delle impostazioni, poi rimette i valori di prima.
 touch-test = []
+# Un dito finto apre la camera, muove i cursori, la chiude e la riapre. Nel log solo numeri.
+camera-test = []
 # Due task si svegliano di continuo, uno per core, e dicono chi fa tardare le interruzioni.
 latency-test = ["rusty-rt/latency"]
 # Scrive nel log ogni pacchetto scambiato col dispositivo Bluetooth.
 bluetooth-trace = ["rusty-hosted/trace"]
 
 [dependencies]
+rusty-camera = { path = "../../crates/rusty-camera" }
 rusty-settings = { path = "../../crates/rusty-settings" }
 rusty-bsp = { path = "../bsp" }
 rusty-rt = { path = "../rt" }

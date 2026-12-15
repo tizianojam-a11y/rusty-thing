@@ -15,7 +15,7 @@ Segni: ✅ fatto · 🔶 in parte · ⬜ da fare · 👤 serve qualcosa dall'ute
 | 2 Display, touch, simulatore | 60 quadri/s, touch sotto 20 ms | ✅ 60 quadri/s, massimo 10,7 ms | microSD: tappa B |
 | 3 PPU e audio | Paratrooper a 60 quadri/s, audio senza scatti | 🔶 PPU fatta | audio (👤 cassa) e gioco: tappe E e F |
 | 4 Rete, app, launcher | app da SD, ricarica al volo dal build server | 🔶 Wi-Fi, ora, impostazioni, Bluetooth | Ethernet, TLS, caricatore, launcher: tappe A e D |
-| 5 Media e camera | 480p a 30 quadri/s, streaming 1080p | ⬜ | tutto; il sensore della camera c'è e risponde: tappa F |
+| 5 Media e camera | 480p a 30 quadri/s, streaming 1080p | ⬜ | video: tappa F. La camera funziona, con anteprima a 30 quadri/s |
 | 6 Maturazione | aggiornamento con ritorno indietro, una settimana senza riavvii | ⬜ | tappa G |
 
 Rispetto al documento cambia l'ordine, per decisione dell'utente (15/12/2026): **prima un sistema che si usa, i giochi dopo**.
@@ -62,7 +62,7 @@ Le regole che A3-A6 devono rispettare, e come si verificano, sono in `docs/adr/0
 | Passo | Che cosa | Moduli | Chiuso quando |
 | --- | --- | --- | --- |
 | ⬜ B1 | microSD a 4 bit con DMA. Il controller è lo stesso del chip radio: prima si verifica che convivano | nuovo `fw/sd`, `fw/net` | lettura e scrittura misurate, con il Wi-Fi a piena velocità |
-| ⬜ B2 | File system FAT/exFAT, togliere la scheda senza danni | nuovo `rusty-fs` | una cartella scritta dalla scheda si legge sul PC, e viceversa |
+| ⬜ B2 | File system: **exFAT** e FAT32/FAT16 in lettura e scrittura, schede GPT, MBR o senza tabella; NTFS no ([ADR 0013](adr/0013-microsd-che-cosa-si-legge.md)). Togliere la scheda senza danni | nuovo `rusty-fs` | una cartella scritta dalla scheda si legge sul PC, e viceversa |
 | ⬜ B3 | Installare le app copiando una cartella | `rusty-loader` `rusty-ui` | un'app copiata dal PC compare fra le icone |
 | ⬜ B4 | Sfogliare i file, con le immagini | `rusty-ui` | si apre una foto dalla microSD |
 
@@ -94,7 +94,7 @@ Le regole che A3-A6 devono rispettare, e come si verificano, sono in `docs/adr/0
 Solo i titoli: i passi si scrivono quando la tappa si avvicina, sui numeri di quel momento.
 
 - **E**: uscita I2S con DMA, mixer a 32 canali vettoriale, volume nelle impostazioni, tracker, microfono. Moduli: `rusty-audio`, `fw/bsp`.
-- **F**: Paratrooper RT; camera OV02C10 (MIPI-CSI e ISP); JPEG del chip; video 480p; H.264. Moduli: `apps/*`, `rusty-media`, `fw/camera`.
+- **F**: Paratrooper RT; camera ✅ ([ADR 0012](adr/0012-la-camera-senza-cpu.md)); JPEG del chip; video 480p; H.264. Moduli: `apps/*`, `rusty-media`.
 - **G**: firme, orologio a batteria, consumi e batteria, core a basso consumo, una settimana senza riavvii. **Nessun eFuse** sulla
   scheda di sviluppo.
 
@@ -118,7 +118,7 @@ Solo i titoli: i passi si scrivono quando la tappa si avvicina, sui numeri di qu
 | Motori | `rusty-ppu` `fw/gfx` | `rusty-audio` (E), `rusty-media` (F) |
 | Servizi | `rusty-settings` `rusty-time` `fw/net` `rusty-hosted` | `rusty-input` (A), `rusty-fs` (B), `rusty-hid` (C), `rusty-web` `fw/ota` (D) |
 | Nucleo | `rusty-kernel` `fw/rt` `rusty-bundle` | `rusty-mem` `rusty-abi` `rusty-loader` (A) |
-| Scheda | `rusty-hal` `fw/bsp` | `fw/sd` (B), `fw/camera` (F) |
+| Scheda | `rusty-hal` `fw/bsp` | `fw/sd` (B), codifica e decodifica video (F) |
 | Sul PC | `sim` `tools/*` | `rusty-sdk` (A), `tools/build-server` (D) |
 
 Regola: `crates/` non tocca l'hardware e si prova sul PC; `fw/` è solo ciò che tocca la scheda. Un modulo nuovo nasce quando serve al

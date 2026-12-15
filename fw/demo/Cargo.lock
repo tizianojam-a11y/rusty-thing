@@ -1219,15 +1219,21 @@ name = "rusty-bsp"
 version = "0.0.1"
 dependencies = [
  "critical-section",
+ "embassy-sync 0.8.0",
  "embedded-io 0.7.1",
  "esp-hal",
  "esp32p4",
  "log",
+ "rusty-camera",
  "rusty-hal",
  "rusty-kernel",
  "rusty-settings",
  "static_cell",
 ]
+
+[[package]]
+name = "rusty-camera"
+version = "0.0.1"
 
 [[package]]
 name = "rusty-demo"
