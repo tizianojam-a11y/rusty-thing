@@ -1210,6 +1210,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-bundle"
+version = "0.0.1"
+
+[[package]]
 name = "rusty-gfx"
 version = "0.0.1"
 dependencies = [
@@ -1301,7 +1305,9 @@ version = "0.0.1"
 name = "rusty-ui"
 version = "0.0.1"
 dependencies = [
+ "rusty-bundle",
  "rusty-hal",
+ "rusty-time",
 ]
 
 [[package]]

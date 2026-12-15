@@ -1,0 +1,6 @@
+id = rusty.games
+name = Giochi
+name.en = Games
+# Finché c'è questa voce la suite non è pronta.
+needs = Il primo è da scrivere
+needs.en = The first one is yet to be written

@@ -14,6 +14,8 @@ pub struct Glyph {
 pub struct Font {
     /// Altezza delle maiuscole: serve a centrare il testo in un riquadro.
     pub cap: i32,
+    /// Il carattere del primo glifo: il corpo grande ha solo quelli che servono.
+    pub first: char,
     pub bits: &'static [u8],
     pub glyphs: &'static [Glyph],
 }
@@ -52,7 +54,8 @@ impl Font {
             '\u{A0}'..='\u{FF}' => c as usize - 0xA0 + 95,
             _ => 191 + EXTRA.iter().position(|&e| e == c).unwrap_or(9),
         };
-        &self.glyphs[i]
+        // Dove manca anche il segno di sostituzione si mostra il primo glifo, e non ci si ferma.
+        self.glyphs.get((i + 0x20).wrapping_sub(self.first as usize)).unwrap_or(&self.glyphs[0])
     }
 
     pub fn advance(&self, c: char) -> i32 {
@@ -100,6 +103,7 @@ pub enum Icon {
     Sun,
     Globe,
     Bluetooth,
+    Gamepad,
 }
 
 pub const ICON: i32 = 32;
@@ -135,8 +139,10 @@ mod tests {
             assert_ne!(f.glyph(unambiguous('0')).at, f.glyph('0').at);
             assert!(f.glyph('€').w > 0 && f.glyph('’').w > 0);
         }
-        assert_eq!(ICONS.glyphs.len(), Icon::Bluetooth as usize + 1);
-        for f in [&SMALL, &BODY, &TITLE, &ICONS] {
+        assert_eq!(ICONS.glyphs.len(), Icon::Gamepad as usize + 1);
+        assert_eq!(CLOCK.glyphs.len(), 11);
+        assert!(CLOCK.glyph('7').at > CLOCK.glyph('6').at && CLOCK.glyph('x').at == 0);
+        for f in [&SMALL, &BODY, &TITLE, &CLOCK, &ICONS] {
             assert!(f.glyphs.iter().all(|g| g.at as usize + (g.w as usize).div_ceil(2) * g.h as usize <= f.bits.len()));
         }
     }

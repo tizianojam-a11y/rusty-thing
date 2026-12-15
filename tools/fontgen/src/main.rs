@@ -1,4 +1,5 @@
-//! fontgen: trasforma il carattere Inter nelle immagini a 4 bit di `crates/rusty-ui/assets`.
+//! fontgen: trasforma il carattere Inter nelle immagini a 4 bit di `crates/rusty-ui/assets`,
+//! e disegna le icone del sistema e delle sue app (`apps/**/icon.bin`).
 //!
 //!     cargo run --release --manifest-path tools/fontgen/Cargo.toml
 //!
@@ -42,6 +43,9 @@ const SIZES: [Size; 3] = [
     Size { name: "BODY", doc: "27,5 px: righe, pulsanti, tasti.", em: 27.5, weight: 480.0, optical: 22.0 },
     Size { name: "TITLE", doc: "38,5 px: titoli.", em: 38.5, weight: 620.0, optical: 30.0 },
 ];
+
+/// Solo cifre e due punti.
+const CLOCK: Size = Size { name: "CLOCK", doc: "110 px: l'ora nella schermata iniziale. Solo cifre e due punti.", em: 110.0, weight: 500.0, optical: 32.0 };
 
 /// Dopo ASCII e Latin-1, nell'ordine in cui `font.rs` li cerca. Gli ultimi tre stanno nell'area
 /// privata: sono le forme non ambigue di `I`, `l` e `0`, per leggere le password.
@@ -112,11 +116,11 @@ fn crop(i: Image, dx: i32, dy: i32, advance: u32) -> Glyph {
 }
 
 /// Accoda i glifi al file binario (due pixel per byte, ogni riga comincia su un byte) e alla tabella.
-fn emit(out: &mut String, dir: &Path, name: &str, doc: &str, cap: i32, glyphs: &[Glyph]) -> std::io::Result<()> {
+fn emit(out: &mut String, dir: &Path, name: &str, doc: &str, cap: i32, first: char, glyphs: &[Glyph]) -> std::io::Result<()> {
     let file = format!("{}.bin", name.to_lowercase());
     let mut bits = Vec::new();
     writeln!(out, "\n/// {doc}").unwrap();
-    writeln!(out, "pub static {name}: Font = Font {{\n    cap: {cap},\n    bits: include_bytes!(\"{file}\"),\n    glyphs: &[").unwrap();
+    writeln!(out, "pub static {name}: Font = Font {{\n    cap: {cap},\n    first: {first:?},\n    bits: include_bytes!(\"{file}\"),\n    glyphs: &[").unwrap();
     for g in glyphs {
         let at = u16::try_from(bits.len()).expect("più di 64 KB in un corpo");
         for row in g.image.px.chunks(g.image.w.max(1)) {
@@ -146,8 +150,15 @@ fn main() -> std::io::Result<()> {
             println!("{} {c}: alto {} px, bordo inferiore a {}", size.name, g.image.h, g.dy + g.image.h as i32);
         }
         let cap = -glyphs['H' as usize - 32].dy;
-        emit(&mut out, &dir, size.name, size.doc, cap, &glyphs)?;
+        emit(&mut out, &dir, size.name, size.doc, cap, ' ', &glyphs)?;
     }
+    assert!(font.set_variation(b"wght", CLOCK.weight) && font.set_variation(b"opsz", CLOCK.optical));
+    let mut glyphs: Vec<_> = ('0'..=':').map(|c| rasterize(&font, &CLOCK, c)).collect();
+    let cap = -glyphs[1].dy;
+    // I due punti del testo stanno in basso; tra le cifre di un orologio vanno a metà altezza.
+    let colon = &mut glyphs[10];
+    colon.dy = -(cap + colon.image.h as i32) / 2;
+    emit(&mut out, &dir, CLOCK.name, CLOCK.doc, cap, '0', &glyphs)?;
     let icons: Vec<_> = icons::all()
         .into_iter()
         .map(|i| {
@@ -158,6 +169,12 @@ fn main() -> std::io::Result<()> {
             g
         })
         .collect();
-    emit(&mut out, &dir, "ICONS", "Le icone, nell'ordine di [`Icon`]. Disegni di questo progetto.", icons::SIZE as i32, &icons)?;
-    std::fs::write(dir.join("glyphs.rs"), out)
+    emit(&mut out, &dir, "ICONS", "Le icone, nell'ordine di [`Icon`]. Disegni di questo progetto.", icons::SIZE as i32, ' ', &icons)?;
+    std::fs::write(dir.join("glyphs.rs"), out)?;
+    // Le icone delle app stanno ognuna nella sua cartella, intere: 64 × 64, due pixel per byte.
+    for (folder, image) in icons::apps() {
+        let bits: Vec<u8> = image.px.chunks(2).map(|p| p[0] << 4 | p[1]).collect();
+        std::fs::write(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps").join(folder).join("icon.bin"), bits)?;
+    }
+    Ok(())
 }

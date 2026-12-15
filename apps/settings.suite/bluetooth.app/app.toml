@@ -1,0 +1,4 @@
+id = rusty.settings.bluetooth
+name = Bluetooth
+version = 0.1.0
+main = system:bluetooth

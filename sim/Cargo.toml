@@ -9,5 +9,6 @@ rusty-ppu = { path = "../crates/rusty-ppu", features = ["std"] }
 rusty-demo = { path = "../crates/rusty-demo" }
 rusty-hal = { path = "../crates/rusty-hal" }
 rusty-ui = { path = "../crates/rusty-ui" }
+rusty-time = { path = "../crates/rusty-time" }
 minifb = { version = "0.29", default-features = false }
 png = "0.17"

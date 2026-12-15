@@ -30,6 +30,17 @@ const COLORS: usize = 12;
 
 pub type Ramp = [u16; 16];
 
+/// La sfumatura tra due colori qualsiasi. Per quelli del tema è già pronta: [`Theme::ramp`].
+pub const fn blend(bg: u16, fg: u16) -> Ramp {
+    let mut r = [0; 16];
+    let mut i = 0;
+    while i < 16 {
+        r[i] = mix(bg, fg, i as u16);
+        i += 1;
+    }
+    r
+}
+
 pub struct Theme {
     colors: [u16; COLORS],
     /// `ramps[sfondo][inchiostro][copertura]`.
@@ -40,7 +51,8 @@ const fn rgb565(hex: u32) -> u16 {
     ((hex >> 8 & 0xF800) | (hex >> 5 & 0x07E0) | (hex >> 3 & 0x001F)) as u16
 }
 
-const fn mix(bg: u16, fg: u16, cover: u16) -> u16 {
+/// `bg` coperto da `fg` per `cover` quindicesimi.
+pub const fn mix(bg: u16, fg: u16, cover: u16) -> u16 {
     const fn channel(bg: u16, fg: u16, shift: u32, mask: u16, cover: u16) -> u16 {
         let (b, f) = (bg >> shift & mask, fg >> shift & mask);
         ((b * (15 - cover) + f * cover + 7) / 15) << shift

@@ -9,12 +9,14 @@ use rusty_ui::{
     font::{BODY, SMALL, TITLE},
     input::Pointer,
     keyboard::Key,
-    settings::{self, SettingsScreen},
+    home::{HomeScreen, SYSTEM},
+    settings,
     strings::Lang,
     theme::{Color, DARK, LIGHT, Theme},
     widgets::{Slider, Toggle},
     wifi::{Action, Failure, Network, Status},
 };
+use rusty_time::DateTime;
 use std::path::Path;
 use std::time::Instant;
 
@@ -44,7 +46,7 @@ fn compose(fb: &mut [u16], bands: Bands, theme: &Theme, paint: impl Fn(&mut Pain
 }
 
 pub struct SettingsDemo {
-    screen: SettingsScreen,
+    screen: HomeScreen,
     /// La finestra ha un solo buffer.
     buffers: Buffers<1>,
     status: Status,
@@ -56,8 +58,9 @@ pub struct SettingsDemo {
 
 impl SettingsDemo {
     pub fn new(lang: Lang) -> Self {
-        let mut screen = SettingsScreen::new(lang, 80);
-        screen.wifi.set_networks(&nearby(None));
+        let mut screen = HomeScreen::new(lang, 80);
+        assert_eq!(screen.set_items(&SYSTEM), 0);
+        screen.settings.wifi.set_networks(&nearby(None));
         Self { screen, buffers: Buffers::new(), status: Status::Idle, until: None, before: Status::Idle }
     }
 
@@ -101,7 +104,9 @@ impl SettingsDemo {
             self.status = end;
             self.until = None;
         }
-        self.screen.wifi.set_status(self.status);
+        self.screen.settings.wifi.set_status(self.status);
+        let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as i64);
+        self.screen.set_clock(Some(DateTime::central_europe(unix)));
     }
 }
 
@@ -190,8 +195,50 @@ impl Script {
         self.step(None);
     }
 
+    fn settle(&mut self) {
+        while self.demo.screen.animating() {
+            self.step(None);
+        }
+    }
+
+    /// Un giro della schermata iniziale, un'immagine grezza per quadro: `film.rgb`, 1024 × 600, 60 al secondo.
+    fn film(&mut self, out: &Path) -> Result<(), String> {
+        let mut film = Vec::new();
+        let mut shoot = |s: &mut Self, at: Option<(i32, i32)>| {
+            s.step(at);
+            for px in &s.fb {
+                let (r, g, b) = (px >> 11, px >> 5 & 63, px & 31);
+                film.extend([(r << 3 | r >> 2) as u8, (g << 2 | g >> 4) as u8, (b << 3 | b >> 2) as u8]);
+            }
+        };
+        let wait = |n: usize| std::iter::repeat_n(None, n);
+        let swipe = |x: i32, from: i32, to: i32, n: i32| (0..=n).map(move |i| Some((x, from + (to - from) * i / n)));
+        let tap = |x: i32, y: i32| [Some((x, y)); 4].into_iter();
+        let mut script: Vec<Option<(i32, i32)>> = wait(40).collect();
+        for _ in 0..4 {
+            script.extend(swipe(200, 430, 290, 12).chain(wait(55)));
+        }
+        script.extend(swipe(830, 430, 300, 12).chain(wait(50)));
+        script.extend(swipe(200, 100, 560, 7).chain(wait(80)));
+        script.extend(tap(788, 300).chain(wait(60)).chain(tap(48, 48)).chain(wait(60)));
+        for at in script {
+            shoot(self, at);
+        }
+        let path = out.join("film.rgb");
+        std::fs::write(&path, film).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.settle();
+        Ok(())
+    }
+
+    fn hold(&mut self, x: i32, y: i32) {
+        self.step(Some((x, y)));
+        self.now += 600_000;
+        self.step(Some((x, y)));
+        self.step(None);
+    }
+
     fn key(&self, key: Key) -> (i32, i32) {
-        let r = self.demo.screen.wifi.keyboard().find(key).expect("tasto assente dalla pagina");
+        let r = self.demo.screen.settings.wifi.keyboard().find(key).expect("tasto assente dalla pagina");
         (r.x + r.w / 2, r.y + r.h / 2)
     }
 
@@ -223,6 +270,18 @@ pub fn run_headless(out: &Path) -> Result<(), String> {
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut s = Script { demo: SettingsDemo::new(Lang::It), now: 0, fb: vec![0; SCREEN_W * SCREEN_H] };
     s.step(None);
+    s.settle();
+    s.save(out, "home")?;
+    s.film(out)?;
+    s.hold(236, 300);
+    s.save(out, "home-folder")?;
+    s.tap(48, 48);
+    s.tap(833, 457);
+    s.settle();
+    s.tap(48, 48);
+    s.settle();
+    s.tap(833, 457);
+    s.settle();
     s.save(out, "settings")?;
     s.step(Some((200, 144)));
     s.save(out, "settings-pressed")?;
@@ -313,6 +372,14 @@ fn measure() {
         println!("{what:<32} {BANDS:>2} fasce  {:>6.1} us", t.elapsed().as_secs_f64() * 1e6 / TURNS as f64);
     };
     s.step(None);
+    s.settle();
+    full(&mut s, "tutto lo schermo, orbite");
+    s.tap(833, 457);
+    s.settle();
+    s.tap(48, 48);
+    s.settle();
+    s.tap(833, 457);
+    s.settle();
     full(&mut s, "tutto lo schermo, impostazioni");
     s.tap(200, 144);
     full(&mut s, "tutto lo schermo, elenco");

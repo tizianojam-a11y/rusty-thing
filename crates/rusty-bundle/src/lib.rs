@@ -1,0 +1,221 @@
+//! Un'app è una cartella `nome.app`, non un file solo:
+//!
+//! ```text
+//! orologio.app/
+//!   app.toml      la scheda: chi è, che versione, quale programma avviare
+//!   icon.bin      64 × 64 pixel, 4 bit di copertura l'uno, due per byte
+//!   bin/          uno o più programmi; `main` dice quale parte
+//!   lib/          i moduli di cui ha bisogno, suoi e di nessun altro
+//!   res/          immagini, suoni, testi
+//! ```
+//!
+//! Obbligatorie sono solo le prime due voci. Più app si raggruppano in una suite, un'altra cartella:
+//!
+//! ```text
+//! ufficio.suite/
+//!   suite.toml    la scheda: chi è, e che cosa manca perché funzioni
+//!   icon.bin
+//!   lib/          i moduli in comune tra le sue app
+//!   note.app/  fogli.app/
+//! ```
+//!
+//! Un'app cerca un modulo prima nella sua `lib`, poi in quella della suite. Una suite contiene solo app:
+//! con un livello solo, ogni cosa è al massimo a due tocchi.
+//!
+//! Le schede sono un sottoinsieme di TOML senza virgolette: una `chiave = valore` per riga, `#` per i
+//! commenti. Le chiavi sconosciute si saltano, così una scheda scritta per un sistema più nuovo si legge
+//! lo stesso.
+
+#![no_std]
+
+/// Lato dell'icona, in pixel.
+pub const ICON_SIDE: usize = 64;
+pub const ICON_BYTES: usize = ICON_SIDE * ICON_SIDE / 2;
+
+/// Il programma che parte toccando l'icona.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Main<'a> {
+    /// Una pagina del sistema, per nome: `main = system:wifi`.
+    System(&'a str),
+    /// Un file della cartella: `main = bin/orologio`.
+    File(&'a str),
+}
+
+/// La scheda dell'app.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Manifest<'a> {
+    /// Unico tra tutte le app, e sempre lo stesso tra una versione e l'altra.
+    pub id: &'a str,
+    pub name: &'a str,
+    /// Il nome in inglese, se è diverso.
+    pub name_en: Option<&'a str>,
+    pub version: &'a str,
+    pub main: Main<'a>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Error {
+    /// La riga, contando da 1, non è `chiave = valore`.
+    Line(usize),
+    /// Manca questa chiave, o è vuota.
+    Missing(&'static str),
+    /// `main` esce dalla cartella dell'app.
+    Outside,
+}
+
+/// Le voci di una scheda, ancora da controllare.
+#[derive(Default)]
+struct Fields<'a> {
+    id: Option<&'a str>,
+    name: Option<&'a str>,
+    name_en: Option<&'a str>,
+    version: Option<&'a str>,
+    main: Option<&'a str>,
+    needs: Option<&'a str>,
+    needs_en: Option<&'a str>,
+}
+
+impl<'a> Fields<'a> {
+    fn read(text: &'a str) -> Result<Self, Error> {
+        let mut f = Self::default();
+        for (i, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (key, value) = line.split_once('=').ok_or(Error::Line(i + 1))?;
+            let value = Some(value.trim()).filter(|v| !v.is_empty());
+            match key.trim() {
+                "id" => f.id = value,
+                "name" => f.name = value,
+                "name.en" => f.name_en = value,
+                "version" => f.version = value,
+                "main" => f.main = value,
+                "needs" => f.needs = value,
+                "needs.en" => f.needs_en = value,
+                _ => {}
+            }
+        }
+        Ok(f)
+    }
+}
+
+impl<'a> Manifest<'a> {
+    pub fn parse(text: &'a str) -> Result<Self, Error> {
+        let f = Fields::read(text)?;
+        let main = f.main.ok_or(Error::Missing("main"))?;
+        let main = match main.strip_prefix("system:") {
+            Some(page) => Main::System(page),
+            None if inside(main) => Main::File(main),
+            None => return Err(Error::Outside),
+        };
+        Ok(Self {
+            id: f.id.ok_or(Error::Missing("id"))?,
+            name: f.name.ok_or(Error::Missing("name"))?,
+            name_en: f.name_en,
+            version: f.version.ok_or(Error::Missing("version"))?,
+            main,
+        })
+    }
+}
+
+/// La scheda di una suite.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SuiteManifest<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub name_en: Option<&'a str>,
+    /// Che cosa manca perché le sue app partano, in una riga. `None` se è pronta.
+    pub needs: Option<&'a str>,
+    pub needs_en: Option<&'a str>,
+}
+
+impl<'a> SuiteManifest<'a> {
+    pub fn parse(text: &'a str) -> Result<Self, Error> {
+        let f = Fields::read(text)?;
+        Ok(Self { id: f.id.ok_or(Error::Missing("id"))?, name: f.name.ok_or(Error::Missing("name"))?, name_en: f.name_en, needs: f.needs, needs_en: f.needs_en })
+    }
+}
+
+/// Un percorso relativo che non può uscire dalla cartella, nemmeno scritto alla maniera di Windows.
+fn inside(path: &str) -> bool {
+    !path.contains(['\\', ':']) && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+/// Un file della cartella.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct File<'a> {
+    pub path: &'a str,
+    pub bytes: u32,
+}
+
+/// Una cartella `.app` già trovata: da dove viene (flash, microSD, rete) non conta.
+#[derive(Clone, Copy, Debug)]
+pub struct Package<'a> {
+    /// Il nome della cartella.
+    pub folder: &'a str,
+    pub manifest: &'a str,
+    pub icon: &'a [u8; ICON_BYTES],
+    pub files: &'a [File<'a>],
+}
+
+impl Package<'_> {
+    /// Quanto occupa la cartella.
+    pub fn bytes(&self) -> u32 {
+        self.files.iter().map(|f| f.bytes).sum()
+    }
+}
+
+/// Una cartella `.suite`.
+#[derive(Clone, Copy, Debug)]
+pub struct Suite<'a> {
+    pub folder: &'a str,
+    pub manifest: &'a str,
+    pub icon: &'a [u8; ICON_BYTES],
+    /// La scheda, l'icona e i moduli in comune, senza i file delle app.
+    pub files: &'a [File<'a>],
+    pub apps: &'a [Package<'a>],
+}
+
+/// Ciò che può stare sulla schermata iniziale.
+#[derive(Clone, Copy, Debug)]
+pub enum Item<'a> {
+    App(Package<'a>),
+    Suite(Suite<'a>),
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+
+    const GOOD: &str = "# prova\r\nid = it.prova\r\n\r\nname=Orologio\nname.en = Clock\nversion = 1.2.0\nmain = bin/orologio\nfuturo = boh\n";
+
+    #[test]
+    fn a_manifest_is_read_whole() {
+        let m = Manifest::parse(GOOD).unwrap();
+        assert_eq!(m, Manifest { id: "it.prova", name: "Orologio", name_en: Some("Clock"), version: "1.2.0", main: Main::File("bin/orologio") });
+        assert_eq!(Manifest::parse("id=a\nname=b\nversion=1\nmain=system:wifi").unwrap().main, Main::System("wifi"));
+    }
+
+    #[test]
+    fn a_suite_needs_only_to_say_who_it_is() {
+        assert_eq!(SuiteManifest::parse("id = a\nname = Ufficio\nneeds = carta"), Ok(SuiteManifest { id: "a", name: "Ufficio", name_en: None, needs: Some("carta"), needs_en: None }));
+        assert_eq!(SuiteManifest::parse("name = Ufficio"), Err(Error::Missing("id")));
+    }
+
+    #[test]
+    fn mistakes_are_named() {
+        assert_eq!(Manifest::parse("id = a\nboh"), Err(Error::Line(2)));
+        assert_eq!(Manifest::parse(""), Err(Error::Missing("main")));
+        assert_eq!(Manifest::parse("id = a\nname =\nversion = 1\nmain = x"), Err(Error::Missing("name")));
+    }
+
+    #[test]
+    fn the_program_stays_in_its_folder() {
+        for bad in ["../altra.app/bin/x", "/bin/x", "bin/../../x", "bin//x", "C:/x", "bin\\..\\x", "./x", "bin/"] {
+            let text = ["id = a", "name = b", "version = 1"].join("\n") + "\nmain = " + bad;
+            assert_eq!(Manifest::parse(&text), Err(Error::Outside), "{bad}");
+        }
+    }
+}

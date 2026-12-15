@@ -17,6 +17,8 @@ use rusty_hal::{SCREEN_H, SCREEN_W, TouchState};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action<'a> {
     Wifi(wifi::Action<'a>),
+    /// L'utente esce da qui. Dal Bluetooth arriva invece [`Action::SearchBluetooth`] con `false`.
+    Close,
     /// Comincia o smette di cercare i dispositivi vicini: si cerca solo a pagina aperta.
     SearchBluetooth(bool),
     /// Collega il gamepad con questo `id`.
@@ -30,9 +32,10 @@ pub enum Action<'a> {
 /// Sotto, lo schermo sarebbe nero e non si potrebbe più rialzare.
 pub const MIN_BRIGHTNESS: u8 = 5;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum View {
-    Home,
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    /// L'elenco delle voci.
+    Main,
     Wifi,
     Bluetooth,
 }
@@ -44,6 +47,7 @@ const fn card(i: i32) -> Rect {
     Rect::new(24, 96 + 112 * i, W - 48, 96)
 }
 
+const BACK: Rect = Rect::new(16, 16, 64, 64);
 const WIFI: Rect = card(0);
 const BLUETOOTH: Rect = card(1);
 const LIGHT: Rect = card(2);
@@ -54,12 +58,15 @@ const PERCENT: Rect = Rect::new(LIGHT.right() - 120, LIGHT.y, 96, LIGHT.h);
 
 pub struct SettingsScreen {
     lang: Lang,
-    view: View,
+    view: Page,
+    /// La pagina da cui si è entrati: chiudendola si esce.
+    root: Page,
     dirty: Bands,
     pointer: Pointer,
     /// Il Wi-Fi riceve le notizie della rete anche quando non si vede.
     pub wifi: WifiScreen,
     pub bluetooth: BluetoothScreen,
+    back: Button,
     open_wifi: Button,
     open_bluetooth: Button,
     /// Parte da zero: la luminosità è [`MIN_BRIGHTNESS`] più questo.
@@ -75,11 +82,13 @@ impl SettingsScreen {
         let light = Rect::new(CONTROLS - 8, LIGHT.y + 16, PERCENT.x - CONTROLS, 64);
         let mut s = Self {
             lang,
-            view: View::Home,
+            view: Page::Main,
+            root: Page::Main,
             dirty: Bands::ALL,
             pointer: Pointer::new(),
             wifi: WifiScreen::new(lang),
             bluetooth: BluetoothScreen::new(lang),
+            back: Button::new(BACK),
             open_wifi: Button::new(WIFI),
             open_bluetooth: Button::new(BLUETOOTH),
             light: Slider::new(light, 0, (100 - MIN_BRIGHTNESS) as i32),
@@ -102,6 +111,18 @@ impl SettingsScreen {
         self.dirty = Bands::ALL;
     }
 
+    pub fn lang(&self) -> Lang {
+        self.lang
+    }
+
+    /// Si entra dalla pagina scelta: le dita già appoggiate non contano finché non si staccano.
+    pub fn open(&mut self, page: Page, touch: &TouchState) {
+        (self.view, self.root) = (page, page);
+        self.enter(touch);
+        self.wifi.enter(touch);
+        self.bluetooth.enter(touch);
+    }
+
     pub fn brightness(&self) -> u8 {
         self.light.value as u8 + MIN_BRIGHTNESS
     }
@@ -116,10 +137,10 @@ impl SettingsScreen {
         let (wifi, bluetooth) = (self.wifi.take_dirty(), self.bluetooth.take_dirty());
         let mut dirty = self.dirty.take();
         match self.view {
-            View::Wifi => dirty.add(wifi),
-            View::Bluetooth => dirty.add(bluetooth),
+            Page::Wifi => dirty.add(wifi),
+            Page::Bluetooth => dirty.add(bluetooth),
             // Qualunque novità della rete, qui, è una riga sola.
-            View::Home => {
+            Page::Main => {
                 if !wifi.is_empty() {
                     dirty.mark(WIFI);
                 }
@@ -134,9 +155,9 @@ impl SettingsScreen {
     /// Qualcosa si muove da solo: `handle` va chiamata a ogni quadro anche se il touch tace.
     pub fn animating(&self) -> bool {
         match self.view {
-            View::Home => false,
-            View::Wifi => self.wifi.animating(),
-            View::Bluetooth => self.bluetooth.animating(),
+            Page::Main => false,
+            Page::Wifi => self.wifi.animating(),
+            Page::Bluetooth => self.bluetooth.animating(),
         }
     }
 
@@ -149,24 +170,25 @@ impl SettingsScreen {
     /// Un passo: lo stato del touch e l'istante in microsecondi. Restituisce al massimo un'azione.
     pub fn handle(&mut self, touch: &TouchState, now: u64) -> Option<Action<'_>> {
         match self.view {
-            View::Home => {}
-            View::Wifi => {
+            Page::Main => {}
+            Page::Wifi => {
                 return match self.wifi.handle(touch, now)? {
+                    wifi::Action::Close if self.root == Page::Wifi => Some(Action::Close),
                     wifi::Action::Close => {
                         self.pointer.ignore(touch);
-                        (self.view, self.dirty) = (View::Home, Bands::ALL);
+                        (self.view, self.dirty) = (Page::Main, Bands::ALL);
                         None
                     }
                     other => Some(Action::Wifi(other)),
                 };
             }
-            View::Bluetooth => {
+            Page::Bluetooth => {
                 return Some(match self.bluetooth.handle(touch, now)? {
                     bluetooth::Action::Search(on) => Action::SearchBluetooth(on),
                     bluetooth::Action::Connect(id) => Action::ConnectGamepad(id),
                     bluetooth::Action::Forget => Action::ForgetGamepad,
                     bluetooth::Action::Close => {
-                        self.view = View::Home;
+                        self.view = Page::Main;
                         self.enter(touch);
                         Action::SearchBluetooth(false)
                     }
@@ -177,9 +199,9 @@ impl SettingsScreen {
         for g in self.pointer.update(touch, false).into_iter().flatten() {
             action = action.or(self.touch_home(g));
             match self.view {
-                View::Home => continue,
-                View::Wifi => self.wifi.enter(touch),
-                View::Bluetooth => self.bluetooth.enter(touch),
+                Page::Main => continue,
+                Page::Wifi => self.wifi.enter(touch),
+                Page::Bluetooth => self.bluetooth.enter(touch),
             }
             break;
         }
@@ -187,12 +209,15 @@ impl SettingsScreen {
     }
 
     fn touch_home(&mut self, g: Gesture) -> Option<Action<'static>> {
+        if self.back.touch(g, &mut self.dirty) {
+            return Some(Action::Close);
+        }
         if self.open_wifi.touch(g, &mut self.dirty) {
-            self.view = View::Wifi;
+            self.view = Page::Wifi;
             return None;
         }
         if self.open_bluetooth.touch(g, &mut self.dirty) {
-            self.view = View::Bluetooth;
+            self.view = Page::Bluetooth;
             return Some(Action::SearchBluetooth(true));
         }
         if self.light.touch(g, &mut self.dirty).is_some() {
@@ -211,12 +236,14 @@ impl SettingsScreen {
     /// Disegna la parte di schermata che cade nella fascia di `p`.
     pub fn paint(&self, p: &mut Painter) {
         match self.view {
-            View::Home => {}
-            View::Wifi => return self.wifi.paint(p),
-            View::Bluetooth => return self.bluetooth.paint(p),
+            Page::Main => {}
+            Page::Wifi => return self.wifi.paint(p),
+            Page::Bluetooth => return self.bluetooth.paint(p),
         }
         p.fill(Rect::new(0, 0, W, SCREEN_H as i32), Color::Screen);
-        p.label(&TITLE, Rect::new(32, 16, W - 64, 64), Align::Left, Text::Settings.get(self.lang).chars(), Color::Text, Color::Screen);
+        p.label(&TITLE, Rect::new(96, 16, W - 128, 64), Align::Left, Text::Settings.get(self.lang).chars(), Color::Text, Color::Screen);
+
+        self.back.paint_icon(p, Icon::Back, Color::Text, Color::Screen);
 
         let face = if self.open_wifi.pressed() { Color::Pressed } else { Color::Panel };
         self.paint_card(p, WIFI, Icon::Wifi, Text::Wifi, face);

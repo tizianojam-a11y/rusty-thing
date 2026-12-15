@@ -136,20 +136,157 @@ fn bluetooth(p: P) -> bool {
     polyline(p, &[(9.5, 10.2), (22.0, 21.8), (16.0, 27.5), (16.0, 4.5), (22.0, 10.2), (9.5, 21.8)]) < PEN
 }
 
+/// Otto denti: il contorno è una spezzata, il foro un cerchio.
+fn gear(p: P) -> bool {
+    let at = |r: f32, deg: f32| (16.0 + r * (deg * PI / 180.0).cos(), 16.0 + r * (deg * PI / 180.0).sin());
+    let tooth = |i: usize| [(8.9, -13.5), (12.4, -8.5), (12.4, 8.5), (8.9, 13.5)].map(|(r, a)| at(r, 45.0 * i as f32 + a));
+    let edge: Vec<P> = (0..9).flat_map(tooth).collect();
+    let hole = ((p.0 - 16.0).hypot(p.1 - 16.0) - 3.9).abs();
+    polyline(p, &edge).min(hole) < PEN - 0.1
+}
+
+/// Il corpo è l'unione di un riquadro e delle due impugnature: se ne disegna solo il contorno.
+fn gamepad(p: P) -> bool {
+    let grip = |x: f32| segment(p, (x, 14.5), (if x < 16.0 { 6.6 } else { 25.4 }, 21.4)) - 3.6;
+    let body = block(p, (16.0, 13.6), (11.6, 6.4), 5.6).min(grip(9.0)).min(grip(23.0));
+    let cross = segment(p, (8.4, 13.4), (13.6, 13.4)).min(segment(p, (11.0, 10.8), (11.0, 16.0)));
+    let dot = |x: f32, y: f32| (p.0 - x).hypot(p.1 - y) < 1.55;
+    body.abs() < PEN - 0.25 || cross < 1.0 || dot(19.4, 14.8) || dot(22.8, 12.0)
+}
+
+fn draw(shape: fn(P) -> bool, size: usize) -> Image {
+    let cover = |i: usize| {
+        let at = |k: usize, s: usize| (k as f32 + (s as f32 + 0.5) / SAMPLES as f32) * SIZE as f32 / size as f32;
+        let hits = (0..SAMPLES * SAMPLES)
+            .filter(|s| shape((at(i % size, s % SAMPLES), at(i / size, s / SAMPLES))))
+            .count();
+        ((hits * 15 + SAMPLES * SAMPLES / 2) / (SAMPLES * SAMPLES)) as u8
+    };
+    Image { w: size, h: size, px: (0..size * size).map(cover).collect() }
+}
+
 /// Nell'ordine di `rusty_ui::Icon`.
 pub fn all() -> Vec<Image> {
-    let shapes: [fn(P) -> bool; 15] = [lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe, bluetooth];
-    shapes
-        .iter()
-        .map(|shape| {
-            let cover = |i: usize| {
-                let at = |k: usize, s: usize| k as f32 + (s as f32 + 0.5) / SAMPLES as f32;
-                let hits = (0..SAMPLES * SAMPLES)
-                    .filter(|s| shape((at(i % SIZE, s % SAMPLES), at(i / SIZE, s / SAMPLES))))
-                    .count();
-                ((hits * 15 + SAMPLES * SAMPLES / 2) / (SAMPLES * SAMPLES)) as u8
-            };
-            Image { w: SIZE, h: SIZE, px: (0..SIZE * SIZE).map(cover).collect() }
-        })
-        .collect()
+    let shapes: [fn(P) -> bool; 16] = [lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe, bluetooth, gamepad];
+    shapes.map(|s| draw(s, SIZE)).into()
+}
+
+fn ring(p: P, c: P, r: f32) -> f32 {
+    ((p.0 - c.0).hypot(p.1 - c.1) - r).abs()
+}
+
+/// Il peso dei tratti nelle icone grandi, un po' più sottile.
+const THIN: f32 = 1.2;
+
+fn sliders(p: P) -> bool {
+    let row = |y: f32, x: f32| segment(p, (5.0, y), (27.0, y)).max(THIN + 0.1 - ((p.0 - x).hypot(p.1 - y) - 3.2)).min(ring(p, (x, y), 3.2));
+    row(8.0, 20.5).min(row(16.0, 11.0)).min(row(24.0, 18.5)) < THIN
+}
+
+/// Un cubo visto dallo spigolo: lo spazio dove si costruisce.
+fn cube(p: P) -> bool {
+    let edge = [(16.0, 4.5), (26.0, 10.2), (26.0, 21.8), (16.0, 27.5), (6.0, 21.8), (6.0, 10.2), (16.0, 4.5)];
+    polyline(p, &edge).min(polyline(p, &[(6.0, 10.2), (16.0, 16.0), (26.0, 10.2)])).min(segment(p, (16.0, 16.0), (16.0, 27.5))) < THIN
+}
+
+fn house(p: P) -> bool {
+    let walls = polyline(p, &[(7.5, 14.5), (7.5, 26.5), (24.5, 26.5), (24.5, 14.5)]);
+    let roof = polyline(p, &[(4.5, 16.5), (16.0, 5.5), (27.5, 16.5)]);
+    // Un nodo con tre rami: la casa è una rete.
+    let net = segment(p, (16.0, 26.5), (16.0, 17.0)).min(polyline(p, &[(12.0, 18.5), (16.0, 22.5), (20.0, 20.5)]));
+    walls.min(roof) < THIN || net < 0.9 || [(16.0, 15.6), (11.4, 17.9), (20.6, 20.2)].iter().any(|&(x, y)| (p.0 - x).hypot(p.1 - y) < 1.9)
+}
+
+fn screen(p: P) -> bool {
+    block(p, (16.0, 16.0), (12.0, 8.8), 3.4).abs() < THIN || inside(p, &[(13.3, 11.8), (20.6, 16.0), (13.3, 20.2)])
+}
+
+fn code(p: P) -> bool {
+    polyline(p, &[(10.5, 9.5), (4.5, 16.0), (10.5, 22.5)]).min(polyline(p, &[(21.5, 9.5), (27.5, 16.0), (21.5, 22.5)])).min(segment(p, (18.4, 7.5), (13.6, 24.5))) < THIN
+}
+
+fn play(p: P) -> bool {
+    polyline(p, &[(10.5, 6.5), (25.5, 16.0), (10.5, 25.5), (10.5, 6.5)]) < THIN + 0.2
+}
+
+fn publish(p: P) -> bool {
+    segment(p, (16.0, 20.0), (16.0, 5.5)).min(polyline(p, &[(10.5, 11.0), (16.0, 5.5), (21.5, 11.0)])).min(polyline(p, &[(6.0, 19.5), (6.0, 26.0), (26.0, 26.0), (26.0, 19.5)])) < THIN
+}
+
+fn install(p: P) -> bool {
+    segment(p, (16.0, 5.5), (16.0, 20.0)).min(polyline(p, &[(10.5, 14.5), (16.0, 20.0), (21.5, 14.5)])).min(polyline(p, &[(6.0, 19.5), (6.0, 26.0), (26.0, 26.0), (26.0, 19.5)])) < THIN
+}
+
+fn bulb(p: P) -> bool {
+    let glass = arc(p, (16.0, 12.8), 7.8, 125.0, 415.0);
+    let neck = polyline(p, &[(11.5, 19.2), (12.6, 22.4), (19.4, 22.4), (20.5, 19.2)]);
+    glass.min(neck).min(segment(p, (13.4, 26.2), (18.6, 26.2))) < THIN
+}
+
+fn thermometer(p: P) -> bool {
+    let tube = block(p, (16.0, 12.5), (3.6, 8.5), 3.6).min((p.0 - 16.0).hypot(p.1 - 22.5) - 5.4);
+    tube.abs() < THIN || (p.0 - 16.0).hypot(p.1 - 22.5) < 2.6 || segment(p, (16.0, 12.0), (16.0, 22.0)) < 1.0
+}
+
+fn pulse(p: P) -> bool {
+    polyline(p, &[(4.0, 17.0), (10.0, 17.0), (13.0, 7.5), (18.5, 25.5), (21.5, 17.0), (28.0, 17.0)]) < THIN
+}
+
+fn lens(p: P) -> bool {
+    ring(p, (14.0, 14.0), 8.3).min(segment(p, (20.2, 20.2), (27.0, 27.0))) < THIN + 0.1
+}
+
+fn parachute(p: P) -> bool {
+    let dome = arc(p, (16.0, 14.0), 10.5, 180.0, 360.0);
+    let hem = arc(p, (9.0, 14.4), 3.5, 187.0, 353.0).min(arc(p, (16.0, 14.4), 3.5, 187.0, 353.0)).min(arc(p, (23.0, 14.4), 3.5, 187.0, 353.0));
+    let lines = segment(p, (5.5, 14.0), (16.0, 24.5)).min(segment(p, (26.5, 14.0), (16.0, 24.5)));
+    dome.min(hem) < THIN || lines < 0.8 || (p.0 - 16.0).hypot(p.1 - 25.5) < 2.7
+}
+
+fn cat(p: P) -> bool {
+    let head = [(6.5, 5.5), (12.0, 9.6), (20.0, 9.6), (25.5, 5.5), (26.5, 17.0), (22.5, 24.0), (16.0, 26.5), (9.5, 24.0), (5.5, 17.0), (6.5, 5.5)];
+    let eye = |x: f32| ((p.0 - x) / 1.3).hypot((p.1 - 16.0) / 2.4) < 1.0;
+    polyline(p, &head) < THIN || eye(11.8) || eye(20.2) || inside(p, &[(14.4, 20.2), (17.6, 20.2), (16.0, 22.2)])
+}
+
+/// Una microSD, con lo spigolo tagliato e i contatti.
+fn card(p: P) -> bool {
+    let edge = [(8.0, 5.0), (19.5, 5.0), (24.5, 10.0), (24.5, 27.0), (8.0, 27.0), (8.0, 5.0)];
+    let pins = [12.0, 15.4, 18.8].iter().map(|&x| segment(p, (x, 9.5), (x, 13.5))).fold(f32::MAX, f32::min);
+    polyline(p, &edge) < THIN || pins < 1.0
+}
+
+fn folder(p: P) -> bool {
+    polyline(p, &[(4.5, 25.0), (4.5, 8.0), (12.5, 8.0), (15.5, 11.5), (27.5, 11.5), (27.5, 25.0), (4.5, 25.0)]) < THIN
+}
+
+/// Lato delle icone delle app: `rusty_bundle::ICON_SIDE`.
+pub const APP_SIZE: usize = 64;
+
+/// Le suite e le app di `apps/`: la cartella e l'icona.
+pub fn apps() -> Vec<(&'static str, Image)> {
+    let shapes: [(&'static str, fn(P) -> bool); 21] = [
+        ("settings.suite", gear),
+        ("settings.suite/wifi.app", wifi),
+        ("settings.suite/bluetooth.app", bluetooth),
+        ("settings.suite/general.app", sliders),
+        ("sandbox.suite", cube),
+        ("sandbox.suite/projects.app", code),
+        ("sandbox.suite/try.app", play),
+        ("sandbox.suite/publish.app", publish),
+        ("house.suite", house),
+        ("house.suite/lights.app", bulb),
+        ("house.suite/climate.app", thermometer),
+        ("house.suite/sensors.app", pulse),
+        ("youtube.suite", screen),
+        ("youtube.suite/search.app", lens),
+        ("youtube.suite/watch.app", play),
+        ("games.suite", gamepad),
+        ("games.suite/paratrooper.app", parachute),
+        ("games.suite/alleycat.app", cat),
+        ("sd.suite", card),
+        ("sd.suite/files.app", folder),
+        ("sd.suite/install.app", install),
+    ];
+    shapes.map(|(folder, shape)| (folder, draw(shape, APP_SIZE))).into()
 }

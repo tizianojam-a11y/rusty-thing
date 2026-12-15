@@ -327,7 +327,7 @@ impl BluetoothScreen {
                 let well = Rect::new(x, LIVE.y + 24, WELL, WELL);
                 p.round(well, R20, Color::Key, Color::Panel);
                 // Il pallino si sposta al massimo di 30 px dal centro.
-                let at = |v: i16| WELL / 2 - 12 + (v as i32 * 30 >> 15);
+                let at = |v: i16| WELL / 2 - 12 + ((v as i32 * 30) >> 15);
                 p.round(Rect::new(well.x + at(stick.0), well.y + at(stick.1), 24, 24), R12, Color::Accent, Color::Key);
                 // Il grilletto è una colonna che si riempie dal basso.
                 let column = Rect::new(well.right() + 16, well.y, 24, WELL);

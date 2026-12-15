@@ -1,0 +1,4 @@
+id = rusty.games.alleycat
+name = Alley Cat
+version = 0.1.0
+main = bin/alleycat

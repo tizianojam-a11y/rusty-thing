@@ -1,0 +1,5 @@
+id = rusty.settings.general
+name = Generali
+name.en = General
+version = 0.1.0
+main = system:settings

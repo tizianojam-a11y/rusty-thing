@@ -4,6 +4,7 @@
 /// 22 px: testo secondario, suggerimenti.
 pub static SMALL: Font = Font {
     cap: 16,
+    first: ' ',
     bits: include_bytes!("small.bin"),
     glyphs: &[
         g(0, 0, 0, 0, 0, 6),
@@ -216,6 +217,7 @@ pub static SMALL: Font = Font {
 /// 27,5 px: righe, pulsanti, tasti.
 pub static BODY: Font = Font {
     cap: 20,
+    first: ' ',
     bits: include_bytes!("body.bin"),
     glyphs: &[
         g(0, 0, 0, 0, 0, 7),
@@ -428,6 +430,7 @@ pub static BODY: Font = Font {
 /// 38,5 px: titoli.
 pub static TITLE: Font = Font {
     cap: 28,
+    first: ' ',
     bits: include_bytes!("title.bin"),
     glyphs: &[
         g(0, 0, 0, 0, 0, 9),
@@ -637,9 +640,30 @@ pub static TITLE: Font = Font {
     ],
 };
 
+/// 110 px: l'ora nella schermata iniziale. Solo cifre e due punti.
+pub static CLOCK: Font = Font {
+    cap: 80,
+    first: '0',
+    bits: include_bytes!("clock.bin"),
+    glyphs: &[
+        g(0, 61, 84, 4, -82, 69),
+        g(2604, 32, 80, 2, -80, 41),
+        g(3884, 55, 82, 4, -82, 63),
+        g(6180, 59, 84, 4, -82, 67),
+        g(8700, 65, 81, 2, -81, 69),
+        g(11373, 57, 82, 3, -80, 64),
+        g(13751, 57, 84, 4, -82, 65),
+        g(16187, 54, 80, 2, -80, 58),
+        g(18347, 57, 84, 4, -82, 65),
+        g(20783, 57, 84, 4, -82, 65),
+        g(23219, 15, 56, 5, -68, 25),
+    ],
+};
+
 /// Le icone, nell'ordine di [`Icon`]. Disegni di questo progetto.
 pub static ICONS: Font = Font {
     cap: 32,
+    first: ' ',
     bits: include_bytes!("icons.bin"),
     glyphs: &[
         g(0, 16, 21, 8, -27, 32),
@@ -657,5 +681,6 @@ pub static ICONS: Font = Font {
         g(3108, 28, 28, 2, -30, 32),
         g(3500, 26, 26, 3, -29, 32),
         g(3838, 16, 26, 8, -29, 32),
+        g(4046, 30, 21, 1, -26, 32),
     ],
 };

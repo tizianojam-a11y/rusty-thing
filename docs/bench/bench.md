@@ -68,5 +68,10 @@
 | 2026-12-15 | d26591f | ritardo del timer del kernel mentre si cercano dispositivi Bluetooth | sempre entro 8 us | `latency-test`; il task della rete usa 1,6 ms in più ogni 10 s |
 | 2026-12-15 | prima di 7461796 | controller Xbox: domanda e risposta mentre lo si prepara | **mediana 60 ms, da 30 a 179** | 23 scambi in 2 abbinamenti, Wi-Fi collegato, ritmo chiesto 7,5-15 ms, `bluetooth-trace`. Da migliorare |
 | 2026-12-15 | prima di 7461796 | controller Xbox: dal collegamento ai tasti, abbinamento compreso | circa 1 s | un abbinamento, orologio del PC sulla seriale |
+| 2026-12-15 | dopo e28a274 | schermata iniziale, quadro intero mentre si girano le orbite | **media 9,2 ms**, massimo 9,9 nei primi 76 quadri | fw/system `touch-test`, due core, due finestre da 10 s, 520 quadri; una pagina vuota costa 4,1 |
+| 2026-12-15 | dopo e28a274 | ingresso in un'app (cerchio che copre lo schermo), quadro peggiore | 13,3 ms, prima 19,5 | come sopra; il limite è 16,9 |
+| 2026-12-15 | dopo e28a274 | schermata iniziale, dal dito al quadro consegnato | 23,2 ms al massimo | come sopra |
+| 2026-12-15 | dopo e28a274 | trama del chip a tutto schermo, un core: con `copy_within` / con `copy_from_slice` | 18,4 / 6,2 ms | prova apposita, fasce in RAM interna |
+| 2026-12-15 | dopo e28a274 | schermata di apertura, quadro peggiore: prima e dopo la stessa correzione | 7,4 / 4,1 ms | fw/system |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

@@ -37,6 +37,7 @@ use rusty_time::DateTime;
 use rusty_ui::{
     Buffers, Painter,
     bluetooth::{Device, Link, MAX_DEVICES},
+    home::{HomeScreen, SYSTEM},
     settings::{self, SettingsScreen},
     splash::Splash,
     strings::{Lang, Text},
@@ -66,7 +67,7 @@ static NET: ConstStaticCell<Stack<{ 12 * 1024 }>> = ConstStaticCell::new(Stack::
 static MEMORY: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
 static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
-static SCREEN: ConstStaticCell<SettingsScreen> = ConstStaticCell::new(SettingsScreen::new(Lang::It, 80));
+static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::new(Lang::It, 80));
 static SPLASH: ConstStaticCell<Splash> = ConstStaticCell::new(Splash::new());
 
 /// L'ultimo stato delle dita, e quando il chip l'ha segnalato.
@@ -90,7 +91,7 @@ fn touch_task(mut touch: Gt911, screen: Task) -> ! {
     }
 }
 
-/// Un dito finto: apre e chiude il Wi-Fi e il Bluetooth, trascina la luminosità da un capo all'altro, cambia lingua,
+/// Un dito finto: gira le orbite, entra nelle impostazioni, apre e chiude il Wi-Fi e il Bluetooth, trascina la luminosità da un capo all'altro, cambia lingua,
 /// e alla fine rimette i valori che c'erano.
 #[cfg(feature = "touch-test")]
 fn robot(screen: Task) -> ! {
@@ -113,6 +114,26 @@ fn robot(screen: Task) -> ! {
     rt::sleep(12_000_000);
     let before = memory::current();
     info!("robot: luminosità {}, lingua {}", before.brightness, before.language);
+    // Le orbite: a sinistra fino in fondo e ritorno, piano e di colpo; poi a destra.
+    let swipe = |x: u16, from: i32, to: i32, steps: i32| {
+        for i in 0..=steps {
+            put(Some((x, (from + (to - from) * i / steps) as u16)));
+        }
+        put(None);
+        rt::sleep(700_000);
+    };
+    for _ in 0..5 {
+        swipe(200, 430, 280, 30);
+    }
+    swipe(200, 100, 560, 8);
+    swipe(200, 100, 560, 8);
+    swipe(830, 430, 280, 30);
+    swipe(830, 280, 430, 30);
+    info!("robot: orbite girate");
+    // Il Bluetooth e ritorno lo portano nel fuoco: sotto di lui ci sono le impostazioni generali.
+    tap(833, 457);
+    tap(48, 48);
+    tap(833, 457);
     tap(200, 144);
     tap(48, 48);
     tap(200, 256);
@@ -141,13 +162,14 @@ fn robot(screen: Task) -> ! {
     put(None);
     rt::sleep(1_000_000);
     let after = memory::current();
+    tap(48, 48);
     info!("robot: alla fine luminosità {}, lingua {}", after.brightness, after.language);
     loop {
         rt::park();
     }
 }
 
-struct Page<'a>(&'a SettingsScreen);
+struct Page<'a>(&'a HomeScreen);
 
 impl gfx::Picture for Page<'_> {
     fn paint(&self, rows: &mut [u16], width: usize, y: usize) {
@@ -265,6 +287,8 @@ fn obey(action: settings::Action) {
         settings::Action::ConnectGamepad(id) => return send(Some(Command::ConnectGamepad(unpack(id)))),
         settings::Action::ForgetGamepad => return send(Some(Command::ForgetGamepad)),
         settings::Action::SearchBluetooth(on) => return send(Some(Command::SearchBluetooth(on))),
+        // La schermata iniziale se la tiene per sé.
+        settings::Action::Close => return,
         settings::Action::Wifi(action) => action,
     };
     send(match action {
@@ -355,7 +379,11 @@ fn main() -> ! {
 
     let (width, _) = panel.size();
     let screen = SCREEN.take();
-    screen.set(if settings.language == 1 { Lang::En } else { Lang::It }, settings.brightness);
+    let left_out = screen.set_items(&SYSTEM);
+    if left_out > 0 {
+        log::error!("{left_out} app con la scheda illeggibile");
+    }
+    screen.settings.set(if settings.language == 1 { Lang::En } else { Lang::It }, settings.brightness);
     let mut buffers = Buffers::<{ panel::BUFFERS }>::new();
     let mut seen = None;
     let mut heard = service::nearby_revision();
@@ -374,7 +402,7 @@ fn main() -> ! {
             }
             report.frame(bands.len(), painted - t, rt::now() - painted, None);
             // La luce si accende quando il primo quadro è già a schermo.
-            light.set(screen.brightness());
+            light.set(screen.settings.brightness());
         }
         // A ogni quadro del pannello, o al prossimo fotogramma se è più lontano.
         rt::park_until(splash.next().max(rt::now() + 1_000));
@@ -384,13 +412,15 @@ fn main() -> ! {
     loop {
         let revision = service::view(|v| v.revision);
         if seen.replace(revision) != Some(revision) {
-            refresh(screen);
+            refresh(&mut screen.settings);
         }
         let revision = service::nearby_revision();
         if core::mem::replace(&mut heard, revision) != revision {
-            refresh_nearby(screen);
+            refresh_nearby(&mut screen.settings);
         }
-        screen.bluetooth.set_pad(service::gamepad());
+        let unix = ip::clock();
+        screen.set_clock(unix.map(DateTime::central_europe));
+        screen.settings.bluetooth.set_pad(service::gamepad());
         let (fingers, at) = critical_section::with(|cs| FINGERS.borrow(cs).get());
         if let Some(action) = screen.handle(&fingers, rt::now()) {
             obey(action);
@@ -408,12 +438,14 @@ fn main() -> ! {
             if rt::block_on_until(panel.shown(), rt::now() + 100_000).is_none() {
                 log::error!("il DMA del display non avanza");
             }
-            light.set(screen.brightness());
+            light.set(screen.settings.brightness());
         } else if screen.animating() {
             rt::sleep(FRAME_US);
         } else {
-            // Niente da fare finché il dito o la rete non svegliano questo task; ogni tanto due conti.
-            rt::park_until(report.next());
+            // Niente da fare finché il dito o la rete non svegliano questo task, o non cambia il minuto;
+            // ogni tanto due conti.
+            let minute = unix.map_or(u64::MAX, |at| rt::now() + (60_000_000 - at.rem_euclid(60_000_000)) as u64);
+            rt::park_until(report.next().min(minute));
         }
         report.print();
     }

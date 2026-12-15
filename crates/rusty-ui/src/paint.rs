@@ -3,7 +3,7 @@
 use crate::{
     Rect,
     font::{ELLIPSIS, Font, Glyph, ICON, ICONS, Icon},
-    theme::{Color, Ramp, Theme},
+    theme::{Color, Ramp, Theme, mix},
 };
 
 /// Copertura di un angolo arrotondato: `r × r` pixel, quello in alto a sinistra.
@@ -46,7 +46,7 @@ corners!(R4 = 4, R8 = 8, R12 = 12, R16 = 16, R20 = 20);
 /// Scrive due pixel alla volta, a blocchi di sedici: riempire è il grosso del lavoro di un quadro, e
 /// sul P4 il ciclo semplice spende metà delle istruzioni a contare.
 #[inline]
-fn fill_run(dst: &mut [u16], color: u16) {
+pub(crate) fn fill_run(dst: &mut [u16], color: u16) {
     // SAFETY: ogni valore di due `u16` è un `u32` valido, e viceversa;
     // `align_to_mut` pensa all'allineamento. In Rust sicuro resterebbero scritture da 16 bit.
     let (head, words, tail) = unsafe { dst.align_to_mut::<u32>() };
@@ -65,6 +65,32 @@ pub enum Align {
     Left,
     Center,
     Right,
+}
+
+/// Un cerchio. Centro e raggio in sedicesimi di pixel, così si muove senza scatti.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Circle {
+    pub x: i32,
+    pub y: i32,
+    pub r: i32,
+}
+
+impl Circle {
+    /// I pixel `x0..x1` della riga `y` che toccano il cerchio di raggio `r`, e il quadrato della distanza
+    /// verticale dal centro.
+    fn row(&self, y: i32, r: i32) -> Option<(i32, i32, i32)> {
+        let dy = y * 16 + 8 - self.y;
+        let left = r * r - dy * dy;
+        if r <= 0 || left <= 0 {
+            return None;
+        }
+        let w = left.isqrt();
+        Some(((self.x - w) >> 4, ((self.x + w) >> 4) + 1, dy * dy))
+    }
+
+    fn rows(&self, r: i32, clip: Rect) -> core::ops::Range<i32> {
+        ((self.y - r) >> 4).max(clip.y)..(((self.y + r) >> 4) + 1).min(clip.bottom())
+    }
 }
 
 /// Una fascia di schermo in composizione.
@@ -112,6 +138,11 @@ impl<'a> Painter<'a> {
         self.flood(r, 0);
     }
 
+    /// Un rettangolo di un colore già calcolato.
+    pub fn paint(&mut self, r: Rect, color: u16) {
+        self.flood(r, color);
+    }
+
     fn flood(&mut self, r: Rect, color: u16) {
         let c = cut(self.clip, r);
         if c.w <= 0 || c.h <= 0 {
@@ -140,9 +171,11 @@ impl<'a> Painter<'a> {
         while row < c.bottom() {
             let j = (row - y) / side;
             if j == done {
-                // Le righe dello stesso quadretto sono uguali: si copia quella sopra.
+                // Le righe dello stesso quadretto sono uguali: si copia quella sopra. Non con `copy_within`,
+                // che sul P4 va un byte alla volta.
                 let from = ((row - 1 - self.y0) * self.width + x) as usize;
-                self.buf.copy_within(from..from + at.w as usize, from + self.width as usize);
+                let (above, below) = self.buf.split_at_mut(from + self.width as usize);
+                below[..at.w as usize].copy_from_slice(&above[from..from + at.w as usize]);
             } else {
                 let src = &cells[j as usize * width..][..width];
                 for (px, &i) in self.span(row, c.x, c.right()).chunks_exact_mut(side as usize).zip(src) {
@@ -212,6 +245,120 @@ impl<'a> Painter<'a> {
     pub fn icon(&mut self, icon: Icon, r: Rect, ink: Color, bg: Color) {
         let (x, base) = (r.x + (r.w - ICON) / 2, r.y + (r.h + ICON) / 2);
         self.blit(icon.glyph(), ICONS.bits, x, base, self.theme.ramp(bg, ink));
+    }
+
+    /// Una circonferenza spessa `pen` sedicesimi di pixel.
+    pub fn ring(&mut self, c: Circle, pen: i32, color: u16) {
+        let (out, into) = (c.r + pen / 2 + 8, c.r - pen / 2 - 8);
+        for y in c.rows(out, self.clip) {
+            let Some((x0, x1, dy2)) = c.row(y, out) else { continue };
+            let (s0, s1) = c.row(y, into).map_or((x1, x1), |(a, b, _)| (a + 1, b - 1));
+            let (s0, s1) = if s0 < s1 { (s0, s1) } else { (x1, x1) };
+            self.rim(y, x0, s0, c, dy2, out, into, color);
+            self.rim(y, s1, x1, c, dy2, out, into, color);
+        }
+    }
+
+    /// Il bordo sfumato nei pixel `x0..x1`: pieno tra `into` e `out`, con un pixel di sfumatura ai lati.
+    ///
+    /// La distanza dal bordo è `(d² - r²) / 2r`: vicino al bordo è esatta, e non vuole radici.
+    #[allow(clippy::too_many_arguments)]
+    fn rim(&mut self, y: i32, x0: i32, x1: i32, c: Circle, dy2: i32, out: i32, into: i32, color: u16) {
+        let (x0, x1) = (x0.max(self.clip.x), x1.min(self.clip.right()));
+        if x0 >= x1 {
+            return;
+        }
+        // Le divisioni, una volta per riga invece che per pixel. Qui si è a meno di due pixel dal bordo,
+        // quindi i prodotti stanno in 32 bit.
+        let part = |r: i32| if r > 0 { (1 << 19) / r } else { 0 };
+        let (by_out, by_in) = (part(out), part(into));
+        let near = |d: i32| d.clamp(-64 * out, 64 * out);
+        let mut dx = x0 * 16 + 8 - c.x;
+        for px in self.span(y, x0, x1) {
+            let d2 = dx * dx + dy2;
+            let from_out = (near(out * out - d2) * by_out) >> 20;
+            let from_in = if into > 0 { (near(d2 - into * into) * by_in) >> 20 } else { 16 };
+            let cover = from_out.min(from_in).min(16);
+            if cover > 0 {
+                *px = mix(*px, color, (cover * 15 / 16) as u16);
+            }
+            dx += 16;
+        }
+    }
+
+    /// Un'immagine quadrata di coperture a 4 bit portata a `size` sedicesimi di pixel di lato, col centro
+    /// in (`x`, `y`), anch'esso in sedicesimi: ogni pixel è la media pesata dei quattro più vicini.
+    pub fn sprite(&mut self, bits: &[u8], side: i32, (x, y): (i32, i32), size: i32, ramp: &Ramp) {
+        let (left, top) = (x - size / 2, y - size / 2);
+        let at = Rect::new(left >> 4, top >> 4, (size >> 4) + 2, (size >> 4) + 2);
+        let c = cut(self.clip, at);
+        if c.w <= 0 || c.h <= 0 || size < 16 {
+            return;
+        }
+        // In 256esimi di pixel dell'immagine, che ha un pixel vuoto tutto intorno.
+        let step = 16 * 256 * side / size;
+        let map = |p: i32, from: i32| (p * 16 + 8 - from) * (side * 256) / size + 128;
+        let pitch = side as usize / 2;
+        let u0 = map(c.x, left);
+        for py in c.y..c.bottom() {
+            let v = map(py, top);
+            let line = |v: i32| if (1..=side).contains(&v) { &bits[(v - 1) as usize * pitch..][..pitch] } else { &[] };
+            let (up, down, fv) = (line(v >> 8), line((v >> 8) + 1), v & 255);
+            let texel = |row: &[u8], u: i32| {
+                let u = (u - 1) as usize;
+                row.get(u / 2).map_or(0, |b| b >> (4 * (1 - (u & 1))) & 15) as i32
+            };
+            let mut u = u0;
+            // La colonna a sinistra e quella a destra, già pesate in altezza: si rifanno solo cambiando pixel.
+            let column = |i: i32| texel(up, i) * (256 - fv) + texel(down, i) * fv;
+            let (mut at, mut a, mut b) = (u >> 8, column(u >> 8), column((u >> 8) + 1));
+            for px in self.span(py, c.x, c.right()) {
+                while at < u >> 8 {
+                    at += 1;
+                    (a, b) = (b, column(at + 1));
+                }
+                if a | b != 0 {
+                    let fu = u & 255;
+                    let cover = (a * (256 - fu) + b * fu + 0x8000) >> 16;
+                    if cover > 0 {
+                        *px = ramp[cover as usize & 15];
+                    }
+                }
+                u += step;
+            }
+        }
+    }
+
+    /// Le righe di `r` che cadono nella fascia: altezza, primo pixel e pixel di ognuna.
+    #[inline]
+    pub fn rows(&mut self, r: Rect, mut f: impl FnMut(i32, i32, &mut [u16])) {
+        let c = cut(self.clip, r);
+        if c.w > 0 {
+            for y in c.y..c.bottom() {
+                f(y, c.x, self.span(y, c.x, c.right()));
+            }
+        }
+    }
+
+    /// `c` copre ogni pixel di questa fascia: ciò che sta sotto non si vedrebbe.
+    pub fn hidden_by(&self, c: Circle) -> bool {
+        let far = |a: i32, b: i32, at: i32| (a * 16 - at).abs().max((b * 16 - at).abs());
+        let (dx, dy) = (far(self.clip.x, self.clip.right(), c.x), far(self.clip.y, self.clip.bottom(), c.y));
+        dx * dx + dy * dy < c.r * c.r
+    }
+
+    /// Le righe di un cerchio.
+    #[inline]
+    pub fn rows_in(&mut self, c: Circle, mut f: impl FnMut(i32, i32, &mut [u16])) {
+        for y in c.rows(c.r, self.clip) {
+            if let Some((x0, x1, _)) = c.row(y, c.r) {
+                self.rows(Rect::new(x0, y, x1 - x0, 1), &mut f);
+            }
+        }
+    }
+
+    pub fn theme(&self) -> &'a Theme {
+        self.theme
     }
 
     fn blit(&mut self, g: &Glyph, bits: &[u8], x: i32, base: i32, ramp: &Ramp) {

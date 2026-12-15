@@ -1,5 +1,14 @@
 # Log delle sessioni
 
+## 2026-12-15 (schermata iniziale: due orbite nella megafab)
+- L'utente sceglie app e launcher per primi. Ogni icona è una cartella, le suite raccolgono app (`docs/adr/0008`, `crates/rusty-bundle`). La
+  prima versione, a griglia, è stata bocciata: quella di adesso, due orbite sotto i pollici, è in `docs/adr/0009`.
+- **È sulla scheda**, misurata col dito finto: 9,2 ms a quadro in media e 13,3 al massimo, quindi sempre a 60 quadri/s. Da ferma non lavora.
+- Lezione: tre spiegazioni date prima di misurare (divisioni, cache, trama) erano sbagliate o vere a metà. Misurando i pezzi uno a uno è uscito
+  `memmove`, lento in silenzio. Ci guadagna anche l'apertura: da 7,4 a 4,1 ms.
+- Funziona solo il mondo Impostazioni; gli altri cinque si vedono, e dicono che cosa manca. L'utente deve ancora provarla con le mani.
+- Prossimo: guidarla col controller (A2), poi memoria e caricatore (A3-A6), da cui dipendono Sandbox e i primi giochi.
+
 ## 2026-12-15 (Bluetooth e piano di sviluppo)
 - **Il controller Xbox dell'utente si collega e i tasti arrivano** (provato dall'utente). Si cerca, si tocca la riga, si abbina; resta salvato e
   si ricollega da solo. Scelte, limiti e le due stranezze del controller in `docs/adr/0007`.

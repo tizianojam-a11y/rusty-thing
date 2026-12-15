@@ -47,12 +47,12 @@ A App e launcher ──> B File ──> C Sistema completo ──> D Sviluppo da
 
 | Passo | Che cosa | Moduli | Chiuso quando |
 | --- | --- | --- | --- |
-| ⬜ A1 | **Schermata iniziale**: icone, ora, stato di Wi-Fi e controller. Le impostazioni si aprono da lì. Per ora le app sono pagine del sistema | `rusty-ui` `fw/system` | l'utente approva il disegno; dall'accensione si entra e si esce col dito |
-| ⬜ A2 | **Si guida anche col controller**: croce per spostarsi, A per aprire, B per tornare | nuovo `rusty-input`, `rusty-ui` | tutte le impostazioni si usano senza toccare lo schermo |
+| 🔶 A1 | **Schermata iniziale**: due orbite sotto i pollici dentro una megafab, mondi a sinistra e app a destra (ADR 0009). Ogni icona è una **cartella**, la pressione lunga ne mostra il contenuto (ADR 0008). Sulla scheda. Oggi funziona il mondo Impostazioni; Sandbox, Home Assistant, YouTube, Giochi e SD si vedono ma sono da costruire | nuovo `rusty-bundle`, `rusty-ui` `fw/system` `apps/` | l'utente approva il disegno; dall'accensione si entra e si esce col dito |
+| ⬜ A2 | **Si guida anche col controller**: levetta sinistra e destra girano le due orbite, A apre, B torna | nuovo `rusty-input`, `rusty-ui` | tutte le impostazioni si usano senza toccare lo schermo |
 | ⬜ A3 | **Memoria a regioni**: ogni app la sua, restituita intera | nuovo `rusty-mem` | un giorno simulato di apri e chiudi senza perdere un byte |
 | ⬜ A4 | **Chiamate di sistema**: elenco, versioni, controllo dei parametri | nuovo `rusty-abi`, `rusty-kernel` | costo di una chiamata misurato |
 | ⬜ A5 | **Isolamento**: l'app vede solo la sua memoria (PMP) | `fw/rt` | un'app che scrive dove non deve muore sola, e il sistema va avanti |
-| ⬜ A6 | **Caricatore ELF**, dalla flash interna finché non c'è la microSD | nuovo `rusty-loader` | un'app parte, si chiude e riparte cento volte |
+| ⬜ A6 | **Caricatore**: avvia il programma di una cartella e gli collega i moduli della sua `lib/`, poi quelli in comune della suite. Dalla flash interna finché non c'è la microSD | nuovo `rusty-loader`, `rusty-bundle` | un'app con un modulo suo e uno in comune parte, si chiude e riparte cento volte |
 | ⬜ A7 | **SDK in Rust**, la stessa app sul PC e sulla scheda | nuovo `rusty-sdk`, `sim` | la stessa app dà gli stessi pixel nei due posti |
 
 ### B. File
@@ -96,15 +96,26 @@ Solo i titoli: i passi si scrivono quando la tappa si avvicina, sui numeri di qu
 - **G**: firme, orologio a batteria, consumi e batteria, core a basso consumo, una settimana senza riavvii. **Nessun eFuse** sulla
   scheda di sviluppo.
 
+### I mondi della schermata iniziale: da che cosa dipendono
+
+| Mondo | Che cosa serve | Passi |
+| --- | --- | --- |
+| Impostazioni | - | ✅ |
+| Sandbox (progettare e provare software) | caricatore, SDK, build server sul PC | A3-A7, D4 |
+| Primi giochi: Paratrooper, poi Alley Cat | caricatore e controller. Senza audio finché non c'è la cassa | A2-A7, poi F |
+| SD | driver microSD e file system | B1-B4 |
+| Home Assistant | HTTP e WebSocket in rete locale, e un server Home Assistant in casa 👤 | D1 |
+| YouTube | Il P4 non ha un decoder H.264 hardware: serve un PC in casa che converta i video in un formato che la scheda regge. Da verificare anche le regole di YouTube | D1, D4, F |
+
 ## 4. Moduli
 
 | Strato | Ci sono | Da creare (tappa) |
 | --- | --- | --- |
-| App | - | `apps/coder` (D), giochi e lettori (F) |
+| App | `apps/settings` (le altre suite sono schede vuote) | `apps/coder` (D), giochi e lettori (F) |
 | Interfaccia | `rusty-ui` | - |
 | Motori | `rusty-ppu` `fw/gfx` | `rusty-audio` (E), `rusty-media` (F) |
 | Servizi | `rusty-settings` `rusty-time` `fw/net` `rusty-hosted` | `rusty-input` (A), `rusty-fs` (B), `rusty-hid` (C), `rusty-web` `fw/ota` (D) |
-| Nucleo | `rusty-kernel` `fw/rt` | `rusty-mem` `rusty-abi` `rusty-loader` (A) |
+| Nucleo | `rusty-kernel` `fw/rt` `rusty-bundle` | `rusty-mem` `rusty-abi` `rusty-loader` (A) |
 | Scheda | `rusty-hal` `fw/bsp` | `fw/sd` (B), `fw/camera` (F) |
 | Sul PC | `sim` `tools/*` | `rusty-sdk` (A), `tools/build-server` (D) |
 

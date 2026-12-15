@@ -1,0 +1,5 @@
+id = rusty.youtube
+name = YouTube
+# Finché c'è questa voce la suite non è pronta.
+needs = Mancano video e cassa audio
+needs.en = Needs video and a speaker

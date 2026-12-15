@@ -1,0 +1,764 @@
+//! La schermata iniziale: due orbite, una per pollice, e in mezzo ciò che si guarda.
+//!
+//! La scheda si tiene con due mani ai lati, quindi le dita arrivano ai bordi e il centro è degli occhi:
+//! - a sinistra girano i **mondi**, le suite di [`rusty_bundle`]; quello all'altezza del pollice è scelto;
+//! - a destra girano le **app** che contiene: un tocco ne avvia una;
+//! - al centro si legge l'ora, dove ci si trova e a che punto è; lì non c'è niente da toccare.
+//!
+//! Dietro c'è il corridoio di una megafab ([`crate::fab`]). Attorno ai due corpi scelti il nero è
+//! strappato e si vede il chip ([`crate::tear`]).
+//!
+//! Tenendo premuto un corpo si guarda dentro la sua cartella. I corpi accesi funzionano, quelli
+//! spenti sono ancora da costruire.
+//!
+//! Le app di oggi sono pagine del sistema, tutte dentro [`SettingsScreen`]: [`HomeScreen`] decide quale
+//! si vede, e torna qui quando si chiude.
+
+use crate::{
+    Align, Bands, Circle, Icon, Painter, R16, Rect,
+    fab,
+    font::{BODY, CLOCK, SMALL, TITLE, lossy},
+    input::{Gesture, Pointer},
+    orbit::{BODY as BODY_R, Body, ONE, Orbit, PIVOT, RADIUS, Side},
+    settings::{Action, Page, SettingsScreen},
+    strings::{Lang, MONTHS, Text, WEEKDAYS},
+    tear::{self, Tear},
+    theme::{Color, blend, mix},
+    widgets::{Button, SLOP, Style},
+};
+use core::fmt::Write;
+use rusty_bundle::{File, ICON_BYTES, ICON_SIDE, Item, Main, Manifest, Package, Suite, SuiteManifest};
+use rusty_hal::{SCREEN_H, SCREEN_W, TouchState};
+use rusty_time::DateTime;
+
+/// Ciò che fa parte del sistema. Le cartelle vere sono in `apps/`.
+pub static SYSTEM: [Item; 6] = {
+    macro_rules! suite {
+        ($suite:literal, [$($app:literal),*]) => {{
+            const CARD: &str = include_str!(concat!("../../../apps/", $suite, "/suite.toml"));
+            static ICON: &[u8; ICON_BYTES] = include_bytes!(concat!("../../../apps/", $suite, "/icon.bin"));
+            static FILES: [File; 2] = own("suite.toml", CARD);
+            static APPS: &[Package] = &[$({
+                const CARD: &str = include_str!(concat!("../../../apps/", $suite, "/", $app, "/app.toml"));
+                static ICON: &[u8; ICON_BYTES] = include_bytes!(concat!("../../../apps/", $suite, "/", $app, "/icon.bin"));
+                static FILES: [File; 2] = own("app.toml", CARD);
+                Package { folder: $app, manifest: CARD, icon: ICON, files: &FILES }
+            }),*];
+            Item::Suite(Suite { folder: $suite, manifest: CARD, icon: ICON, files: &FILES, apps: APPS })
+        }};
+    }
+    const fn own(name: &'static str, card: &str) -> [File<'static>; 2] {
+        [File { path: name, bytes: card.len() as u32 }, File { path: "icon.bin", bytes: ICON_BYTES as u32 }]
+    }
+    [
+        suite!("settings.suite", ["wifi.app", "bluetooth.app", "general.app"]),
+        suite!("sandbox.suite", ["projects.app", "try.app", "publish.app"]),
+        suite!("house.suite", ["lights.app", "climate.app", "sensors.app"]),
+        suite!("youtube.suite", ["search.app", "watch.app"]),
+        suite!("games.suite", ["paratrooper.app", "alleycat.app"]),
+        suite!("sd.suite", ["files.app", "install.app"]),
+    ]
+};
+
+/// Quanti corpi può avere un'orbita.
+pub const MAX_ITEMS: usize = 12;
+/// Da qui in poi il dito non è più un tocco: apre la cartella.
+const HOLD_US: u64 = 500_000;
+/// Quanto dura l'ingresso in un'app.
+const ZOOM_US: u64 = 220_000;
+/// Quanto ci mette ad accendersi il chip di destra quando cambia il mondo.
+const POWER_US: u64 = 250_000;
+/// Spessore del suo bordo, in sedicesimi di pixel.
+const ZOOM_PEN: i32 = 8 * 16;
+
+const W: i32 = SCREEN_W as i32;
+const H: i32 = SCREEN_H as i32;
+/// Tra le due orbite, dove nessun pollice arriva.
+const CENTER: Rect = Rect::new(318, 0, W - 636, H);
+const CLOCK_AT: Rect = Rect::new(CENTER.x, 14, CENTER.w, 92);
+const DATE_AT: Rect = Rect::new(CENTER.x, 106, CENTER.w, 34);
+const WORLD_AT: Rect = Rect::new(CENTER.x, PIVOT.1 - 68, CENTER.w, 56);
+const APP_AT: Rect = Rect::new(CENTER.x, PIVOT.1 + 14, CENTER.w, 44);
+const STATE_AT: Rect = Rect::new(CENTER.x, PIVOT.1 + 54, CENTER.w, 34);
+const RADIO_AT: Rect = Rect::new(CENTER.x, 144, CENTER.w, 40);
+
+const CARD: Rect = Rect::new(24, 96, 352, 480);
+const FILES: Rect = Rect::new(400, 96, W - 424, 480);
+const FILE_ROW: i32 = 48;
+/// Righe che si vedono: se sono di più, l'ultima sono i puntini.
+const FILE_ROWS: usize = 8;
+
+/// Un mondo, o un'app di quello scelto.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum At {
+    World(usize),
+    App(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum View {
+    Space,
+    /// Dentro la cartella.
+    Folder(At),
+    Running(At),
+}
+
+#[derive(Clone, Copy)]
+struct App {
+    package: &'static Package<'static>,
+    manifest: Manifest<'static>,
+}
+
+impl App {
+    fn read(package: &'static Package<'static>) -> Option<Self> {
+        Some(Self { package, manifest: Manifest::parse(package.manifest).ok()? })
+    }
+
+    /// Che cosa parte, se si può. I programmi della cartella aspettano il caricatore (piano, tappa A).
+    fn page(&self) -> Option<Page> {
+        match self.manifest.main {
+            Main::System("settings") => Some(Page::Main),
+            Main::System("wifi") => Some(Page::Wifi),
+            Main::System("bluetooth") => Some(Page::Bluetooth),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Shown {
+    App(App),
+    Suite(&'static Suite<'static>, SuiteManifest<'static>),
+}
+
+impl Shown {
+    fn read(item: &'static Item<'static>) -> Option<Self> {
+        match item {
+            Item::App(p) => App::read(p).map(Self::App),
+            Item::Suite(s) => Some(Self::Suite(s, SuiteManifest::parse(s.manifest).ok()?)),
+        }
+    }
+
+    fn name(&self, lang: Lang) -> &'static str {
+        let (name, en) = match self {
+            Self::App(a) => (a.manifest.name, a.manifest.name_en),
+            Self::Suite(_, m) => (m.name, m.name_en),
+        };
+        en.filter(|_| lang == Lang::En).unwrap_or(name)
+    }
+
+    fn icon(&self) -> &'static [u8; ICON_BYTES] {
+        match self {
+            Self::App(a) => a.package.icon,
+            Self::Suite(s, _) => s.icon,
+        }
+    }
+
+    /// Si può usare: ciò che non lo è si vede spento.
+    fn ready(&self) -> bool {
+        match self {
+            Self::App(a) => a.page().is_some(),
+            Self::Suite(_, m) => m.needs.is_none(),
+        }
+    }
+}
+
+type Grid = [Option<Shown>; MAX_ITEMS];
+
+/// Il dito appoggiato su un lato.
+#[derive(Clone, Copy)]
+struct Thumb {
+    side: Side,
+    /// Il corpo toccato, finché il dito sta fermo.
+    on: Option<usize>,
+    from: (i32, i32),
+    since: u64,
+    dragging: bool,
+}
+
+/// L'ingresso in un'app: un cerchio che parte dal suo corpo e copre tutto.
+#[derive(Clone, Copy)]
+struct Zoom {
+    at: At,
+    page: Page,
+    since: u64,
+    side: Side,
+    circle: Circle,
+}
+
+pub struct HomeScreen {
+    view: View,
+    dirty: Bands,
+    pointer: Pointer,
+    worlds: Grid,
+    /// Le app del mondo scelto, e quale è.
+    apps: Grid,
+    world: usize,
+    left: Orbit,
+    right: Orbit,
+    /// Uno per lato: ognuno segue solo la sua orbita.
+    tears: [Tear; 2],
+    /// Da quando si accende il chip di destra, e a che punto è: 256 è acceso.
+    switched: u64,
+    power: i32,
+    thumb: Option<Thumb>,
+    zoom: Option<Zoom>,
+    back: Button,
+    start: Button,
+    /// `None` finché la rete non ha detto l'ora.
+    clock: Option<DateTime>,
+    /// Il gamepad è collegato, come si vede ora.
+    gamepad: bool,
+    pub settings: SettingsScreen,
+}
+
+impl HomeScreen {
+    pub const fn new(lang: Lang, brightness: u8) -> Self {
+        Self {
+            view: View::Space,
+            dirty: Bands::ALL,
+            pointer: Pointer::new(),
+            worlds: [None; MAX_ITEMS],
+            apps: [None; MAX_ITEMS],
+            world: 0,
+            left: Orbit::new(Side::Left),
+            right: Orbit::new(Side::Right),
+            tears: [Tear::new(Side::Left), Tear::new(Side::Right)],
+            switched: 0,
+            power: 256,
+            thumb: None,
+            zoom: None,
+            back: Button::new(Rect::new(16, 16, 64, 64)),
+            start: Button::new(Rect::new(CARD.x + 24, CARD.bottom() - 88, CARD.w - 48, 64)),
+            clock: None,
+            gamepad: false,
+            settings: SettingsScreen::new(lang, brightness),
+        }
+    }
+
+    /// I mondi, nell'ordine dato. Chi ha la scheda illeggibile resta fuori: restituisce quanti non sono
+    /// entrati. Va chiamata prima di usare la schermata.
+    pub fn set_items(&mut self, items: &'static [Item<'static>]) -> usize {
+        let mut good = items.iter().filter_map(Shown::read);
+        self.worlds = core::array::from_fn(|_| good.next());
+        let count = self.worlds.iter().flatten().count();
+        self.left.load(count, 0);
+        self.load_world(0);
+        self.show(View::Space);
+        self.tears.iter_mut().for_each(|t| t.follow(0, 0));
+        items.len() - count
+    }
+
+    fn load_world(&mut self, i: usize) {
+        self.world = i;
+        self.apps = [None; MAX_ITEMS];
+        if let Some(Shown::Suite(suite, _)) = self.worlds[i] {
+            let mut good = suite.apps.iter().filter_map(App::read).map(Shown::App);
+            self.apps = core::array::from_fn(|_| good.next());
+        }
+        self.right.load(self.apps.iter().flatten().count(), 0);
+    }
+
+    pub fn view(&self) -> View {
+        self.view
+    }
+
+    /// L'ora locale. I secondi non si vedono: si può chiamare a ogni quadro.
+    pub fn set_clock(&mut self, now: Option<DateTime>) {
+        let minute = now.map(|t| DateTime { second: 0, ..t });
+        if minute == self.clock {
+            return;
+        }
+        let day = |t: Option<DateTime>| t.map(|t| (t.year, t.month, t.day));
+        // Altrove non si vede, e tornando si ridisegna tutto.
+        if self.view == View::Space {
+            self.dirty.mark(CLOCK_AT);
+            if day(minute) != day(self.clock) {
+                self.dirty.mark(DATE_AT);
+            }
+        }
+        self.clock = minute;
+    }
+
+    pub fn invalidate(&mut self) {
+        self.dirty = Bands::ALL;
+        self.settings.invalidate();
+    }
+
+    /// Le fasce cambiate dall'ultima chiamata, da passare a [`crate::Buffers::plan`].
+    pub fn take_dirty(&mut self) -> Bands {
+        if matches!(self.view, View::Running(_)) {
+            return self.settings.take_dirty();
+        }
+        // Le levette del gamepad cambiano a ogni quadro, ma qui si vede solo se è collegato.
+        self.settings.bluetooth.take_dirty();
+        let gamepad = self.settings.bluetooth.connected();
+        let news = !self.settings.wifi.take_dirty().is_empty() || gamepad != self.gamepad;
+        self.gamepad = gamepad;
+        if news && self.view == View::Space {
+            self.dirty.mark(RADIO_AT);
+            self.dirty.mark(STATE_AT);
+        }
+        self.dirty.take()
+    }
+
+    /// Qualcosa cambia da solo: `handle` va chiamata a ogni quadro anche se il touch tace.
+    pub fn animating(&self) -> bool {
+        match self.view {
+            View::Space => self.power < 256 || self.thumb.is_some() || self.zoom.is_some() || self.left.moving() || self.right.moving(),
+            View::Folder(_) => false,
+            View::Running(_) => self.settings.animating(),
+        }
+    }
+
+    /// Si arriva da un'altra schermata: le orbite entrano dai lati, e le dita già appoggiate non contano
+    /// finché non si staccano.
+    pub fn enter(&mut self, touch: &TouchState) {
+        self.pointer.ignore(touch);
+        self.dirty = Bands::ALL;
+    }
+
+    fn get(&self, at: At) -> Option<&Shown> {
+        match at {
+            At::World(i) => self.worlds[i].as_ref(),
+            At::App(i) => self.apps[i].as_ref(),
+        }
+    }
+
+    /// Un passo: lo stato del touch e l'istante in microsecondi. Restituisce al massimo un'azione.
+    pub fn handle(&mut self, touch: &TouchState, now: u64) -> Option<Action<'_>> {
+        if let View::Running(at) = self.view {
+            // Entrando dal Bluetooth, la fine della ricerca è anche la chiusura della pagina.
+            let bluetooth = matches!(self.get(at), Some(Shown::App(a)) if a.page() == Some(Page::Bluetooth));
+            let action = self.settings.handle(touch, now)?;
+            if action == Action::Close || bluetooth && action == Action::SearchBluetooth(false) {
+                self.pointer.ignore(touch);
+                (self.view, self.dirty) = (View::Space, Bands::ALL);
+            }
+            return (action != Action::Close).then_some(action);
+        }
+        if self.left.advance(now) | self.right.advance(now) && self.view == View::Space {
+            self.dirty = Bands::ALL;
+        }
+        if let Some(z) = &mut self.zoom {
+            self.pointer.ignore(touch);
+            self.dirty = Bands::ALL;
+            let t = now.saturating_sub(z.since);
+            if t < ZOOM_US {
+                // Accelera: si cade dentro.
+                let t = (t * 1024 / ZOOM_US) as i32;
+                z.circle.r = BODY_R * 16 + (1100 * 16 * (t * t / 1024)) / 1024;
+                return None;
+            }
+            let (at, page) = (z.at, z.page);
+            self.show(View::Running(at));
+            self.settings.open(page, touch);
+            return (page == Page::Bluetooth).then_some(Action::SearchBluetooth(true));
+        }
+        for g in self.pointer.update(touch, false).into_iter().flatten() {
+            match self.view {
+                View::Folder(at) => self.touch_folder(g, at, now),
+                _ => self.touch_space(g, now),
+            }
+        }
+        if let Some(Thumb { side, on: Some(i), since, dragging: false, .. }) = self.thumb
+            && now.saturating_sub(since) >= HOLD_US
+        {
+            self.orbit(side).release(now);
+            self.show(View::Folder(if side == Side::Left { At::World(i) } else { At::App(i) }));
+            // Il dito che ha aperto la cartella non deve toccarne i pulsanti.
+            self.pointer.ignore(touch);
+        }
+        let world = self.left.focus();
+        if world != self.world {
+            self.load_world(world);
+            (self.switched, self.power) = (now, 0);
+            self.dirty = Bands::ALL;
+        } else if self.power < 256 {
+            self.power = (now.saturating_sub(self.switched).min(POWER_US) * 256 / POWER_US) as i32;
+            self.dirty = Bands::ALL;
+        }
+        // Si muove solo il lato che un pollice gira. A destra, cambiando mondo, passa la corrente.
+        for (tear, orbit, pulse) in [(0, &self.left, 0), (1, &self.right, self.power)] {
+            self.tears[tear].follow(orbit.travel(), pulse);
+        }
+        None
+    }
+
+    fn show(&mut self, view: View) {
+        (self.view, self.dirty, self.thumb, self.zoom) = (view, Bands::ALL, None, None);
+    }
+
+    fn orbit(&mut self, side: Side) -> &mut Orbit {
+        match side {
+            Side::Left => &mut self.left,
+            Side::Right => &mut self.right,
+        }
+    }
+
+    fn touch_space(&mut self, g: Gesture, now: u64) {
+        match g {
+            Gesture::Down { x, y } => {
+                let side = match x {
+                    _ if x < CENTER.x + SLOP => Side::Left,
+                    _ if x >= CENTER.right() - SLOP => Side::Right,
+                    _ => return,
+                };
+                let orbit = self.orbit(side);
+                // Un dito su un'orbita che gira la ferma, e basta.
+                let on = if orbit.moving() { None } else { orbit.hit(x, y) };
+                orbit.grab(y, now);
+                self.thumb = Some(Thumb { side, on, from: (x, y), since: now, dragging: false });
+                self.dirty = Bands::ALL;
+            }
+            Gesture::Move { x, y } => {
+                let Some(mut t) = self.thumb else { return };
+                if !t.dragging && (y - t.from.1).abs().max((x - t.from.0).abs()) > SLOP {
+                    // Riparte da qui, così il corpo non salta.
+                    (t.dragging, t.on) = (true, None);
+                    self.orbit(t.side).grab(y, now);
+                }
+                if t.dragging {
+                    self.orbit(t.side).drag(y, now);
+                }
+                self.thumb = Some(t);
+                self.dirty = Bands::ALL;
+            }
+            Gesture::Up => {
+                let Some(t) = self.thumb.take() else { return };
+                self.orbit(t.side).release(now);
+                self.dirty = Bands::ALL;
+                if let Some(i) = t.on {
+                    let chosen = self.orbit(t.side).focus() == i;
+                    self.orbit(t.side).turn_to(i);
+                    match t.side {
+                        // Il primo tocco sceglie il mondo, il secondo ci entra.
+                        Side::Left if chosen => self.launch(At::World(i), now),
+                        Side::Left => {}
+                        Side::Right => self.launch(At::App(i), now),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Avvia l'app, se si può: altrimenti mostra la sua cartella. Di un mondo avvia l'app nel fuoco.
+    fn launch(&mut self, at: At, now: u64) {
+        let Some(&it) = self.get(at) else { return };
+        match it {
+            Shown::App(app) => match app.page() {
+                Some(page) => {
+                    let (side, i) = match at {
+                        At::World(i) => (Side::Left, i),
+                        At::App(i) => (Side::Right, i),
+                    };
+                    let circle = self.orbit(side).body(i).circle;
+                    self.zoom = Some(Zoom { at, page, since: now, side, circle });
+                }
+                None => self.show(View::Folder(at)),
+            },
+            Shown::Suite(..) => self.launch(At::App(self.right.focus()), now),
+        }
+    }
+
+    fn touch_folder(&mut self, g: Gesture, at: At, now: u64) {
+        if self.back.touch(g, &mut self.dirty) {
+            self.show(View::Space);
+        } else if self.start.touch(g, &mut self.dirty) && self.get(at).is_some_and(Shown::ready) {
+            self.show(View::Space);
+            // La cartella di un mondo che non era quello scelto.
+            if let At::World(i) = at
+                && i != self.world
+            {
+                self.left.turn_to(i);
+                self.load_world(i);
+            }
+            self.launch(at, now);
+        }
+    }
+
+    /// Disegna la parte di schermata che cade nella fascia di `p`.
+    pub fn paint(&self, p: &mut Painter) {
+        let lang = self.settings.lang();
+        match self.view {
+            View::Running(_) => return self.settings.paint(p),
+            View::Folder(at) => {
+                if let Some(it) = self.get(at) {
+                    self.paint_folder(p, it, lang);
+                }
+                return;
+            }
+            View::Space => {}
+        }
+        // Il bordo verde è spesso, e metà sta dentro: la fascia è coperta solo se sta tutta più in là.
+        if let Some(z) = self.zoom.filter(|z| p.hidden_by(Circle { r: z.circle.r - ZOOM_PEN, ..z.circle })) {
+            return self.tears[z.side as usize].paint_through(p, z.circle);
+        }
+        p.fill(Rect::new(0, 0, W, H), Color::Screen);
+        let sides = [(&self.left, &self.worlds, Side::Left), (&self.right, &self.apps, Side::Right)];
+        fab::paint(p);
+        for (orbit, _, side) in sides {
+            fab::carriers(p, side, orbit.travel());
+        }
+        for (orbit, bodies, side) in sides {
+            if bodies[orbit.focus()].is_some() {
+                let (x, y) = orbit.point(0, RADIUS);
+                self.tears[side as usize].paint(p, (x >> 4, y >> 4));
+            }
+        }
+        self.paint_center(p, lang);
+        for (orbit, bodies, side) in sides {
+            for (i, it) in bodies.iter().enumerate() {
+                let Some(it) = it else { break };
+                // Oltre i due vicini i corpi sono fuori dallo schermo, ma il loro nome no.
+                if (i as i32 * ONE - orbit.position()).abs() > 5 * ONE / 2 {
+                    continue;
+                }
+                let pressed = self.thumb.is_some_and(|t| t.side == side && t.on == Some(i));
+                let power = if side == Side::Right { self.power } else { 256 };
+                paint_body(p, orbit.body(i), power, it, side, pressed, lang);
+            }
+        }
+        if let Some(z) = &self.zoom {
+            self.tears[z.side as usize].paint_through(p, z.circle);
+            p.ring(z.circle, ZOOM_PEN, tear::GREEN);
+        }
+    }
+
+    fn paint_center(&self, p: &mut Painter, lang: Lang) {
+        let label = |p: &mut Painter, font, at, text: &Line<48>, ink| p.label(font, at, Align::Center, text.chars(), ink, Color::Screen);
+        match self.clock {
+            Some(t) => {
+                let mut line = Line::new();
+                let _ = write!(line, "{:02}:{:02}", t.hour, t.minute);
+                label(p, &CLOCK, CLOCK_AT, &line, Color::Text);
+                let mut line = Line::new();
+                let (weekday, month) = (WEEKDAYS[lang as usize][t.weekday as usize % 7], MONTHS[lang as usize][(t.month as usize + 11) % 12]);
+                let _ = write!(line, "{weekday} {} {month}", t.day);
+                label(p, &SMALL, DATE_AT, &line, Color::Dim);
+            }
+            None => p.label(&TITLE, CLOCK_AT, Align::Center, "Rusty Thing".chars(), Color::Text, Color::Screen),
+        }
+        // Dal mondo all'app: la linea unisce i due corpi nel fuoco.
+        let (world, app) = (self.worlds[self.world].as_ref(), self.apps[self.right.focus()].as_ref());
+        if let Some(world) = world {
+            p.label(&TITLE, WORLD_AT, Align::Center, world.name(lang).chars(), Color::Text, Color::Screen);
+        }
+        if let Some(app) = app {
+            let edge = |o: &Orbit| o.point(0, RADIUS).0 >> 4;
+            let (x0, x1) = (edge(&self.left) + tear::REACH + 8, edge(&self.right) - tear::REACH - 8);
+            p.fill(Rect::new(x0, PIVOT.1 - 1, x1 - x0, 2), Color::Key);
+            let ink = if app.ready() { Color::AccentPressed } else { Color::Dim };
+            p.label(&BODY, APP_AT, Align::Center, app.name(lang).chars(), ink, Color::Screen);
+        }
+        self.paint_state(p, world, app, lang);
+
+        let mut x = W / 2 - if self.gamepad { 40 } else { 16 };
+        p.icon(Icon::Wifi, Rect { x, w: 32, ..RADIO_AT }, self.settings.wifi.summary().map_or_else(|(_, ink)| ink, |_| Color::Dim), Color::Screen);
+        if self.gamepad {
+            x += 48;
+            p.icon(Icon::Gamepad, Rect { x, w: 32, ..RADIO_AT }, Color::Dim, Color::Screen);
+        }
+    }
+
+    /// A che punto è ciò che si guarda: dal vivo se funziona, altrimenti che cosa manca.
+    fn paint_state(&self, p: &mut Painter, world: Option<&Shown>, app: Option<&Shown>, lang: Lang) {
+        if let Some(Shown::Suite(_, m)) = world
+            && let Some(needs) = m.needs_en.filter(|_| lang == Lang::En).or(m.needs)
+        {
+            return p.label(&SMALL, STATE_AT, Align::Center, needs.chars(), Color::Dim, Color::Screen);
+        }
+        let Some(Shown::App(app)) = app else { return };
+        match app.page() {
+            Some(Page::Wifi) => match self.settings.wifi.summary() {
+                Ok(name) => p.label(&SMALL, STATE_AT, Align::Center, lossy(name), Color::Text, Color::Screen),
+                Err((text, ink)) => p.label(&SMALL, STATE_AT, Align::Center, text.get(lang).chars(), ink, Color::Screen),
+            },
+            Some(Page::Bluetooth) => {
+                let text = if self.gamepad { Text::Connected } else { Text::NotConnected };
+                p.label(&SMALL, STATE_AT, Align::Center, text.get(lang).chars(), Color::Dim, Color::Screen);
+            }
+            Some(Page::Main) => {
+                let mut line = Line::<48>::new();
+                let _ = write!(line, "{} {}%", Text::Brightness.get(lang), self.settings.brightness());
+                p.label(&SMALL, STATE_AT, Align::Center, line.chars(), Color::Dim, Color::Screen);
+            }
+            None => {}
+        }
+    }
+
+    fn paint_folder(&self, p: &mut Painter, it: &Shown, lang: Lang) {
+        // Che cosa parte, se è pronto, e chi è.
+        let (folder, files, inside, id, version, what, ready): (_, _, &[Package], _, _, _, _) = match it {
+            Shown::App(a) => {
+                let ready = it.ready();
+                let what = match a.manifest.main {
+                    _ if !ready => Text::NotYet.get(lang),
+                    Main::System(_) => Text::InSystem.get(lang),
+                    Main::File(path) => path,
+                };
+                (a.package.folder, a.package.files, &[], a.manifest.id, Some(a.manifest.version), what, ready)
+            }
+            Shown::Suite(s, m) => {
+                let what = if it.ready() { Text::Suite } else { Text::NotYet };
+                (s.folder, s.files, s.apps, m.id, None, what.get(lang), it.ready())
+            }
+        };
+        p.fill(Rect::new(0, 0, W, SCREEN_H as i32), Color::Screen);
+        self.back.paint_icon(p, Icon::Back, Color::Text, Color::Screen);
+        p.label(&TITLE, Rect::new(96, 16, W - 128, 64), Align::Left, folder.chars(), Color::Text, Color::Screen);
+
+        p.round(CARD, R16, Color::Panel, Color::Screen);
+        let [face, ink, pins] = [Color::Screen, Color::Accent, Color::Dim].map(|i| p.theme().color(i));
+        paint_chip(p, (CARD.x + CARD.w / 2, CARD.y + 80), it.icon(), face, ink, pins);
+        let mut row = Rect::new(CARD.x + 16, CARD.y + 144, CARD.w - 32, 44);
+        p.label(&BODY, row, Align::Center, it.name(lang).chars(), Color::Text, Color::Panel);
+        row = Rect { y: row.bottom(), h: 32, ..row };
+        p.label(&SMALL, row, Align::Center, id.chars(), Color::Dim, Color::Panel);
+        row.y += 32;
+        if let Some(v) = version {
+            p.label(&SMALL, row, Align::Center, Text::Version.get(lang).chars().chain([' ']).chain(v.chars()), Color::Dim, Color::Panel);
+        }
+        p.label(&SMALL, Rect { y: self.start.rect.y - 44, ..row }, Align::Center, what.chars(), Color::Dim, Color::Panel);
+        self.start.paint(p, Text::Open.get(lang), None, Style::Primary, ready, Color::Panel);
+
+        p.round(FILES, R16, Color::Panel, Color::Screen);
+        let mut row = Rect::new(FILES.x + 24, FILES.y + 16, FILES.w - 48, 40);
+        p.label(&SMALL, row, Align::Left, Text::Contents.get(lang).chars(), Color::Dim, Color::Panel);
+        row = Rect { y: row.bottom() + 8, h: FILE_ROW, ..row };
+        let total = inside.len() + files.len();
+        let shown = if total > FILE_ROWS { FILE_ROWS - 1 } else { total };
+        // Prima le cartelle delle app, poi i file.
+        let rows = inside.iter().map(|a| (a.folder, a.bytes())).chain(files.iter().map(|f| (f.path, f.bytes)));
+        for (name, bytes) in rows.take(shown) {
+            p.fill(Rect::new(row.x, row.y, row.w, 1), Color::Line);
+            p.label(&BODY, Rect { w: row.w - 140, ..row }, Align::Left, name.chars(), Color::Text, Color::Panel);
+            let mut size = Line::<16>::new();
+            let _ = match bytes {
+                b @ 0..1000 => write!(size, "{b} B"),
+                b @ 1000..999_500 => write!(size, "{} kB", (b + 500) / 1000),
+                b => write!(size, "{} MB", (b / 1000 + 500) / 1000),
+            };
+            p.label(&SMALL, Rect::new(row.right() - 130, row.y, 130, row.h), Align::Right, size.chars(), Color::Dim, Color::Panel);
+            row.y += FILE_ROW;
+        }
+        if shown < total {
+            p.label(&BODY, row, Align::Left, "…".chars(), Color::Dim, Color::Panel);
+        }
+    }
+}
+
+/// Lato delle icone sui corpi, in sedicesimi di pixel: quello con cui sono disegnate, così restano nitide.
+const ICON: i32 = ICON_SIDE as i32 * 16;
+
+/// Un corpo è un chip, e prende corrente man mano che arriva nel fuoco. Di lato, chi è da costruire è più
+/// spento di chi funziona.
+fn paint_body(p: &mut Painter, body: Body, power: i32, it: &Shown, side: Side, pressed: bool, lang: Lang) {
+    let (c, t) = (body.circle, p.theme());
+    let ink = |from: u16, to: u16| mix(from, to, (body.focus * power / 256 * 15 / 256) as u16);
+    let [screen, key, dim, text, lit] = [Color::Screen, Color::Key, Color::Dim, Color::Text, Color::AccentPressed].map(|i| t.color(i));
+    let rest = if it.ready() { 12 } else { 7 };
+    let (face, icon) = (ink(mix(screen, key, rest), 0), ink(mix(screen, dim, rest), lit));
+    let face = if pressed { mix(face, text, 3) } else { face };
+    let pins = ink(mix(screen, text, rest / 2), mix(screen, text, 12));
+    paint_chip(p, (c.x >> 4, c.y >> 4), it.icon(), face, icon, pins);
+    // Il nome del fuoco sta al centro, grande: qui solo quello degli altri.
+    if body.focus < 64 {
+        let (gap, w) = ((c.r >> 4) + 12, 190);
+        let x = c.x >> 4;
+        let (x, align) = if side == Side::Left { (x + gap, Align::Left) } else { (x - gap - w, Align::Right) };
+        p.label(&SMALL, Rect::new(x, (c.y >> 4) - 16, w, 32), align, it.name(lang).chars(), Color::Dim, Color::Screen);
+    }
+}
+
+/// Un chip visto da sopra, largo due volte [`BODY_R`] coi piedini: è questa la forma di ogni icona.
+fn paint_chip(p: &mut Painter, (x, y): (i32, i32), icon: &[u8], face: u16, ink: u16, pins: u16) {
+    const LEG: i32 = 6;
+    const HALF: i32 = BODY_R - LEG;
+    if !p.touches(Rect::new(x - BODY_R, y - BODY_R, 2 * BODY_R, 2 * BODY_R)) {
+        return;
+    }
+    for k in -3..=3 {
+        let at = k * 10 - 2;
+        p.paint(Rect::new(x - BODY_R, y + at, 2 * BODY_R, 4), pins);
+        p.paint(Rect::new(x + at, y - BODY_R, 4, 2 * BODY_R), pins);
+    }
+    // Gli angoli smussati, di tre pixel in tre righe.
+    for k in 0..3 {
+        p.paint(Rect::new(x - HALF + 3 - k, y - HALF + k, 2 * (HALF - 3 + k), 2 * (HALF - k)), face);
+    }
+    // La luce cade dall'alto: basta a staccarlo dal fondo, senza contorno.
+    p.paint(Rect::new(x - HALF + 3, y - HALF, 2 * HALF - 6, 1), mix(face, ink, 4));
+    p.sprite(icon, ICON_SIDE as i32, (x * 16, y * 16), ICON, &blend(face, ink));
+}
+
+/// Una riga di testo composta sul posto. Ciò che non ci sta si perde.
+struct Line<const N: usize> {
+    text: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> Line<N> {
+    const fn new() -> Self {
+        Self { text: [0; N], len: 0 }
+    }
+
+    fn chars(&self) -> core::str::Chars<'_> {
+        str::from_utf8(&self.text[..self.len]).unwrap_or_default().chars()
+    }
+}
+
+impl<const N: usize> Write for Line<N> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let room = self.text.get_mut(self.len..self.len + s.len()).ok_or(core::fmt::Error)?;
+        room.copy_from_slice(s.as_bytes());
+        self.len += s.len();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::string::String;
+
+    #[test]
+    fn everything_fits() {
+        let mut home = HomeScreen::new(Lang::It, 80);
+        assert_eq!(home.set_items(&SYSTEM), 0, "una scheda non si legge");
+        for i in 0..SYSTEM.len() {
+            home.load_world(i);
+            let world = home.worlds[i].unwrap();
+            let Shown::Suite(suite, m) = world else { panic!() };
+            assert_eq!(home.apps.iter().flatten().count(), suite.apps.len(), "{}", suite.folder);
+            for lang in Lang::ALL {
+                assert!(TITLE.width(world.name(lang).chars()) <= WORLD_AT.w);
+                for app in home.apps.iter().flatten() {
+                    assert_eq!(app.ready(), world.ready(), "{}", app.name(lang));
+                    assert!(BODY.width(app.name(lang).chars()) <= APP_AT.w && SMALL.width(app.name(lang).chars()) <= 190);
+                }
+                assert!(SMALL.width(world.name(lang).chars()) <= 190);
+            }
+            for needs in [m.needs, m.needs_en].into_iter().flatten() {
+                assert!(SMALL.width(needs.chars()) <= STATE_AT.w, "{needs}: {}", SMALL.width(needs.chars()));
+            }
+        }
+        for lang in Lang::ALL {
+            for t in [Text::NotYet, Text::InSystem] {
+                assert!(SMALL.width(t.get(lang).chars()) <= CARD.w - 32, "{t:?} {lang:?}");
+            }
+            let longest = |names: &[&str]| names.iter().map(|n| SMALL.width(n.chars())).max().unwrap();
+            let date = longest(&WEEKDAYS[lang as usize]) + longest(&MONTHS[lang as usize]) + SMALL.width(" 30 ".chars());
+            assert!(date <= DATE_AT.w, "{lang:?}: {date}");
+        }
+        assert!(CLOCK.width("00:00".chars()) <= CLOCK_AT.w && CLOCK.cap <= CLOCK_AT.h);
+    }
+
+    #[test]
+    fn a_line_never_overflows() {
+        let mut l = Line::<8>::new();
+        assert!(write!(l, "{} abc", 12).is_ok());
+        assert!(write!(l, "troppo").is_err());
+        assert_eq!(l.chars().collect::<String>(), "12 abc");
+    }
+}

@@ -1,0 +1,8 @@
+[package]
+name = "rusty-bundle"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Le app come cartelle: che cosa contengono e come si legge la loro scheda (app.toml). no_std, nessuna allocazione."
+
+[dependencies]

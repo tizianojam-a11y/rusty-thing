@@ -40,6 +40,12 @@ strings! {
     Brightness: "Luminosità", "Brightness";
     Language: "Lingua", "Language";
     Wifi: "Wi-Fi", "Wi-Fi";
+    Open: "Apri", "Open";
+    Version: "Versione", "Version";
+    Contents: "Contenuto della cartella", "Folder contents";
+    Suite: "Suite", "Suite";
+    InSystem: "Programma del sistema", "System program";
+    NotYet: "Non si può ancora avviare", "Cannot be started yet";
     Networks: "Reti disponibili", "Available networks";
     NoNetworks: "Nessuna rete trovata", "No networks found";
     Scan: "Cerca reti", "Scan";
@@ -79,6 +85,17 @@ strings! {
     Phone: "Telefono", "Phone";
     Computer: "Computer", "Computer";
 }
+
+/// Per lingua, dal lunedì.
+pub const WEEKDAYS: [[&str; 7]; Lang::ALL.len()] = [
+    ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"],
+    ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+];
+
+pub const MONTHS: [[&str; 12]; Lang::ALL.len()] = [
+    ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"],
+    ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+];
 
 #[cfg(test)]
 mod tests {

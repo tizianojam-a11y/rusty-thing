@@ -1,0 +1,5 @@
+id = rusty.house.climate
+name = Clima
+name.en = Climate
+version = 0.1.0
+main = bin/climate

@@ -1,0 +1,5 @@
+id = rusty.house.lights
+name = Luci
+name.en = Lights
+version = 0.1.0
+main = bin/lights

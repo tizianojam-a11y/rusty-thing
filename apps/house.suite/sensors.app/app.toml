@@ -1,0 +1,5 @@
+id = rusty.house.sensors
+name = Sensori
+name.en = Sensors
+version = 0.1.0
+main = bin/sensors

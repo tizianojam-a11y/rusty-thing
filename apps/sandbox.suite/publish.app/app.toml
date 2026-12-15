@@ -1,0 +1,5 @@
+id = rusty.sandbox.publish
+name = Pubblica
+name.en = Publish
+version = 0.1.0
+main = bin/publish
