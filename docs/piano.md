@@ -62,7 +62,7 @@ Le regole che A3-A6 devono rispettare, e come si verificano, sono in `docs/adr/0
 | Passo | Che cosa | Moduli | Chiuso quando |
 | --- | --- | --- | --- |
 | ⬜ B1 | microSD a 4 bit con DMA. Il controller è lo stesso del chip radio: prima si verifica che convivano | nuovo `fw/sd`, `fw/net` | lettura e scrittura misurate, con il Wi-Fi a piena velocità |
-| ⬜ B2 | File system: **exFAT** e FAT32/FAT16 in lettura e scrittura, schede GPT, MBR o senza tabella; NTFS no ([ADR 0013](adr/0013-microsd-che-cosa-si-legge.md)). Togliere la scheda senza danni | nuovo `rusty-fs` | una cartella scritta dalla scheda si legge sul PC, e viceversa |
+| 🔶 B2 | La lettura c'è e passa le prove sul PC; manca la scrittura, e la scheda vera. File system: **exFAT** e FAT32/FAT16 in lettura e scrittura, schede GPT, MBR o senza tabella; NTFS no ([ADR 0013](adr/0013-microsd-che-cosa-si-legge.md)). Togliere la scheda senza danni | nuovo `rusty-fs` | una cartella scritta dalla scheda si legge sul PC, e viceversa |
 | ⬜ B3 | Installare le app copiando una cartella | `rusty-loader` `rusty-ui` | un'app copiata dal PC compare fra le icone |
 | ⬜ B4 | Sfogliare i file, con le immagini | `rusty-ui` | si apre una foto dalla microSD |
 

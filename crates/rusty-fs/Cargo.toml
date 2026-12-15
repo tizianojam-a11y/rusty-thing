@@ -1,0 +1,14 @@
+[package]
+name = "rusty-fs"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Legge le schede: tabelle GPT e MBR, exFAT, FAT32 e FAT16. Niente memoria dinamica, niente unsafe."
+
+[dependencies]
+
+[dev-dependencies]
+# Scrivono le schede di prova: se sbagliassimo a leggere, non potremmo sbagliare allo stesso modo.
+exfat-fs = "0.1.3"
+fatfs = "0.3.6"
+gpt = "4"

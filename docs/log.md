@@ -8,7 +8,10 @@
 - 👤 Colori, orientamento e specchio li deve giudicare l'utente: le immagini vere non si guardano dal PC.
 - Deciso che cosa si legge sulle microSD, `docs/adr/0013`: exFAT per primo, FAT32 e FAT16, niente NTFS.
 - Lezione: una prova lunga deve parlare mentre gira e fermarsi al primo errore. Nove minuti buttati, e se n'è accorto prima l'utente.
-- Prossimo: driver microSD sullo slot 0, in sola lettura, insieme al Wi-Fi.
+- Nuovo `crates/rusty-fs`: legge GPT, MBR, exFAT, FAT32 e FAT16, senza memoria dinamica e senza `unsafe`. 11 prove sul PC con schede scritte da
+  altre librerie, 4500 schede rovinate a caso senza un panico, e l'inizio di una scheda vera da 8 GB formattata da Windows.
+- Attenzione: `exfat-slim` 0.7.0 scrive male le code di file più lunghe di un cluster. Non va usato come riferimento.
+- Prossimo: driver microSD sullo slot 0 (esp-hal ha già il controller a due slot della radio), in sola lettura, insieme al Wi-Fi. Poi la scrittura.
 
 ## 2026-12-15 (impostazioni: un'app per componente)
 - Audit e sottopiano in `docs/impostazioni.md`: 13 componenti, passi S1-S12, con la camera e la sua anteprima chieste dall'utente.
