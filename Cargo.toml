@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/rusty-hal", "crates/rusty-kernel", "crates/rusty-ppu", "sim"]
-exclude = ["fw/hello"]
+exclude = ["fw/hello", "fw/display", "fw/audit"]
 
 [profile.release]
 debug = true

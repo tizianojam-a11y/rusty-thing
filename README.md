@@ -9,6 +9,8 @@ Documento funzionale: il doc condiviso "Rusty-thing — Documento Funzionale".
 - `crates/rusty-ppu`     PPU software: layer di tile, layer affini (Mode 7), sprite, palette RGB565
 - `sim/`                 rusty-sim: il sistema sul PC, finestra 1024x600 e mouse al posto del touch
 - `fw/hello`             primo firmware: seriale + log, verifica toolchain e scheda (fase 0)
+- `fw/display`           secondo firmware: accende il pannello 1024x600 via MIPI-DSI (fase 1)
+- `fw/audit`             inventario dell'hardware: interroga i componenti via USB (esito in `docs/hardware.md`)
 - `factory/`             dump del firmware di fabbrica (NON committare: in .gitignore)
 - `tools/`               script per setup, dump e flash
 - `docs/`                giorno 1, log delle sessioni, ADR, benchmark

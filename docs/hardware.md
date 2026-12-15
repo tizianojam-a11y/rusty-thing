@@ -1,0 +1,43 @@
+# Inventario dell'hardware
+
+Scheda Guition JC1060P470C_I_W_Y, revisione V3. Audit del 2026-12-15 via USB con `fw/audit`
+(`cd fw\audit; cargo run --release`): ogni componente viene interrogato sul suo bus. Si può rifare quando si vuole.
+
+## Presenti: hanno risposto
+| componente | prova | collegamento |
+| --- | --- | --- |
+| ESP32-P4 v3.2 | esptool | flash 16 MB; 36 °C durante l'audit |
+| PSRAM 32 MB | scritta e riletta tutta, 0 errori per 3 giri | interna al chip |
+| Display JD9165 1024x600 | acceso con `fw/display`, visto dall'utente | MIPI-DSI 2 linee, reset GPIO0, luce GPIO23 |
+| Touch GT911 | id "911", firmware 0x1060, risoluzione dichiarata **1085x600** | I2C 0x5D (risponde anche a 0x14), reset GPIO22, INT GPIO21 |
+| **Camera OV02C10** (2 MP) | id 0x5602 nei registri 300A/300B | I2C 0x36, immagini su MIPI-CSI |
+| Codec audio ES8311 | id 83 11 | I2C 0x18; I2S MCLK 13, BCLK 12, WS 10, DOUT 9, DIN 48 |
+| Orologio, probabile RX8130 | i secondi avanzano (49 -> 51 in 2,1 s); il modello non ha un id | I2C 0x32 |
+| Ethernet IP101 | id 0243:0c54, indirizzo 1, cavo scollegato | MDC 31, MDIO 52, reset 51, RMII 28/29/30/34/35/49/50 |
+| ESP32-C6 (Wi-Fi/BT) | risponde su SDIO, costruttore 0x0092 (Espressif), 2 funzioni | CLK 18, CMD 19, reset GPIO54 (alto = acceso) |
+
+Bus I2C comune: SDA GPIO7, SCL GPIO8. Indirizzi visti: 0x14, 0x18, 0x32, 0x36, 0x5D.
+
+## Non accertati
+| componente | cosa sappiamo | come si verifica |
+| --- | --- | --- |
+| Altoparlante | l'amplificatore è comandato da GPIO11 (firmware di fabbrica); una cassa non si può rilevare via USB | suono di prova e orecchio, o guardare il connettore a 2 poli |
+| Microfono | il firmware di fabbrica lo prevede, sul codec ES8311 | registrare dal codec e guardare il livello |
+| microSD | nessuna scheda ha risposto. La sonda su questo slot non è ancora stata provata con una scheda inserita | ripetere con una microSD inserita |
+| Batteria | GPIO53 legge ~2690 su 4095, non calibrato: non dice se una batteria è collegata | misurare con e senza batteria |
+| RS485 | il firmware di fabbrica usa UART1, TX 26, RX 27 | serve un altro dispositivo RS485 |
+| Immagine della camera | il sensore risponde; nessun fotogramma acquisito | driver MIPI-CSI |
+| Linee dati SDIO del C6 | D0-D3 = 14/15/16/17 (forum); l'audit usa solo CLK e CMD | driver SDIO |
+
+## Da sapere
+- GPIO35 è sia il tasto BOOT sia un pin dei dati Ethernet (TXD1): con l'Ethernet attiva il tasto non si legge.
+- L'ora dell'orologio non è valida (bit VLF a 1, ore "26"): va impostata, e per tenerla a scheda spenta serve la batteria a bottone.
+- Il touch dichiara 1085 punti in orizzontale, il display ne ha 1024: il driver dovrà riscalare o verificare ai bordi.
+- eFuse letti, non scritti: secure boot e cifratura della flash spenti, JTAG libero, chiavi non assegnate.
+
+## Da dove vengono i pin
+Letti nel codice di `factory/factory.bin` (indirizzi dell'app): I2C `bsp_i2c_init` 0x4802c276; I2S `bsp_audio_init`
+0x4802c2dc; amplificatore `bsp_audio_codec_speaker_init` 0x4802c652; Ethernet 0x480690ea; RS485 0x48036cb4;
+microSD 0x4802c4a8 (slot 0 del P4: CLK 43, CMD 44, D0-D3 39-42, alimentata da LDO4).
+Dal forum di Home Assistant (thread 959144): touch 21/22, C6 14-19 e 54, batteria 53. Touch e C6 (CLK, CMD, reset) sono
+confermati dalle risposte; batteria e D0-D3 del C6 no.

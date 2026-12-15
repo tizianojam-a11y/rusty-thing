@@ -1,5 +1,34 @@
 # Log delle sessioni
 
+## 2026-12-15 (mattina, stessa sessione: audit dell'hardware)
+- Nuovo `fw/audit`: interroga via USB tutti i componenti. Presenti: touch GT911, **camera OV02C10**, codec ES8311, orologio,
+  Ethernet IP101, ESP32-C6, 32 MB di PSRAM senza errori. Inventario, pin e fonti in `docs/hardware.md`.
+- Non accertati: altoparlante e microfono (serve una prova audio), microSD (nessuna scheda risponde), batteria.
+- Prossimo: prova audio con l'orecchio dell'utente, touch GT911, PPU sul display vero, PWM della retroilluminazione.
+
+## 2026-12-15 (mattina, stessa sessione: display acceso)
+- Nuovo `fw/display` (rusty-display, fase 1): PSRAM, reset del pannello, bus MIPI-DSI, comandi del JD9165, modo video,
+  retroilluminazione. Usa il driver `esp_hal::mipi_dsi` di esp-hal 1.3.0: nessun registro scritto a mano da noi.
+- Dati del pannello letti dal dump di fabbrica, non inventati (dettaglio in `fw/display/src/jd9165.rs`):
+  tabella di 60 comandi a 0x86e88, 2 linee a 750 Mbps, clock pixel 52 MHz, hsync 24 / hbp 136 / hfp 160,
+  vsync 2 / vbp 21 / vfp 12, RGB565, LDO canale 3 a 2,5 V, reset su GPIO0 attivo basso, retroilluminazione su GPIO23.
+  Combacia voce per voce con il modello "JC1060P470-V2" di ESPHome: la nostra scheda monta il pannello della seconda serie.
+- Per leggere le costanti dal codice di fabbrica: `rustup component add llvm-tools`, poi llvm-objcopy + llvm-objdump sul
+  segmento di codice (file 0x450020, 0x1d7860 byte). `bsp_display_new` è a 0x47ca32, `bsp_display_brightness_init` a 0x47c8e4.
+- Schermo azzurro uniforme dopo qualche secondo: era il **log**, non il video. `esp_log::init_usb!` scrive con gli interrupt
+  disabilitati e, se nessun programma sul PC legge COM3, aspetta fino a 50 ms: più di due quadri da 17 ms. L'interrupt che
+  riarma il DMA video non gira, il DMA si ferma per sempre e il ponte DSI manda il suo colore di riempimento (azzurro).
+  Con la seriale aperta l'immagine c'era, a seriale chiusa spariva. Misurato: DMA fermo a 0x48000000, coda vuota 20.680 letture su 20.680.
+- Correzione in `fw/display/src/main.rs`: attesa della seriale limitata a 2 ms. Verificato a seriale chiusa per 90, 60 e 75 s:
+  il DMA continua. Regola per il kernel: **mai aspettare la seriale con gli interrupt disabilitati**.
+- Errore distinto trovato per strada: avevo dichiarato 52 MHz (valore di fabbrica) ma il clock reale è 240/5 = 48 MHz, e l'host
+  segnalava `dpi_buff_pld_under`. Ora 48 MHz, portico anteriore 96, riga di 1280 pixel = 2500 cicli DSI, 59,06 quadri/s.
+- Attenzione: `underrun=0` nella riga `[video]` non prova nulla, esp-hal maschera di fatto quell'interrupt. Guardare se `sar` avanza.
+- Confermato a occhio dall'utente: barre visibili e quadrato arancione in movimento.
+- Non fatto: lettura dell'ID del pannello (la lettura di esp-hal non ha timeout), PWM della retroilluminazione (ora è fissa al 100%), touch GT911.
+- PSRAM letta dalla seriale: **32 MB**.
+- Prossimo: (Claude) PPU sul display vero al posto dell'immagine di prova, touch GT911, PWM della retroilluminazione.
+
 ## 2026-12-15 (notte, stessa sessione: scheda vista e dump fatto)
 - Scheda vista dal PC sulla USB-C **esterna** (delle due affiancate, quella verso il bordo): è la USB-Serial/JTAG nativa del P4
   (`VID_303A&PID_1001`, COM3, driver usbser di Windows). Nessun ponte CH340/CP210x, al contrario di quanto ipotizzava day1.md.
