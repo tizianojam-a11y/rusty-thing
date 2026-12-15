@@ -1,0 +1,254 @@
+//! Il collegamento SDIO col chip radio: 4 linee a 40 MHz, cornici ESP-Hosted nei due versi.
+//!
+//! Registri della parte "slave" e passi da esp-hosted-mcu v2.13.1, `sdio_reg.h` e `sdio_drv.c`.
+//! Il chip conta per sempre i byte che ha da dare e i buffer che ha liberi; noi teniamo lo stesso
+//! conto da questa parte, e la differenza dice quanto leggere e se si può scrivere.
+
+use aligned::{A4, Aligned};
+use esp_hal::{
+    Async,
+    gpio::Output,
+    sdmmc::Slot,
+};
+use rusty_hosted::frame::{self, Chip, Frames, MAX_FRAME};
+use rusty_rt as rt;
+use sdio::{
+    MmcError,
+    sdio::{CCCR_IO_ABORT, SdioCard},
+};
+
+/// Posto per la lettura più lunga: 20 cornici, la coda di trasmissione del C6.
+const READ_MAX: usize = 20 * MAX_FRAME;
+const BLOCK: usize = 512;
+
+const FUNCTION: u8 = 1;
+/// I dati si leggono e scrivono in modo che finiscano a questo indirizzo.
+const DATA_END: u32 = 0x1F800;
+const TOKENS: u32 = 0x44;
+/// Da qui, in 20 byte: interruzioni richieste (0x50) e lunghezza da leggere (0x60).
+const STATUS: u32 = 0x50;
+const INTERRUPT_CLEAR: u32 = 0xD4;
+const TO_CHIP: u32 = 0x8C;
+const OPEN_DATA_PATH: u8 = 1;
+
+const SLOW_DOWN: u32 = 1 << 7;
+const SPEED_UP: u32 = 1 << 6;
+
+const TOKEN_MASK: u32 = 0xFFF;
+const LENGTH_MASK: u32 = 0xF_FFFF;
+
+#[derive(Debug, Clone, Copy)]
+pub enum Error {
+    Bus(MmcError),
+    /// Il chip non ha risposto in tempo.
+    Timeout,
+    /// Il chip non libera buffer: non accetta altri dati.
+    Full,
+    /// Il chip non è quello atteso, o parla un altro protocollo.
+    Protocol,
+    /// Il comando è stato rifiutato: numero del comando e codice `esp_err_t`.
+    Refused { command: u32, code: i32 },
+}
+
+impl From<MmcError> for Error {
+    fn from(e: MmcError) -> Self {
+        Error::Bus(e)
+    }
+}
+
+/// Le attese del driver SDIO fermano il task, non il core.
+struct Pause;
+
+impl embedded_hal_async::delay::DelayNs for Pause {
+    async fn delay_ns(&mut self, ns: u32) {
+        rt::sleep((ns as u64).div_ceil(1000));
+    }
+}
+
+/// Memoria per le letture e le scritture. Va in RAM interna, allineata alle linee della cache.
+#[repr(C, align(128))]
+pub struct Buffers {
+    read: Aligned<A4, [u8; READ_MAX]>,
+    write: Aligned<A4, [u8; MAX_FRAME]>,
+}
+
+impl Buffers {
+    pub const fn new() -> Self {
+        Self { read: Aligned([0; READ_MAX]), write: Aligned([0; MAX_FRAME]) }
+    }
+}
+
+impl Default for Buffers {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Quanto è passato sul filo, per le misure.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Traffic {
+    pub reads: u32,
+    pub bytes_in: u64,
+    pub writes: u32,
+    pub bytes_out: u64,
+    /// Volte in cui si è aspettato un buffer libero del chip.
+    pub waits: u32,
+}
+
+pub struct Link<'d> {
+    card: SdioCard<Slot<'d, 1, Async>, Pause>,
+    buffers: &'static mut Buffers,
+    /// Buffer del chip usati e byte letti, dall'inizio.
+    sent: u32,
+    received: u32,
+    /// Buffer liberi che il chip ci ha già dichiarato.
+    free: u32,
+    chip: Chip,
+    /// Il chip chiede di non mandare altri dati di rete.
+    pub slow: bool,
+    pub traffic: Traffic,
+}
+
+impl<'d> Link<'d> {
+    /// Riavvia il chip radio e apre il collegamento. `reset` alto = chip acceso.
+    pub fn open(slot: Slot<'d, 1, Async>, reset: &mut Output, buffers: &'static mut Buffers) -> Result<Self, Error> {
+        // I conti partono da zero da entrambe le parti solo se il chip riparte con noi.
+        reset.set_low();
+        rt::sleep(10_000);
+        reset.set_high();
+        let card = SdioCard::new_uninit(slot, Pause);
+        let mut link = Self { card, buffers, sent: 0, received: 0, free: 0, chip: Chip::default(), slow: false, traffic: Traffic::default() };
+        // All'inizio risponde il programma d'avvio del chip, che poi lascia il posto al firmware e
+        // fa cadere il collegamento. Si riprova da capo finché non arriva l'annuncio del firmware:
+        // Espressif aspetta invece un secondo e mezzo fisso.
+        let deadline = rt::now() + 4_000_000;
+        let chip = loop {
+            match link.greet() {
+                Ok(chip) => break chip,
+                Err(e) if rt::now() > deadline => return Err(e),
+                Err(_) => rt::sleep(5_000),
+            }
+        };
+        link.chip = chip;
+        if link.chip.id != Chip::C6 {
+            return Err(Error::Protocol);
+        }
+        let reply = link.chip.reply();
+        link.send_with(|buf| {
+            buf[..reply.len()].copy_from_slice(&reply);
+            reply.len()
+        })?;
+        Ok(link)
+    }
+
+    /// Una prova di apertura: prepara il bus, apre la via dei dati e aspetta l'annuncio.
+    fn greet(&mut self) -> Result<Chip, Error> {
+        (self.sent, self.received, self.free) = (0, 0, 0);
+        rt::block_on(async {
+            // CMD0 non azzera un dispositivo SDIO già collegato: serve il bit RES del CCCR (specifica
+            // SDIO, registro 0x06). Se non c'è nessuno ad ascoltare fallisce, e non importa.
+            let _ = self.card.cmd52_write(0, CCCR_IO_ABORT, 1 << 3).await;
+            self.card.reacquire(40_000_000).await?;
+            self.card.enable_functions(1 << FUNCTION).await?;
+            self.card.enable_interrupts(1 << FUNCTION).await?;
+            self.card.set_block_size(0, BLOCK as u16).await?;
+            self.card.set_block_size(FUNCTION, BLOCK as u16).await?;
+            self.card.cmd52_write(FUNCTION, TO_CHIP, OPEN_DATA_PATH).await
+        })?;
+        // Il firmware appena partito può perdere la richiesta: meglio ripeterla presto.
+        let deadline = rt::now() + 20_000;
+        let mut chip = None;
+        loop {
+            self.receive(|f| chip = chip.or(Chip::announced(&f)))?;
+            match chip {
+                Some(chip) => return Ok(chip),
+                None if !self.wait(deadline) => return Err(Error::Timeout),
+                None => {}
+            }
+        }
+    }
+
+    pub fn chip(&self) -> Chip {
+        self.chip
+    }
+
+    /// Dorme finché il chip ha qualcosa da dire, al più fino a `deadline`. `false` se è scaduto.
+    pub fn wait(&mut self, deadline: u64) -> bool {
+        rt::block_on_until(self.card.wait_for_event(), deadline).is_some()
+    }
+
+    /// Legge tutto ciò che il chip ha pronto e passa le cornici a `each`. Restituisce i byte letti.
+    pub fn receive(&mut self, mut each: impl FnMut(frame::Frame)) -> Result<usize, Error> {
+        let mut status = Aligned::<A4, _>([0u8; 20]);
+        rt::block_on(self.card.cmd53_read_bytes(FUNCTION, true, STATUS, &mut status))?;
+        let word = |at: usize| u32::from_le_bytes([status[at], status[at + 1], status[at + 2], status[at + 3]]);
+        let (pending, length) = (word(0), word(16));
+        if length == u32::MAX {
+            return Err(Error::Bus(MmcError::Io));
+        }
+        if pending != 0 {
+            // Prima di leggere i dati: un pacchetto che arriva nel mezzo richiede di nuovo.
+            let clear = Aligned::<A4, _>(pending.to_le_bytes());
+            rt::block_on(self.card.cmd53_write_bytes(FUNCTION, true, INTERRUPT_CLEAR, &clear))?;
+        }
+        if pending & SLOW_DOWN != 0 {
+            self.slow = true;
+        }
+        if pending & SPEED_UP != 0 {
+            self.slow = false;
+        }
+        // Quanto leggere lo dice il conteggio, non il bit "pacchetto nuovo" (il 23).
+        let len = (length.wrapping_sub(self.received) & LENGTH_MASK) as usize;
+        if len == 0 {
+            return Ok(0);
+        }
+        if len > READ_MAX {
+            return Err(Error::Protocol);
+        }
+        let whole = len.next_multiple_of(BLOCK);
+        let read: &mut Aligned<A4, [u8]> = &mut self.buffers.read;
+        rt::block_on(self.card.cmd53_read::<BLOCK>(FUNCTION, DATA_END - len as u32, &mut read[..whole]))?;
+        self.received = self.received.wrapping_add(len as u32) & LENGTH_MASK;
+        self.traffic.reads += 1;
+        self.traffic.bytes_in += len as u64;
+        for f in Frames::new(&self.buffers.read[..len], self.chip.aligned) {
+            each(f);
+        }
+        Ok(len)
+    }
+
+    /// Spedisce una cornice. `fill` la scrive, intestazione compresa, e ne restituisce la lunghezza; 0 = non spedire.
+    pub fn send_with(&mut self, fill: impl FnOnce(&mut [u8; MAX_FRAME]) -> usize) -> Result<(), Error> {
+        // Si chiede al chip quanti buffer ha solo quando quelli già dichiarati sono finiti.
+        let mut pause = 50;
+        while self.free == 0 {
+            let mut tokens = Aligned::<A4, _>([0u8; 4]);
+            rt::block_on(self.card.cmd53_read_bytes(FUNCTION, true, TOKENS, &mut tokens))?;
+            self.free = (u32::from_le_bytes(*tokens) >> 16).wrapping_sub(self.sent) & TOKEN_MASK;
+            if self.free == 0 {
+                if pause > 20_000 {
+                    return Err(Error::Full);
+                }
+                self.traffic.waits += 1;
+                rt::sleep(pause);
+                pause = pause * 3 / 2;
+            }
+        }
+        let len = fill(&mut self.buffers.write);
+        if len == 0 {
+            return Ok(());
+        }
+        if self.chip.checksum() {
+            frame::seal(&mut self.buffers.write[..len]);
+        }
+        let whole = len.next_multiple_of(BLOCK);
+        // L'indirizzo porta la lunghezza vera: il chip scarta il riempimento.
+        let write: &Aligned<A4, [u8]> = &self.buffers.write;
+        rt::block_on(self.card.cmd53_write::<BLOCK>(FUNCTION, DATA_END - len as u32, &write[..whole]))?;
+        self.sent = self.sent.wrapping_add(1) & TOKEN_MASK;
+        self.free -= 1;
+        self.traffic.writes += 1;
+        self.traffic.bytes_out += len as u64;
+        Ok(())
+    }
+}

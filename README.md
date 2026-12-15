@@ -5,6 +5,7 @@ Documento funzionale: il doc condiviso "Rusty-thing — Documento Funzionale".
 
 ## Struttura
 - `crates/rusty-hal`     tratti HAL (`Display`, `Touch`): li implementano il simulatore e la scheda
+- `crates/rusty-hosted`  il protocollo verso il chip radio ESP32-C6 (Wi-Fi), senza hardware
 - `crates/rusty-kernel`  nucleo del kernel: scheduler, executor async a priorità, canali, coda dei timer
 - `crates/rusty-demo`    le scene di prova (parallasse e Mode 7), le stesse sul simulatore e sulla scheda
 - `crates/rusty-ppu`     PPU software: layer di tile, layer affini (Mode 7), sprite, palette RGB565
@@ -15,6 +16,8 @@ Documento funzionale: il doc condiviso "Rusty-thing — Documento Funzionale".
 - `fw/bsp`               driver della scheda: pannello, touch, luminosità, log USB
 - `fw/rt`                il kernel sul P4: cambio di contesto, timer, avvio dei due core
 - `fw/kernel`            prove e misure del kernel sulla scheda (`--features overflow`: prova della pila finita)
+- `fw/net`               la rete: collegamento SDIO col C6 e Wi-Fi
+- `fw/radio`             prove del Wi-Fi sulla scheda
 - `fw/demo`              la PPU sul pannello vero, su due core, con touch (`--features probe` per le misure)
 - `fw/audio`             prova audio: suona due note e ascolta dal microfono
 - `factory/`             dump del firmware di fabbrica (NON committare: in .gitignore)

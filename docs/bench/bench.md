@@ -32,5 +32,8 @@
 | 2026-12-15 | dopo a79ea4f | demo grafica sul kernel, con due task che occupano tutta la CPU libera | **60 quadri/s in 90 letture su 90** (esclusa la prima, all'avvio); PPU 4,9-5,0 ms parallasse, 5,4-5,6 Mode 7 | 95 s, fw/demo `--features probe` |
 | 2026-12-15 | dopo a79ea4f | regolarità del quadro (tempo tra due consegne) | 16.933-16.934 us in 88 letture su 90, 16.926-16.941 nelle altre 2 (obiettivo: scarto < 500 us) | come sopra |
 | 2026-12-15 | dopo a79ea4f | CPU lasciata libera dalla grafica | 67% del core 0, 71% del core 1 | come sopra, misurata dal kernel task per task; il touch usa il 2,3% |
+| 2026-12-15 | dopo 2a770b1 | chip radio: dal reset al firmware pronto | 627 ms | fw/radio, SDIO 4 bit a 40 MHz, 2 avvii |
+| 2026-12-15 | dopo 2a770b1 | chip radio: accensione della radio Wi-Fi | 290 ms | come sopra |
+| 2026-12-15 | dopo 2a770b1 | ricerca delle reti Wi-Fi | 2,43 s, 4-5 reti | 6 ricerche, valori predefiniti di ESP-IDF (tutti i canali) |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

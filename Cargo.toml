@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rusty-hal", "crates/rusty-demo", "crates/rusty-kernel", "crates/rusty-ppu", "sim"]
+members = ["crates/rusty-hal", "crates/rusty-hosted", "crates/rusty-demo", "crates/rusty-kernel", "crates/rusty-ppu", "sim"]
 exclude = ["fw"]
 
 [profile.release]

@@ -364,6 +364,10 @@ name = "rusty-hal"
 version = "0.0.1"
 
 [[package]]
+name = "rusty-hosted"
+version = "0.0.1"
+
+[[package]]
 name = "rusty-kernel"
 version = "0.0.1"
 dependencies = [

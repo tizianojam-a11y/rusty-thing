@@ -15,7 +15,7 @@ Scheda Guition JC1060P470C_I_W_Y, revisione V3. Audit del 2026-12-15 via USB con
 | Microfono | livello fermo a 13 a stanza vuota, salti fino a 780 con l'utente nella stanza (`fw/audio`); qualità non valutata | ingresso analogico del codec ES8311 |
 | Orologio, probabile RX8130 | i secondi avanzano (49 -> 51 in 2,1 s); il modello non ha un id | I2C 0x32 |
 | Ethernet IP101 | id 0243:0c54, indirizzo 1, cavo scollegato | MDC 31, MDIO 52, reset 51, RMII 28/29/30/34/35/49/50 |
-| ESP32-C6 (Wi-Fi/BT) | risponde su SDIO, costruttore 0x0092 (Espressif), 2 funzioni | CLK 18, CMD 19, reset GPIO54 (alto = acceso) |
+| ESP32-C6 (Wi-Fi/BT) | firmware ESP-Hosted 2.3.2; collegato in SDIO a 4 bit e 40 MHz, trova le reti Wi-Fi | CLK 18, CMD 19, D0-D3 14-17, reset GPIO54 (alto = acceso) |
 
 Bus I2C comune: SDA GPIO7, SCL GPIO8. Indirizzi visti: 0x14, 0x18, 0x32, 0x36, 0x5D.
 
@@ -27,7 +27,6 @@ Bus I2C comune: SDA GPIO7, SCL GPIO8. Indirizzi visti: 0x14, 0x18, 0x32, 0x36, 0
 | Batteria | GPIO53 legge ~2690 su 4095, non calibrato: non dice se una batteria è collegata | misurare con e senza batteria |
 | RS485 | il firmware di fabbrica usa UART1, TX 26, RX 27 | serve un altro dispositivo RS485 |
 | Immagine della camera | il sensore risponde; nessun fotogramma acquisito | driver MIPI-CSI |
-| Linee dati SDIO del C6 | D0-D3 = 14/15/16/17 (forum); l'audit usa solo CLK e CMD | driver SDIO |
 
 ## Da sapere
 - GPIO35 è sia il tasto BOOT sia un pin dei dati Ethernet (TXD1): con l'Ethernet attiva il tasto non si legge.
@@ -40,7 +39,7 @@ Letti nel codice di `factory/factory.bin` (indirizzi dell'app): I2C `bsp_i2c_ini
 0x4802c2dc; amplificatore `bsp_audio_codec_speaker_init` 0x4802c652; Ethernet 0x480690ea; RS485 0x48036cb4;
 microSD 0x4802c4a8 (slot 0 del P4: CLK 43, CMD 44, D0-D3 39-42, alimentata da LDO4).
 Dal forum di Home Assistant (thread 959144): touch 21/22, C6 14-19 e 54, batteria 53. Touch e C6 (CLK, CMD, reset) sono
-confermati dalle risposte; batteria e D0-D3 del C6 no.
+confermati dalle risposte, D0-D3 del C6 dal collegamento a 4 bit; la batteria no.
 
 ## CPU: cosa abbiamo scoperto usandola
 

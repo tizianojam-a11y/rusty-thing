@@ -1,5 +1,12 @@
 # Log delle sessioni
 
+## 2026-12-15 (Wi-Fi: il chip radio risponde)
+- Agenda decisa con l'utente: prima il Wi-Fi, poi impostazioni, Bluetooth, audio. Priorità ribadita: efficienza e prestazioni.
+- Il C6 ha già il firmware ESP-Hosted 2.3.2. Collegato via SDIO (`fw/net`), accende la radio e **trova le reti** (`fw/radio`).
+  Scelte, alternative e trappole in `docs/adr/0005-wifi-attraverso-il-c6.md`.
+- Nei log non si scrivono nomi e indirizzi delle reti vicine, né password.
+- Prossimo: entrare in una rete e prendere un indirizzo IP. La password la scrive l'utente sulla tastiera a schermo.
+
 ## 2026-12-15 (kernel su due core)
 - Kernel preemptive su entrambi i core (`crates/rusty-kernel/src/sched.rs`, `fw/rt`), provato da `fw/kernel`. Cambio di contesto 1,6 us.
   La demo grafica ci gira sopra a 60 quadri/s anche con la CPU satura. Scelte e limiti in `docs/adr/0004-kernel-su-due-core.md`.

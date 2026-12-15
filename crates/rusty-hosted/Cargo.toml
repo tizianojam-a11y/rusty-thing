@@ -1,0 +1,8 @@
+[package]
+name = "rusty-hosted"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Il protocollo ESP-Hosted verso il chip radio ESP32-C6: messaggi e cornici, senza hardware."
+
+[dependencies]
