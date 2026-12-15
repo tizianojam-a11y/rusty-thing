@@ -131,9 +131,14 @@ fn globe(p: P) -> bool {
     edge.min(meridian).min(segment(p, (4.5, 16.0), (27.5, 16.0))) < PEN - 0.15
 }
 
+/// La runa: un'asta e due punte a destra, in un tratto solo.
+fn bluetooth(p: P) -> bool {
+    polyline(p, &[(9.5, 10.2), (22.0, 21.8), (16.0, 27.5), (16.0, 4.5), (22.0, 10.2), (9.5, 21.8)]) < PEN
+}
+
 /// Nell'ordine di `rusty_ui::Icon`.
 pub fn all() -> Vec<Image> {
-    let shapes: [fn(P) -> bool; 14] = [lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe];
+    let shapes: [fn(P) -> bool; 15] = [lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe, bluetooth];
     shapes
         .iter()
         .map(|shape| {

@@ -3,7 +3,7 @@
 //! Quattro task, che dormono finché non c'è qualcosa da fare:
 //! - "schermo" (core 0) e "aiuto" (core 1) ricompongono solo le fasce cambiate, al ritmo del pannello;
 //! - "touch" legge il dito quando il chip lo chiama;
-//! - "rete" (core 1) tiene il Wi-Fi: con lo schermo si parlano per comandi e stato, senza aspettarsi.
+//! - "rete" (core 1) tiene il Wi-Fi e cerca i dispositivi Bluetooth: con lo schermo si parlano per comandi e stato, senza aspettarsi.
 
 #![no_std]
 #![no_main]
@@ -23,7 +23,10 @@ use log::info;
 use rusty_bsp::{backlight::Backlight, gt911::Gt911, panel, usb_log};
 use rusty_gfx::{self as gfx, Lane, LaneMemory};
 use rusty_hal::{Display, Touch, TouchState};
-use rusty_hosted::wifi::Security;
+use rusty_hosted::{
+    hci::{Class, State},
+    wifi::Security,
+};
 use rusty_net::{
     ip,
     service::{self, Command, Credentials, Phase, Storage},
@@ -32,9 +35,10 @@ use rusty_rt::{self as rt, Stack, Task};
 use rusty_time::DateTime;
 use rusty_ui::{
     Buffers, Painter,
+    bluetooth::{Device, MAX_DEVICES},
     settings::{self, SettingsScreen},
     splash::Splash,
-    strings::Lang,
+    strings::{Lang, Text},
     theme::DARK,
     wifi::{Action, Failure, MAX_NETWORKS, Network, Status},
 };
@@ -85,7 +89,7 @@ fn touch_task(mut touch: Gt911, screen: Task) -> ! {
     }
 }
 
-/// Un dito finto: apre e chiude il Wi-Fi, trascina la luminosità da un capo all'altro, cambia lingua,
+/// Un dito finto: apre e chiude il Wi-Fi e il Bluetooth, trascina la luminosità da un capo all'altro, cambia lingua,
 /// e alla fine rimette i valori che c'erano.
 #[cfg(feature = "touch-test")]
 fn robot(screen: Task) -> ! {
@@ -110,18 +114,24 @@ fn robot(screen: Task) -> ! {
     info!("robot: luminosità {}, lingua {}", before.brightness, before.language);
     tap(200, 144);
     tap(48, 48);
+    tap(200, 256);
+    rt::sleep(15_000_000);
+    let near = service::nearby();
+    info!("robot: bluetooth {:?}, dispositivi {}, con nome {}", near.state, near.devices.len(), near.devices.iter().filter(|d| !d.name().is_empty()).count());
+    tap(48, 48);
+    info!("robot: chiusa la pagina, bluetooth {:?}", service::nearby().state);
     for x in (360..880).chain((360..880).rev()).step_by(4) {
-        put(Some((x, 256)));
+        put(Some((x, 368)));
     }
     put(None);
     rt::sleep(1_000_000);
     info!("robot: in fondo a sinistra la luminosità è {}", memory::current().brightness);
-    tap(676, 368);
+    tap(676, 480);
     info!("robot: dopo \"English\" la lingua è {}", memory::current().language);
-    tap(460, 368);
+    tap(460, 480);
     info!("robot: dopo \"Italiano\" la lingua è {}", memory::current().language);
     for x in 372..=860 {
-        put(Some((x, 256)));
+        put(Some((x, 368)));
         rt::sleep(20_000);
         if memory::current().brightness >= before.brightness {
             break;
@@ -199,14 +209,39 @@ fn refresh(screen: &mut SettingsScreen) {
     });
 }
 
+/// Porta nella schermata i dispositivi Bluetooth vicini.
+fn refresh_nearby(screen: &mut SettingsScreen) {
+    let near = service::nearby();
+    // Che cosa c'è intorno, senza nomi né indirizzi: quelli non vanno nel log.
+    let known = |c: Class| near.devices.iter().filter(|d| d.class == c).count();
+    info!("bluetooth: {:?}, dispositivi {}, gamepad {}, tastiere e mouse {}", near.state, near.devices.len(), known(Class::Gamepad), known(Class::Keyboard) + known(Class::Mouse) + known(Class::Input));
+    let mut list = [Device { name: &[], kind: None, signal: 0 }; MAX_DEVICES];
+    for (to, d) in list.iter_mut().zip(&near.devices) {
+        let kind = match d.class {
+            Class::Unknown => None,
+            Class::Keyboard => Some(Text::Keyboard),
+            Class::Mouse => Some(Text::Mouse),
+            Class::Gamepad => Some(Text::Gamepad),
+            Class::Input => Some(Text::InputDevice),
+            Class::Audio => Some(Text::Audio),
+            Class::Watch => Some(Text::Watch),
+            Class::Phone => Some(Text::Phone),
+            Class::Computer => Some(Text::Computer),
+        };
+        *to = Device { name: d.name(), kind, signal: d.signal };
+    }
+    screen.bluetooth.set_devices(&list[..near.devices.len().min(MAX_DEVICES)], near.state == State::Broken);
+}
+
 /// Esegue ciò che l'utente ha chiesto. La luce segue da sola la schermata, a ogni quadro.
 fn obey(action: settings::Action) {
     let action = match action {
         settings::Action::Brightness(b) => return memory::change(|s| s.brightness = b),
         settings::Action::Language(l) => return memory::change(|s| s.language = (l == Lang::En) as u8),
+        settings::Action::SearchBluetooth(on) => return send(Some(Command::SearchBluetooth(on))),
         settings::Action::Wifi(action) => action,
     };
-    let command = match action {
+    send(match action {
         Action::Close => return,
         Action::Rescan => Some(Command::Scan),
         Action::Connect { name, password } => Credentials::new(name, password).map(Command::Join),
@@ -215,7 +250,10 @@ fn obey(action: settings::Action) {
             memory::change(|s| s.network = None);
             Some(Command::Leave)
         }
-    };
+    });
+}
+
+fn send(command: Option<Command>) {
     if !command.is_some_and(service::command) {
         log::warn!("comando alla rete non accettato");
     }
@@ -281,7 +319,7 @@ fn main() -> ! {
 
     #[cfg(feature = "touch-test")]
     {
-        static ROBOT: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
+        static ROBOT: ConstStaticCell<Stack<6144>> = ConstStaticCell::new(Stack::new());
         let screen = Task::current();
         rt::spawn("robot", PRIO_TOUCH, Cpu::AppCpu, ROBOT.take(), move || robot(screen));
     }
@@ -291,6 +329,7 @@ fn main() -> ! {
     screen.set(if settings.language == 1 { Lang::En } else { Lang::It }, settings.brightness);
     let mut buffers = Buffers::<{ panel::BUFFERS }>::new();
     let mut seen = None;
+    let mut heard = service::nearby_revision();
     let mut report = Report::default();
     let mut answered = 0;
     // L'apertura non fa aspettare nessuno: radio, rete e impostazioni lavorano intanto. Un tocco la salta.
@@ -317,6 +356,10 @@ fn main() -> ! {
         let revision = service::view(|v| v.revision);
         if seen.replace(revision) != Some(revision) {
             refresh(screen);
+        }
+        let revision = service::nearby_revision();
+        if core::mem::replace(&mut heard, revision) != revision {
+            refresh_nearby(screen);
         }
         let (fingers, at) = critical_section::with(|cs| FINGERS.borrow(cs).get());
         if let Some(action) = screen.handle(&fingers, rt::now()) {

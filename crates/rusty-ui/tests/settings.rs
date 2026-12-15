@@ -3,8 +3,9 @@
 use rusty_hal::{SCREEN_H, SCREEN_W, TouchPoint, TouchState};
 use rusty_ui::{
     BAND, Buffers, Painter,
+    bluetooth::Device,
     settings::{Action, MIN_BRIGHTNESS, SettingsScreen},
-    strings::Lang,
+    strings::{Lang, Text},
     theme::DARK,
     wifi::{self, Network, Status},
 };
@@ -19,9 +20,10 @@ fn finger(x: i32, y: i32) -> TouchState {
 const NOBODY: TouchState = TouchState { points: [TouchPoint { id: 0, x: 0, y: 0 }; rusty_hal::MAX_TOUCHES], count: 0 };
 const OPEN_WIFI: (i32, i32) = (200, 144);
 const BACK: (i32, i32) = (48, 48);
-const LIGHT_Y: i32 = 256;
-const ITALIAN: (i32, i32) = (460, 368);
-const ENGLISH: (i32, i32) = (676, 368);
+const OPEN_BLUETOOTH: (i32, i32) = (200, 256);
+const LIGHT_Y: i32 = 368;
+const ITALIAN: (i32, i32) = (460, 480);
+const ENGLISH: (i32, i32) = (676, 480);
 
 struct Rig {
     s: SettingsScreen,
@@ -155,9 +157,18 @@ fn dirty_bands_never_miss_a_pixel_across_pages() {
                 1 => r.s.wifi.set_status(Status::Connecting),
                 2 => r.s.wifi.set_status(Status::Connected { ip: [10, 0, 0, rng.below(256) as u8] }),
                 3 => r.s.wifi.set_status(Status::Failed { reason: wifi::Failure::NoAnswer }),
+                4..8 => {
+                    let pool = [(&b"Tastiera"[..], Some(Text::Keyboard)), (b"", None), (b"Orologio con un nome lunghiss", None), (b"", Some(Text::Watch))];
+                    let mut list = Vec::new();
+                    for _ in 0..rng.below(20) {
+                        let (name, kind) = pool[rng.below(4) as usize];
+                        list.push(Device { name, kind, signal: -40 - rng.below(50) as i8 });
+                    }
+                    r.s.bluetooth.set_devices(&list, rng.below(8) == 0);
+                }
                 _ => {}
             }
-            let spots = [OPEN_WIFI, BACK, BACK, (500, LIGHT_Y), ITALIAN, ENGLISH, (600, 120)];
+            let spots = [OPEN_WIFI, OPEN_BLUETOOTH, (500, 300), BACK, BACK, (500, LIGHT_Y), ITALIAN, ENGLISH, (600, 120)];
             at = match at {
                 Some(_) if rng.below(4) == 0 => None,
                 Some((x, y)) => Some(((x + rng.below(41) as i32 - 20).clamp(0, 1023), y)),
@@ -186,4 +197,31 @@ fn the_finger_that_skips_the_opening_presses_nothing() {
     r.s.enter(&finger(ENGLISH.0, ENGLISH.1));
     assert_eq!(r.step(finger(ENGLISH.0, ENGLISH.1)).or(r.step(NOBODY)), None);
     assert!(r.tap(ENGLISH).is_some());
+}
+
+#[test]
+fn bluetooth_searches_only_while_its_page_is_open() {
+    let mut r = Rig::new();
+    let home = r.pixels();
+    assert_eq!(r.tap(OPEN_BLUETOOTH).as_deref(), Some("SearchBluetooth(true)"));
+    let device = |name, kind, signal| Device { name, kind, signal };
+    let some = [device(b"K780", Some(Text::Keyboard), -50), device(b"", None, -60), device(b"", Some(Text::Watch), -70)];
+    let empty = r.pixels();
+    r.s.bluetooth.set_devices(&some, false);
+    assert!(empty != r.pixels());
+    r.s.take_dirty();
+    // Le stesse notizie non costano nulla; un segnale che cambia costa una riga.
+    r.s.bluetooth.set_devices(&some, false);
+    assert!(r.s.take_dirty().is_empty());
+    r.s.bluetooth.set_devices(&[device(b"K780", Some(Text::Keyboard), -90), some[1], some[2]], false);
+    assert!((1..=10).contains(&r.s.take_dirty().len()));
+    // Toccare una riga non fa niente, per ora.
+    assert_eq!(r.tap((600, 120)), None);
+    assert_eq!(r.tap(BACK).as_deref(), Some("SearchBluetooth(false)"));
+    assert!(home == r.pixels());
+    // Se la radio non risponde si può riprovare.
+    r.tap(OPEN_BLUETOOTH);
+    assert_eq!(r.tap((200, 544)), None);
+    r.s.bluetooth.set_devices(&[], true);
+    assert_eq!(r.tap((200, 544)).as_deref(), Some("SearchBluetooth(true)"));
 }

@@ -1,10 +1,11 @@
-//! Il Wi-Fi: accendere la radio, cercare le reti, entrare in una.
+//! Il Wi-Fi: accendere la radio, cercare le reti, entrare in una. Dallo stesso filo passa il Bluetooth.
 
 use crate::link::{Error, Link, Wire};
 use esp_hal::gpio::Output;
 use heapless::Deque;
 use rusty_hosted::{
     frame::{self, Assembler, kind},
+    hci::Scanner,
     pb::Writer,
     wifi::{self, ANSWER, Event, Network, command},
 };
@@ -20,17 +21,21 @@ pub struct Wifi<'d> {
     uid: u32,
     /// Eventi ancora da leggere.
     events: Deque<Event, 8>,
+    /// La ricerca dei dispositivi Bluetooth. Sta qui perché le sue risposte arrivano anche in mezzo a
+    /// quelle del Wi-Fi.
+    pub bluetooth: &'static mut Scanner,
 }
 
 impl<'d> Wifi<'d> {
-    pub fn new(link: Link<'d>, assembler: &'static mut Assembler) -> Self {
-        Self { link, assembler, uid: 0, events: Deque::new() }
+    pub fn new(link: Link<'d>, assembler: &'static mut Assembler, bluetooth: &'static mut Scanner) -> Self {
+        Self { link, assembler, uid: 0, events: Deque::new(), bluetooth }
     }
 
     /// Riavvia il chip e accende la radio come stazione.
     pub fn restart(&mut self, reset: &mut Output) -> Result<(), Error> {
         self.assembler.clear();
         self.events.clear();
+        self.bluetooth.restarted();
         self.link.restart(reset)?;
         self.call(command::INIT, INIT_TIME, wifi::init, |_| ())?;
         // Reti e password le tiene il P4: il chip non deve consumare la sua flash.
@@ -105,6 +110,12 @@ impl<'d> Wifi<'d> {
         self.call(command::DISCONNECT, ANSWER_TIME, |_| (), |_| ())
     }
 
+    /// Spedisce il prossimo comando Bluetooth, se c'è.
+    pub fn advance_bluetooth(&mut self) -> Result<(), Error> {
+        let Self { link, bluetooth, .. } = self;
+        link.send_with(|buf| bluetooth.next(buf, rt::now()))
+    }
+
     /// Dà un comando e aspetta la risposta, che `read` interpreta. I pacchetti di rete che arrivano
     /// intanto si perdono: sono pochi millisecondi, e chi li ha spediti li ripete.
     fn call<R>(&mut self, id: u32, time: u64, body: impl FnOnce(&mut Writer), read: impl FnOnce(&[u8]) -> R) -> Result<R, Error> {
@@ -151,9 +162,10 @@ impl<'d> Wifi<'d> {
     }
 
     fn dispatch(&mut self, mut packet: impl FnMut(&mut Wire<'d>, &[u8]), mut answer: impl FnMut(frame::Message)) -> Result<usize, Error> {
-        let Self { link, assembler, events, .. } = self;
+        let Self { link, assembler, events, bluetooth, .. } = self;
         link.receive(|wire, f| match f.kind {
             kind::STATION => packet(wire, f.payload),
+            kind::BLUETOOTH => bluetooth.arrived(f.payload, rt::now()),
             kind::COMMANDS => match assembler.push(&f) {
                 Some(frame::Message { id, body: Some(body), .. }) if id > 768 => {
                     // In coda restano i più recenti: il vecchio stato non interessa.

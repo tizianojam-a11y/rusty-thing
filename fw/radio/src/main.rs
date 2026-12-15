@@ -55,12 +55,27 @@ fn main() -> ! {
         service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage, |_, _| ())
     });
 
+    // Il Bluetooth, per mezzo minuto insieme alle prove del Wi-Fi. Niente nomi né indirizzi nel log.
+    service::command(Command::SearchBluetooth(true));
+    let mut heard = 0;
     let mut seen = u32::MAX;
     let mut scans = 0;
     let t = rt::now();
+    let mut searching = true;
     let mut asked = false;
     loop {
         rt::sleep(50_000);
+        if heard != service::nearby_revision() {
+            heard = service::nearby_revision();
+            let n = service::nearby();
+            let count = |f: fn(&rusty_hosted::hci::Device) -> bool| n.devices.iter().filter(|d| f(d)).count();
+            let (named, kinds) = (count(|d| !d.name().is_empty()), count(|d| d.class != Default::default()));
+            let best = n.devices.iter().map(|d| d.signal).max();
+            info!("{} ms: bluetooth {:?}, dispositivi {}, con nome {named}, riconosciuti {kinds}, segnale migliore {best:?}", (rt::now() - t) / 1000, n.state, n.devices.len());
+        }
+        if rt::now() - t > 30_000_000 && core::mem::take(&mut searching) {
+            service::command(Command::SearchBluetooth(false));
+        }
         let revision = service::view(|v| v.revision);
         if revision == seen {
             continue;

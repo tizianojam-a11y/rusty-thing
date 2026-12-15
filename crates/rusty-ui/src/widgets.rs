@@ -420,6 +420,25 @@ impl Slider {
     }
 }
 
+/// Tacche accese per un segnale in dBm, da 1 a 4.
+pub fn bars(signal: i8) -> i32 {
+    match signal {
+        -55.. => 4,
+        -67.. => 3,
+        -78.. => 2,
+        _ => 1,
+    }
+}
+
+/// Le tacche all'inizio di una riga di elenco, centrate in altezza.
+pub fn paint_bars(p: &mut Painter, row: Rect, lit: i32) {
+    for k in 0..4 {
+        let h = 8 + 6 * k;
+        let color = if k < lit { Color::Text } else { Color::Key };
+        p.fill(Rect::new(row.x + 18 + 8 * k, row.y + row.h / 2 + 13 - h, 5, h), color);
+    }
+}
+
 /// Interruttore acceso/spento, 72×40 px. Tutto `rect` si può toccare.
 pub struct Toggle {
     pub rect: Rect,

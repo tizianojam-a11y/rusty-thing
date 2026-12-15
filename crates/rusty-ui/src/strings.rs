@@ -60,6 +60,21 @@ strings! {
     MinLength: "Almeno 8 caratteri", "At least 8 characters";
     Connect: "Connetti", "Connect";
     Space: "spazio", "space";
+    Bluetooth: "Bluetooth", "Bluetooth";
+    Nearby: "Dispositivi vicini", "Nearby devices";
+    Devices: "Dispositivi", "Devices";
+    Nameless: "Senza nome", "Unnamed";
+    SearchOnly: "Per ora si può solo cercare", "Search only, for now";
+    Retry: "Riprova", "Retry";
+    RadioSilent: "Il Bluetooth non risponde", "Bluetooth not responding";
+    Keyboard: "Tastiera", "Keyboard";
+    Mouse: "Mouse", "Mouse";
+    Gamepad: "Gamepad", "Gamepad";
+    InputDevice: "Tastiera o mouse", "Keyboard or mouse";
+    Audio: "Audio", "Audio";
+    Watch: "Orologio", "Watch";
+    Phone: "Telefono", "Phone";
+    Computer: "Computer", "Computer";
 }
 
 #[cfg(test)]

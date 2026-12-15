@@ -1,9 +1,10 @@
-//! Le impostazioni: la pagina da cui si parte, e il Wi-Fi che si apre da lì.
+//! Le impostazioni: la pagina da cui si parte, e il Wi-Fi e il Bluetooth che si aprono da lì.
 //!
 //! Come [`WifiScreen`] non conosce l'hardware: dice cosa ha scelto l'utente con [`Action`].
 
 use crate::{
     Align, Bands, Icon, Painter, R16, Rect,
+    bluetooth::{self, BluetoothScreen},
     font::{BODY, SMALL, TITLE, lossy},
     input::{Gesture, Pointer},
     strings::{Lang, Text},
@@ -16,6 +17,8 @@ use rusty_hal::{SCREEN_H, SCREEN_W, TouchState};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action<'a> {
     Wifi(wifi::Action<'a>),
+    /// Comincia o smette di cercare i dispositivi vicini: si cerca solo a pagina aperta.
+    SearchBluetooth(bool),
     /// In percentuale, da [`MIN_BRIGHTNESS`] a 100. Arriva a ogni passo del dito.
     Brightness(u8),
     Language(Lang),
@@ -28,6 +31,7 @@ pub const MIN_BRIGHTNESS: u8 = 5;
 enum View {
     Home,
     Wifi,
+    Bluetooth,
 }
 
 const W: i32 = SCREEN_W as i32;
@@ -38,8 +42,9 @@ const fn card(i: i32) -> Rect {
 }
 
 const WIFI: Rect = card(0);
-const LIGHT: Rect = card(1);
-const LANGUAGE: Rect = card(2);
+const BLUETOOTH: Rect = card(1);
+const LIGHT: Rect = card(2);
+const LANGUAGE: Rect = card(3);
 /// Dove finiscono i nomi delle voci e cominciano i comandi.
 const CONTROLS: i32 = 360;
 const PERCENT: Rect = Rect::new(LIGHT.right() - 120, LIGHT.y, 96, LIGHT.h);
@@ -51,7 +56,9 @@ pub struct SettingsScreen {
     pointer: Pointer,
     /// Il Wi-Fi riceve le notizie della rete anche quando non si vede.
     pub wifi: WifiScreen,
+    pub bluetooth: BluetoothScreen,
     open_wifi: Button,
+    open_bluetooth: Button,
     /// Parte da zero: la luminosità è [`MIN_BRIGHTNESS`] più questo.
     light: Slider,
     languages: [Button; Lang::ALL.len()],
@@ -69,7 +76,9 @@ impl SettingsScreen {
             dirty: Bands::ALL,
             pointer: Pointer::new(),
             wifi: WifiScreen::new(lang),
+            bluetooth: BluetoothScreen::new(lang),
             open_wifi: Button::new(WIFI),
+            open_bluetooth: Button::new(BLUETOOTH),
             light: Slider::new(light, 0, (100 - MIN_BRIGHTNESS) as i32),
             languages: [language(0), language(1)],
         };
@@ -86,6 +95,7 @@ impl SettingsScreen {
     fn set_lang(&mut self, lang: Lang) {
         self.lang = lang;
         self.wifi.set_lang(lang);
+        self.bluetooth.set_lang(lang);
         self.dirty = Bands::ALL;
     }
 
@@ -100,10 +110,11 @@ impl SettingsScreen {
 
     /// Le fasce cambiate dall'ultima chiamata, da passare a [`crate::Buffers::plan`].
     pub fn take_dirty(&mut self) -> Bands {
-        let wifi = self.wifi.take_dirty();
+        let (wifi, bluetooth) = (self.wifi.take_dirty(), self.bluetooth.take_dirty());
         let mut dirty = self.dirty.take();
         match self.view {
             View::Wifi => dirty.add(wifi),
+            View::Bluetooth => dirty.add(bluetooth),
             // Qualunque novità della rete, qui, è una riga sola.
             View::Home if !wifi.is_empty() => dirty.mark(WIFI),
             View::Home => {}
@@ -113,7 +124,11 @@ impl SettingsScreen {
 
     /// Qualcosa si muove da solo: `handle` va chiamata a ogni quadro anche se il touch tace.
     pub fn animating(&self) -> bool {
-        self.view == View::Wifi && self.wifi.animating()
+        match self.view {
+            View::Home => false,
+            View::Wifi => self.wifi.animating(),
+            View::Bluetooth => self.bluetooth.animating(),
+        }
     }
 
     /// Si arriva da un'altra schermata: le dita già appoggiate non contano finché non si staccano.
@@ -124,24 +139,38 @@ impl SettingsScreen {
 
     /// Un passo: lo stato del touch e l'istante in microsecondi. Restituisce al massimo un'azione.
     pub fn handle(&mut self, touch: &TouchState, now: u64) -> Option<Action<'_>> {
-        if self.view == View::Wifi {
-            return match self.wifi.handle(touch, now)? {
-                wifi::Action::Close => {
-                    self.pointer.ignore(touch);
-                    self.view = View::Home;
-                    self.dirty = Bands::ALL;
-                    None
-                }
-                other => Some(Action::Wifi(other)),
-            };
+        match self.view {
+            View::Home => {}
+            View::Wifi => {
+                return match self.wifi.handle(touch, now)? {
+                    wifi::Action::Close => {
+                        self.pointer.ignore(touch);
+                        (self.view, self.dirty) = (View::Home, Bands::ALL);
+                        None
+                    }
+                    other => Some(Action::Wifi(other)),
+                };
+            }
+            View::Bluetooth => {
+                return Some(Action::SearchBluetooth(match self.bluetooth.handle(touch, now)? {
+                    bluetooth::Action::Search(on) => on,
+                    bluetooth::Action::Close => {
+                        self.view = View::Home;
+                        self.enter(touch);
+                        false
+                    }
+                }));
+            }
         }
         let mut action = None;
         for g in self.pointer.update(touch, false).into_iter().flatten() {
             action = action.or(self.touch_home(g));
-            if self.view == View::Wifi {
-                self.wifi.enter(touch);
-                break;
+            match self.view {
+                View::Home => continue,
+                View::Wifi => self.wifi.enter(touch),
+                View::Bluetooth => self.bluetooth.enter(touch),
             }
+            break;
         }
         action
     }
@@ -150,6 +179,10 @@ impl SettingsScreen {
         if self.open_wifi.touch(g, &mut self.dirty) {
             self.view = View::Wifi;
             return None;
+        }
+        if self.open_bluetooth.touch(g, &mut self.dirty) {
+            self.view = View::Bluetooth;
+            return Some(Action::SearchBluetooth(true));
         }
         if self.light.touch(g, &mut self.dirty).is_some() {
             self.dirty.mark(PERCENT);
@@ -166,8 +199,10 @@ impl SettingsScreen {
 
     /// Disegna la parte di schermata che cade nella fascia di `p`.
     pub fn paint(&self, p: &mut Painter) {
-        if self.view == View::Wifi {
-            return self.wifi.paint(p);
+        match self.view {
+            View::Home => {}
+            View::Wifi => return self.wifi.paint(p),
+            View::Bluetooth => return self.bluetooth.paint(p),
         }
         p.fill(Rect::new(0, 0, W, SCREEN_H as i32), Color::Screen);
         p.label(&TITLE, Rect::new(32, 16, W - 64, 64), Align::Left, Text::Settings.get(self.lang).chars(), Color::Text, Color::Screen);
@@ -184,6 +219,12 @@ impl SettingsScreen {
                 p.label(&SMALL, value, Align::Right, text.get(self.lang).chars(), ink, face);
             }
         }
+
+        let face = if self.open_bluetooth.pressed() { Color::Pressed } else { Color::Panel };
+        self.paint_card(p, BLUETOOTH, Icon::Bluetooth, Text::Bluetooth, face);
+        p.icon(Icon::Next, Rect::new(BLUETOOTH.right() - 56, BLUETOOTH.y, 32, BLUETOOTH.h), Color::Dim, face);
+        let value = Rect { y: BLUETOOTH.y, ..value };
+        p.label(&SMALL, value, Align::Right, Text::Nearby.get(self.lang).chars(), Color::Dim, face);
 
         self.paint_card(p, LIGHT, Icon::Sun, Text::Brightness, Color::Panel);
         self.light.paint(p, Color::Panel);
@@ -220,7 +261,7 @@ mod tests {
     #[test]
     fn names_fit_beside_their_controls() {
         for lang in Lang::ALL {
-            for t in [Text::Wifi, Text::Brightness, Text::Language] {
+            for t in [Text::Wifi, Text::Bluetooth, Text::Brightness, Text::Language] {
                 assert!(BODY.width(t.get(lang).chars()) <= CONTROLS - WIFI.x - 92, "{t:?} {lang:?}");
             }
             assert!(BODY.width(lang.name().chars()) <= 200 - 16);

@@ -10,7 +10,7 @@ use crate::{
     keyboard::{KeyEvent, Keyboard},
     strings::{Lang, Text},
     theme::Color,
-    widgets::{Button, List, Style, TextField},
+    widgets::{Button, List, Style, TextField, bars, paint_bars},
 };
 use rusty_hal::{SCREEN_H, SCREEN_W, TouchState};
 
@@ -111,12 +111,7 @@ impl Net {
 
     /// Tacche accese, da 1 a 4.
     fn bars(&self) -> i32 {
-        match self.signal {
-            -55.. => 4,
-            -67.. => 3,
-            -78.. => 2,
-            _ => 1,
-        }
+        bars(self.signal)
     }
 
     /// Ciò che si vede, nell'ordine in cui si elenca: prima la rete in uso, poi le più forti. A
@@ -532,11 +527,7 @@ impl WifiScreen {
 
     fn paint_row(&self, p: &mut Painter, i: usize, r: Rect, bg: Color) {
         let net = &self.nets[i];
-        for k in 0..4 {
-            let h = 8 + 6 * k;
-            let color = if k < net.bars() { Color::Text } else { Color::Key };
-            p.fill(Rect::new(r.x + 18 + 8 * k, r.y + ROW / 2 + 13 - h, 5, h), color);
-        }
+        paint_bars(p, r, net.bars());
         let mut right = r.right() - 16;
         if net.secured {
             p.icon(Icon::Lock, Rect::new(right - 32, r.y, 32, r.h), Color::Dim, bg);

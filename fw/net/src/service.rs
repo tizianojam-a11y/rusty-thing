@@ -12,6 +12,7 @@ use critical_section::Mutex;
 use esp_hal::{Async, gpio::Output, sdmmc::Slot};
 use rusty_hosted::{
     frame::Assembler,
+    hci::{Device, MAX_DEVICES, Scanner, State},
     wifi::{Event, Network},
 };
 use rusty_kernel::channel::Channel;
@@ -27,8 +28,8 @@ const JOIN_TIME: u64 = 12_000_000;
 /// Una ricerca dura 2,4 s, un'uscita pochi millisecondi.
 const SCAN_TIME: u64 = 10_000_000;
 const LEAVE_TIME: u64 = 2_000_000;
-/// Quanto si aspetta un indirizzo prima di segnalarlo.
-const ADDRESS_TIME: u64 = 15_000_000;
+/// Quanto si aspetta un indirizzo prima di uscire e rientrare: di solito arriva in meno di un secondo.
+const ADDRESS_TIME: u64 = 10_000_000;
 
 /// Testo corto senza allocare: il nome di una rete, o la sua password.
 #[derive(Clone)]
@@ -81,6 +82,8 @@ pub enum Command {
     /// Torna in una rete in cui si è già stati: riprova finché non ci riesce.
     Rejoin(Credentials),
     Leave,
+    /// Comincia o smette di cercare i dispositivi Bluetooth vicini: vedi [`nearby`].
+    SearchBluetooth(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,7 +145,27 @@ pub fn view<R>(f: impl FnOnce(&View) -> R) -> R {
     critical_section::with(|cs| f(&VIEW.borrow_ref(cs)))
 }
 
-/// Il task da svegliare a ogni novità di [`view`]: chi disegna.
+/// I dispositivi Bluetooth vicini. Cambiano di continuo, quindi stanno a parte da [`View`].
+#[derive(Clone)]
+pub struct Nearby {
+    pub state: State,
+    pub devices: heapless::Vec<Device, MAX_DEVICES>,
+}
+
+static NEARBY: Mutex<RefCell<Nearby>> = Mutex::new(RefCell::new(Nearby { state: State::Off, devices: heapless::Vec::new() }));
+static NEARBY_REVISION: atomic::AtomicU32 = atomic::AtomicU32::new(0);
+
+/// Cambia a ogni novità di [`nearby`].
+pub fn nearby_revision() -> u32 {
+    NEARBY_REVISION.load(atomic::Ordering::Acquire)
+}
+
+/// Una copia: così a interruzioni spente si sta solo il tempo di farla.
+pub fn nearby() -> Nearby {
+    critical_section::with(|cs| NEARBY.borrow_ref(cs).clone())
+}
+
+/// Il task da svegliare a ogni novità di [`view`] o [`nearby`]: chi disegna.
 pub fn notify(task: rt::Task) {
     WATCHER.store(task.id() as u32, atomic::Ordering::Release);
 }
@@ -160,6 +183,10 @@ fn publish(f: impl FnOnce(&mut View)) {
         f(v);
         v.revision = v.revision.wrapping_add(1);
     });
+    wake();
+}
+
+fn wake() {
     if let Ok(id) = WATCHER.load(atomic::Ordering::Acquire).try_into()
         && (id as usize) < rt::MAX_TASKS
     {
@@ -171,12 +198,13 @@ fn publish(f: impl FnOnce(&mut View)) {
 pub struct Storage {
     pub buffers: Buffers,
     pub assembler: Assembler,
+    pub bluetooth: Scanner,
     pub memory: Memory,
 }
 
 impl Storage {
     pub const fn new() -> Self {
-        Self { buffers: Buffers::new(), assembler: Assembler::new(), memory: Memory::new() }
+        Self { buffers: Buffers::new(), assembler: Assembler::new(), bluetooth: Scanner::new(), memory: Memory::new() }
     }
 }
 
@@ -220,8 +248,8 @@ struct Service<'d> {
 /// Esegue la rete, per sempre. Se il chip radio smette di rispondere lo riavvia e rientra nella rete.
 /// `proven` riceve nome e password di ogni rete nuova in cui si è entrati davvero, per salvarli.
 pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut Storage, proven: fn(&[u8], &[u8])) -> ! {
-    let Storage { buffers, assembler, memory } = storage;
-    let mut wifi = Wifi::new(Link::new(slot, buffers), assembler);
+    let Storage { buffers, assembler, bluetooth, memory } = storage;
+    let mut wifi = Wifi::new(Link::new(slot, buffers), assembler, bluetooth);
     let mac = loop {
         match wifi.restart(&mut reset).and_then(|()| wifi.mac()) {
             Ok(mac) => break mac,
@@ -284,7 +312,7 @@ impl Service<'_> {
             self.react(event)?;
         }
         let next = self.ip.advance(&mut self.wifi.link.wire)?;
-        self.watch_address();
+        self.watch_address()?;
         self.check_answers()?;
         if self.free() {
             if rt::now() >= self.retry {
@@ -306,13 +334,27 @@ impl Service<'_> {
                 log::info!("velocità: segnale {signal} dBm, canale {channel}, modo {mode}");
             }
         }
+        // Per ultimo: le risposte arrivano anche mentre si danno comandi al Wi-Fi.
+        self.wifi.advance_bluetooth()?;
+        let bluetooth = &mut self.wifi.bluetooth;
+        if bluetooth.news(rt::now()) {
+            critical_section::with(|cs| {
+                let n = &mut *NEARBY.borrow_ref_mut(cs);
+                n.state = bluetooth.state();
+                n.devices.clear();
+                let _ = n.devices.extend_from_slice(bluetooth.devices());
+            });
+            NEARBY_REVISION.fetch_add(1, atomic::Ordering::Release);
+            wake();
+        }
+        let bluetooth = bluetooth.due();
         // Con un evento in coda non si dorme: nessun avviso del chip verrebbe a ricordarlo.
         if read > 0 || self.wifi.has_events() {
             return Ok(());
         }
         // Finché il chip è occupato un nuovo tentativo aspetta: lo sblocca una di queste scadenze.
         let retry = if self.free() { self.retry } else { NEVER };
-        let deadline = [next, retry, self.searching, self.answer, self.leaving, self.address].into_iter().min().unwrap_or(next);
+        let deadline = [next, retry, self.searching, self.answer, self.leaving, self.address, bluetooth].into_iter().min().unwrap_or(next);
         match self.wifi.link.wait_or(deadline, COMMANDS.recv()) {
             Some(Some(command)) => self.obey(command),
             _ => Ok(()),
@@ -353,6 +395,7 @@ impl Service<'_> {
             }
             Command::Join(wanted) => self.want(wanted, false)?,
             Command::Rejoin(wanted) => self.want(wanted, true)?,
+            Command::SearchBluetooth(on) => self.wifi.bluetooth.want(on),
             Command::Leave => {
                 (self.wanted, self.retry) = (None, NEVER);
                 self.abandon()?;
@@ -426,7 +469,7 @@ impl Service<'_> {
                 self.associated = true;
                 // Se intanto si è chiesto di uscire, l'uscita è già stata comandata.
                 if self.leaving == NEVER && self.wanted.is_some() {
-                    (self.failures, self.answer) = (0, NEVER);
+                    self.answer = NEVER;
                     self.address = rt::now() + ADDRESS_TIME;
                     self.ip.set_up(true);
                 }
@@ -467,10 +510,11 @@ impl Service<'_> {
         }
     }
 
-    fn watch_address(&mut self) {
+    fn watch_address(&mut self) -> Result<(), Error> {
         let phase = match self.ip.address() {
             Some(a) => {
-                self.address = NEVER;
+                // Solo adesso si può dire riuscito: entrare senza ricevere un indirizzo non basta.
+                (self.failures, self.address) = (0, NEVER);
                 if let Some(c) = &self.wanted
                     && !mem::replace(&mut self.trusted, true)
                 {
@@ -478,18 +522,23 @@ impl Service<'_> {
                 }
                 Phase::Online { address: a.address().octets() }
             }
+            // Ogni tanto si entra e poi non arriva più niente dal router, per tutto il collegamento:
+            // aspettare non serve, rientrare di solito sì (docs/log.md, 15 dicembre 2026).
             None if rt::now() >= self.address => {
-                self.address = NEVER;
-                Phase::Failed(Failure::NoAddress)
+                log::warn!("wifi: nessun indirizzo, si esce e si rientra");
+                self.abandon()?;
+                self.fail(Failure::NoAddress);
+                return Ok(());
             }
-            None => return,
+            None => return Ok(()),
         };
         if view(|v| v.phase != phase) {
             #[cfg(feature = "speed-test")]
             log::info!("velocità: pronta su {phase:?}");
-            log::info!("wifi: {}", if matches!(phase, Phase::Online { .. }) { "indirizzo ricevuto" } else { "nessun indirizzo" });
+            log::info!("wifi: indirizzo ricevuto");
             publish(|v| v.phase = phase);
         }
+        Ok(())
     }
 }
 

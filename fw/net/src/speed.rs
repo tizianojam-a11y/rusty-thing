@@ -3,8 +3,12 @@
 //!
 //! Sulla stessa porta UDP si contano le perdite: `G`, pausa in us e quantità: la scheda spedisce tanti
 //! pacchetti numerati a quel passo. `X`: un pacchetto da contare. `Q`: quanti ne sono arrivati?
+//! `B` e 1 o 0: comincia o smette di cercare dispositivi Bluetooth, per vedere quanto costa al Wi-Fi.
 
-use crate::link::{Traffic, Wire};
+use crate::{
+    link::{Traffic, Wire},
+    service,
+};
 use rusty_rt as rt;
 use smoltcp::{
     iface::{SocketHandle, SocketSet},
@@ -14,7 +18,7 @@ use smoltcp::{
 use static_cell::ConstStaticCell;
 
 const PORT: u16 = 5001;
-const WINDOW: usize = 64 * 1024;
+const WINDOW: usize = 56 * 1024;
 
 const PAYLOAD: usize = 1400;
 type Datagrams = ([udp::PacketMetadata; 16], [u8; 16 * 1472]);
@@ -71,6 +75,9 @@ impl Server {
             let word = |at: usize| data.get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
             match data.first() {
                 Some(b'G') => self.burst = Some(Burst { to: from.endpoint, gap: word(1) as u64, due: rt::now(), next: 0, count: word(5) }),
+                Some(b'B') => {
+                    service::command(service::Command::SearchBluetooth(data.get(1) == Some(&1)));
+                }
                 Some(b'X') => self.counted += 1,
                 Some(b'Q') => {
                     let n = core::mem::take(&mut self.counted);

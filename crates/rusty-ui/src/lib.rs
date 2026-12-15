@@ -36,6 +36,7 @@
 #[cfg(test)]
 extern crate std;
 
+pub mod bluetooth;
 pub mod font;
 mod geom;
 pub mod input;
