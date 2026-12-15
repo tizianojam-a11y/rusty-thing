@@ -1167,6 +1167,7 @@ dependencies = [
  "log",
  "rusty-hal",
  "rusty-kernel",
+ "rusty-settings",
  "static_cell",
 ]
 
@@ -1191,6 +1192,10 @@ version = "0.0.1"
 dependencies = [
  "critical-section",
 ]
+
+[[package]]
+name = "rusty-settings"
+version = "0.0.1"
 
 [[package]]
 name = "ryu"
