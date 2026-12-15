@@ -59,27 +59,28 @@ impl Body {
 }
 
 /// Un nome pronto per essere cercato e scritto.
-struct Wanted {
-    units: [u16; 255],
+struct Wanted<'a> {
+    text: &'a str,
     upper: [u16; 255],
     len: usize,
     hash: u16,
 }
 
-impl Wanted {
+impl Wanted<'_> {
     fn rows(&self) -> usize {
         2 + self.len.div_ceil(15)
     }
 }
 
-/// Le righe di un file, come stanno sulla scheda.
-#[derive(Clone, Copy)]
+/// Le righe di un file, come stanno sulla scheda. È grande: ce n'è una per operazione, e si passa per riferimento.
 struct Set {
     rows: [[u8; 32]; SET],
     len: usize,
 }
 
 impl Set {
+    const EMPTY: Self = Self { rows: [[0; 32]; SET], len: 0 };
+
     fn stream(&self) -> Stream {
         let r = &self.rows[1];
         Stream::new(u32_at(r, 20), r[1] & 2 != 0, u64_at(r, 24))
@@ -109,10 +110,11 @@ impl Set {
         self.rows[0][1] = self.len as u8 - 1;
         self.rows[1][3] = name.len as u8;
         self.rows[1][4..6].copy_from_slice(&name.hash.to_le_bytes());
-        for (row, piece) in self.rows[2..].iter_mut().zip(name.units[..name.len].chunks(15)) {
+        let mut units = name.text.encode_utf16();
+        for row in &mut self.rows[2..name.rows()] {
             *row = [0; 32];
             row[0] = 0xC1;
-            for (to, unit) in row[2..].as_chunks_mut::<2>().0.iter_mut().zip(piece) {
+            for (to, unit) in row[2..].as_chunks_mut::<2>().0.iter_mut().zip(&mut units) {
                 *to = unit.to_le_bytes();
             }
         }
@@ -136,16 +138,16 @@ impl Set {
         (r[23], r[24]) = (zone, zone);
     }
 
-    fn new(name: &Wanted, attributes: u16, now: &Stamp) -> Self {
-        let mut set = Self { rows: [[0; 32]; SET], len: 0 };
-        (set.rows[0][0], set.rows[1][0]) = (0x85, 0xC0);
-        set.rows[0][4..6].copy_from_slice(&attributes.to_le_bytes());
-        set.set_name(name);
-        set.set_changed(now);
-        let r = &mut set.rows[0];
+    /// Le righe di una cosa che non c'era.
+    fn begin(&mut self, name: &Wanted, attributes: u16, now: &Stamp) {
+        self.rows.fill([0; 32]);
+        (self.rows[0][0], self.rows[1][0]) = (0x85, 0xC0);
+        self.rows[0][4..6].copy_from_slice(&attributes.to_le_bytes());
+        self.set_name(name);
+        self.set_changed(now);
+        let r = &mut self.rows[0];
         r.copy_within(12..16, 8);
         (r[20], r[22]) = (r[21], r[23]);
-        set
     }
 }
 
@@ -161,14 +163,14 @@ struct Room {
 
 /// Ciò che si trova cercando un nome.
 struct Look {
-    found: Option<(Spot, Set)>,
+    found: Option<Spot>,
     room: Room,
 }
 
 const ARCHIVE: u16 = 1 << 5;
 const PROTECTED: u16 = 1;
 
-impl<D: DiskMut> Volume<D> {
+impl<D: DiskMut> Volume<'_, D> {
     /// Comincia un file nuovo. `size` è quanto sarà lungo, o zero se non si sa: serve a tenerlo in un pezzo solo.
     ///
     /// Se ne prepara uno per volta: cominciarne un altro butta via il precedente.
@@ -197,11 +199,12 @@ impl<D: DiskMut> Volume<D> {
         let mut body = draft.body;
         self.finish(&mut body)?;
         let (mut dir, name) = (self.fresh(dir)?, self.wanted(name)?);
-        let look = self.look(&mut dir, &name, name.rows())?;
-        if look.found.is_some_and(|(_, s)| s.is_dir()) {
+        let mut set = Set::EMPTY;
+        let look = self.look(&mut dir, &name, name.rows(), &mut set)?;
+        if look.found.is_some() && set.is_dir() {
             return Err(Fault::Exists);
         }
-        if look.found.is_some_and(|(_, s)| s.attributes() & PROTECTED != 0) {
+        if look.found.is_some() && set.attributes() & PROTECTED != 0 {
             return Err(Fault::Refused);
         }
         self.make_room(&mut dir, &look, name.rows())?;
@@ -209,10 +212,12 @@ impl<D: DiskMut> Volume<D> {
         self.mark_all(&stream, true)?;
         self.done();
         self.pen.ticket = self.pen.ticket.wrapping_add(1);
-        let old = look.found.map(|(_, s)| s.stream());
-        let mut set = look.found.map_or_else(|| Set::new(&name, ARCHIVE, &now), |(_, s)| s);
+        let old = look.found.map(|_| set.stream());
+        if old.is_none() {
+            set.begin(&name, ARCHIVE, &now);
+        }
         set.set_body(stream.first, stream.solid, body.size);
-        self.commit(&mut dir, look, set, &now)?;
+        self.commit(&mut dir, &look, &mut set, &now)?;
         old.map_or(Ok(()), |old| self.mark_all(&old, false))
     }
 
@@ -227,10 +232,11 @@ impl<D: DiskMut> Volume<D> {
     pub fn append(&mut self, dir: &Dir, name: &str, data: &[u8], now: Stamp) -> Got<D, ()> {
         self.wake()?;
         let (mut dir, name) = (self.fresh(dir)?, self.wanted(name)?);
-        let look = self.look(&mut dir, &name, name.rows())?;
+        let mut set = Set::EMPTY;
+        let look = self.look(&mut dir, &name, name.rows(), &mut set)?;
         let mut body = Body::new(true);
         let mut gap = 0;
-        if let Some((_, set)) = &look.found {
+        if look.found.is_some() {
             if set.is_dir() || set.attributes() & PROTECTED != 0 {
                 return Err(Fault::Refused);
             }
@@ -245,7 +251,7 @@ impl<D: DiskMut> Volume<D> {
                 (body.size, gap) = (valid, old.size - valid);
                 if !valid.is_multiple_of(BLOCK as u64) {
                     let (block, _) = self.place(&mut body.stream, valid)?.ok_or(Fault::Broken)?;
-                    body.rest = *self.block.load(&mut self.disk, block)?;
+                    body.rest = *self.desk.block.load(&mut self.disk, block)?;
                 }
             }
         }
@@ -263,16 +269,19 @@ impl<D: DiskMut> Volume<D> {
             self.give_back(&body, before)?;
             return Err(e);
         }
-        let mut set = look.found.map_or_else(|| Set::new(&name, ARCHIVE, &now), |(_, s)| s);
+        if look.found.is_none() {
+            set.begin(&name, ARCHIVE, &now);
+        }
         set.set_body(body.stream.first, body.stream.solid, body.size);
-        self.commit(&mut dir, look, set, &now)
+        self.commit(&mut dir, &look, &mut set, &now)
     }
 
     /// Una cartella nuova, vuota.
     pub fn make_dir(&mut self, dir: &Dir, name: &str, now: Stamp) -> Got<D, ()> {
         self.wake()?;
         let (mut dir, name) = (self.fresh(dir)?, self.wanted(name)?);
-        let look = self.look(&mut dir, &name, name.rows())?;
+        let mut set = Set::EMPTY;
+        let look = self.look(&mut dir, &name, name.rows(), &mut set)?;
         if look.found.is_some() {
             return Err(Fault::Exists);
         }
@@ -280,16 +289,17 @@ impl<D: DiskMut> Volume<D> {
         let (cluster, _) = self.claim(1, None)?;
         self.clear(cluster)?;
         self.mark(cluster, 1, true)?;
-        let mut set = Set::new(&name, FOLDER, &now);
+        set.begin(&name, FOLDER, &now);
         set.set_body(cluster, true, self.cluster());
-        self.commit(&mut dir, look, set, &now)
+        self.commit(&mut dir, &look, &mut set, &now)
     }
 
     /// Cancella un file, o una cartella vuota. Chi lo sta leggendo, da qui in poi legge qualunque cosa.
     pub fn remove(&mut self, dir: &Dir, name: &str) -> Got<D, ()> {
         self.wake()?;
         let (mut dir, name) = (self.fresh(dir)?, self.wanted(name)?);
-        let (spot, set) = self.look(&mut dir, &name, 1)?.found.ok_or(Fault::NotFound)?;
+        let mut set = Set::EMPTY;
+        let spot = self.look(&mut dir, &name, 1, &mut set)?.found.ok_or(Fault::NotFound)?;
         if set.attributes() & PROTECTED != 0 || !set.plain() || set.is_dir() && !self.is_empty(&set)? {
             return Err(Fault::Refused);
         }
@@ -302,17 +312,20 @@ impl<D: DiskMut> Volume<D> {
         self.wake()?;
         let (mut from, mut to) = (self.fresh(from)?, self.fresh(to)?);
         let same = from.stream.first == to.stream.first;
+        let mut set = Set::EMPTY;
         let name = self.wanted(name)?;
-        let (spot, mut set) = self.look(&mut from, &name, 1)?.found.ok_or(Fault::NotFound)?;
+        let spot = self.look(&mut from, &name, 1, &mut set)?.found.ok_or(Fault::NotFound)?;
         // Una cartella spostata dentro sé stessa sparirebbe con tutto ciò che contiene.
         if !set.plain() || set.is_dir() && !same {
             return Err(Fault::Refused);
         }
         let new = self.wanted(new)?;
-        let look = self.look(&mut to, &new, new.rows())?;
-        if look.found.is_some_and(|(at, _)| at != spot) {
+        let look = self.look(&mut to, &new, new.rows(), &mut set)?;
+        if look.found.is_some_and(|at| at != spot) {
             return Err(Fault::Exists);
         }
+        // La seconda ricerca ha usato lo stesso posto.
+        self.rows(&spot, &mut set)?;
         set.set_name(&new);
         set.seal();
         if set.len == spot.rows as usize && spot.row as usize + set.len <= BLOCK / 32 {
@@ -417,10 +430,12 @@ impl<D: DiskMut> Volume<D> {
     // --- le cartelle ---
 
     /// La cartella com'è adesso: chi la tiene in mano può averla vista prima che crescesse.
+    #[inline(never)]
     fn fresh(&mut self, dir: &Dir) -> Got<D, Dir> {
         let mut dir = *dir;
         if let Some(spot) = dir.spot {
-            let set = self.rows(&spot)?;
+            let mut set = Set::EMPTY;
+            self.rows(&spot, &mut set)?;
             let stream = set.stream();
             let good = set.rows[0][0] == 0x85 && set.sum() == u16_at(&set.rows[0], 2) && set.is_dir();
             if !good || stream.first != dir.stream.first || stream.size == 0 {
@@ -431,13 +446,13 @@ impl<D: DiskMut> Volume<D> {
         Ok(dir)
     }
 
-    fn rows(&mut self, spot: &Spot) -> Got<D, Set> {
-        let mut set = Set { rows: [[0; 32]; SET], len: spot.rows as usize };
+    fn rows(&mut self, spot: &Spot, set: &mut Set) -> Got<D, ()> {
+        set.len = spot.rows as usize;
         for (i, row) in set.rows[..spot.rows as usize].iter_mut().enumerate() {
             let (block, at) = spot.of(i);
-            row.copy_from_slice(&self.block.load(&mut self.disk, block)?[at..at + 32]);
+            row.copy_from_slice(&self.desk.block.load(&mut self.disk, block)?[at..at + 32]);
         }
-        Ok(set)
+        Ok(())
     }
 
     /// Scrive le righe di un posto. Il primo blocco va per ultimo: è la testa che fa comparire il file.
@@ -479,8 +494,8 @@ impl<D: DiskMut> Volume<D> {
         Ok(true)
     }
 
-    /// Cerca un nome, e intanto un posto per `rows` righe.
-    fn look(&mut self, dir: &mut Dir, name: &Wanted, rows: usize) -> Got<D, Look> {
+    /// Cerca un nome, e intanto un posto per `rows` righe. Se lo trova, le sue righe finiscono in `set`.
+    fn look(&mut self, dir: &mut Dir, name: &Wanted, rows: usize, set: &mut Set) -> Got<D, Look> {
         // La testa e la riga dopo devono stare nello stesso blocco: così si aggiornano con una scrittura sola.
         let lone = |at: u64| at / 32 % (BLOCK as u64 / 32) == BLOCK as u64 / 32 - 1;
         let (mut at, mut run, mut room, mut found) = (0, None, None, None);
@@ -495,7 +510,7 @@ impl<D: DiskMut> Volume<D> {
             } else {
                 run = None;
                 if r[0] == 0x85 && found.is_none() && (2..SET as u8).contains(&r[1]) {
-                    found = self.matches(dir, at, block, r[1] as usize + 1, name)?;
+                    found = self.matches(dir, at, block, r[1] as usize + 1, name, set)?;
                 }
             }
             at += 32;
@@ -505,22 +520,28 @@ impl<D: DiskMut> Volume<D> {
     }
 
     /// Se il file scritto in `at` si chiama così.
-    fn matches(&mut self, dir: &mut Dir, at: u64, block: u64, rows: usize, name: &Wanted) -> Got<D, Option<(Spot, Set)>> {
+    fn matches(&mut self, dir: &mut Dir, at: u64, block: u64, rows: usize, name: &Wanted, set: &mut Set) -> Got<D, Option<Spot>> {
         let Some((_, r)) = self.raw(&mut dir.stream, at + 32)? else { return Ok(None) };
         if r[0] != 0xC0 || r[3] as usize != name.len || u16_at(&r, 4) != name.hash {
             return Ok(None);
         }
         let Some(mut spot) = self.spot(&mut dir.stream, at, rows)? else { return Ok(None) };
         spot.blocks[0] = block;
-        let set = self.rows(&spot)?;
+        self.rows(&spot, set)?;
         if set.sum() != u16_at(&set.rows[0], 2) {
             return Ok(None);
         }
+        Ok(self.same(set, name)?.then_some(spot))
+    }
+
+    /// Se le righe portano questo nome. In disparte, perché le serve molta pila e intanto non si fa altro.
+    #[inline(never)]
+    fn same(&mut self, set: &Set, name: &Wanted) -> Got<D, bool> {
         let mut units = [0; 255];
-        let names = set.rows[2..rows].iter().filter(|r| r[0] == 0xC1).flat_map(|r| r[2..].as_chunks::<2>().0);
+        let names = set.rows[2..set.len].iter().filter(|r| r[0] == 0xC1).flat_map(|r| r[2..].as_chunks::<2>().0);
         units.iter_mut().zip(names).take(name.len).for_each(|(to, u)| *to = u16::from_le_bytes(*u));
         self.raise(&mut units[..name.len])?;
-        Ok((units[..name.len] == name.upper[..name.len]).then_some((spot, set)))
+        Ok(units[..name.len] == name.upper[..name.len])
     }
 
     /// I blocchi di `rows` righe da `at`, o `None` se la cartella è più corta.
@@ -536,7 +557,7 @@ impl<D: DiskMut> Volume<D> {
     /// Fa crescere la cartella finché `look` ci sta. Va fatto prima di tutto il resto: può non esserci spazio.
     fn make_room(&mut self, dir: &mut Dir, look: &Look, rows: usize) -> Got<D, ()> {
         // Un file che si aggiorna al suo posto non ne ha bisogno.
-        if look.found.is_some_and(|(spot, _)| spot.together()) {
+        if look.found.is_some_and(|spot| spot.together()) {
             return Ok(());
         }
         while self.place(&mut dir.stream, look.room.at + rows as u64 * 32 - 32)?.is_none() {
@@ -546,6 +567,7 @@ impl<D: DiskMut> Volume<D> {
     }
 
     /// Un cluster in più, vuoto, in fondo a una cartella.
+    #[inline(never)]
     fn grow(&mut self, dir: &mut Dir) -> Got<D, ()> {
         let stream = dir.stream;
         let (last, count) = self.tail(&stream)?;
@@ -569,7 +591,8 @@ impl<D: DiskMut> Volume<D> {
         match dir.spot {
             None => dir.stream.seen = (0, stream.first),
             Some(spot) => {
-                let mut set = self.rows(&spot)?;
+                let mut set = Set::EMPTY;
+                self.rows(&spot, &mut set)?;
                 set.set_body(stream.first, solid, size);
                 set.seal();
                 self.put_rows(&spot, &set.rows[..2])?;
@@ -580,19 +603,19 @@ impl<D: DiskMut> Volume<D> {
     }
 
     /// Il momento in cui la modifica diventa vera.
-    fn commit(&mut self, dir: &mut Dir, look: Look, mut set: Set, now: &Stamp) -> Got<D, ()> {
+    fn commit(&mut self, dir: &mut Dir, look: &Look, set: &mut Set, now: &Stamp) -> Got<D, ()> {
         set.set_changed(now);
         let attributes = set.attributes() | if set.is_dir() { 0 } else { ARCHIVE };
         set.rows[0][4..6].copy_from_slice(&attributes.to_le_bytes());
         set.seal();
         match look.found {
-            Some((spot, _)) if spot.together() => self.put_rows(&spot, &set.rows[..2]),
+            Some(spot) if spot.together() => self.put_rows(&spot, &set.rows[..2]),
             // A cavallo di due blocchi: se ne scrive una copia altrove, e poi si toglie la vecchia.
-            Some((spot, _)) => {
-                self.write_new(dir, &look.room, &set)?;
+            Some(spot) => {
+                self.write_new(dir, &look.room, set)?;
                 self.erase(&spot)
             }
-            None => self.write_new(dir, &look.room, &set),
+            None => self.write_new(dir, &look.room, set),
         }
     }
 
@@ -616,18 +639,17 @@ impl<D: DiskMut> Volume<D> {
 
     // --- i nomi ---
 
-    fn wanted(&mut self, name: &str) -> Got<D, Wanted> {
-        let mut w = Wanted { units: [0; 255], upper: [0; 255], len: 0, hash: 0 };
+    fn wanted<'a>(&mut self, name: &'a str) -> Got<D, Wanted<'a>> {
+        let mut w = Wanted { text: name, upper: [0; 255], len: 0, hash: 0 };
         let bad = |c: char| c < ' ' || matches!(c, '"' | '*' | '/' | ':' | '<' | '>' | '?' | '\\' | '|');
         // Punto e spazio in fondo: Windows li toglie, e poi non trova più il file.
         if name.is_empty() || name.ends_with(['.', ' ']) || name.chars().any(bad) {
             return Err(Fault::BadName);
         }
         for unit in name.encode_utf16() {
-            *w.units.get_mut(w.len).ok_or(Fault::BadName)? = unit;
+            *w.upper.get_mut(w.len).ok_or(Fault::BadName)? = unit;
             w.len += 1;
         }
-        w.upper = w.units;
         self.raise(&mut w.upper[..w.len])?;
         w.hash = w.upper[..w.len].iter().fold(0, |h, u| add(h, &u.to_le_bytes()));
         Ok(w)
@@ -645,13 +667,18 @@ impl<D: DiskMut> Volume<D> {
         if plain {
             return Ok(());
         }
+        self.raise_far(units)
+    }
+
+    #[inline(never)]
+    fn raise_far(&mut self, units: &mut [u16]) -> Got<D, ()> {
         let mut table = self.upcase.ok_or(Fault::ReadOnly)?;
         let mut old = [0; 255];
         old[..units.len()].copy_from_slice(units);
         let (mut at, mut c, mut skip) = (0, 0u32, false);
         while at + 1 < table.size && c < 0x1_0000 {
             let (block, _) = self.place(&mut table, at)?.ok_or(Fault::Broken)?;
-            let row = u16_at(self.block.load(&mut self.disk, block)?, (at % BLOCK as u64) as usize);
+            let row = u16_at(self.desk.block.load(&mut self.disk, block)?, (at % BLOCK as u64) as usize);
             at += 2;
             if skip {
                 // "Da qui in poi, tanti uguali a sé stessi".

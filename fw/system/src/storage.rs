@@ -3,7 +3,8 @@
 use core::{cell::Cell, sync::atomic::{AtomicBool, AtomicU32, Ordering}};
 use critical_section::Mutex;
 use log::{info, warn};
-use rusty_fs::{BLOCK, Blank, Disk, Fault, Format, Stamp, Time, Trouble, Volume, identify, parts, renew};
+use static_cell::ConstStaticCell;
+use rusty_fs::{BLOCK, Blank, Desk, Disk, Fault, Format, Stamp, Time, Trouble, Volume, identify, parts, renew};
 use rusty_rt as rt;
 use rusty_sd::Sd;
 use rusty_ui::storage::{self, Action, Card, Health, Label, SHOWN, State};
@@ -76,19 +77,23 @@ fn tell(state: State, screen: rt::Task) {
     }
 }
 
+/// I blocchi di lavoro del volume aperto: fuori dalla pila, e ne basta una.
+static DESK: ConstStaticCell<Desk> = ConstStaticCell::new(Desk::new());
+
 pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8]) -> ! {
+    let desk = DESK.take();
     critical_section::with(|cs| TASK.borrow(cs).set(Some(rt::Task::current())));
     if cfg!(feature = "sd-test") {
-        measure(&mut card, screen, space);
+        measure(&mut card, screen, space, desk);
     }
     if cfg!(feature = "sd-format-test") {
-        match renewed(&mut card, space) {
+        match renewed(&mut card, space, desk) {
             Ok(()) => info!("microSD: prova finita bene"),
             Err(e) => warn!("microSD: prova finita male, {e:?}"),
         }
     }
     // Una volta all'avvio, perché la scheda sia già pronta per chi la usa.
-    let mut inside = look(&mut card, screen, space);
+    let mut inside = look(&mut card, screen, space, desk);
     loop {
         let Wish { watched, out } = wanted();
         if out && inside {
@@ -106,14 +111,14 @@ pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8]) -> ! {
             wish(|w| w.out = false);
         }
         if !inside || !wanted().out && matches!(state(), State::Out) {
-            inside = look(&mut card, screen, space);
+            inside = look(&mut card, screen, space, desk);
         }
         rt::park_until(rt::now() + CHECK);
     }
 }
 
 /// Riconosce la scheda e racconta che cosa c'è. `true` se c'è una scheda che risponde.
-fn look(card: &mut Sd, screen: rt::Task, space: &mut [u8]) -> bool {
+fn look(card: &mut Sd, screen: rt::Task, space: &mut [u8], desk: &mut Desk) -> bool {
     let t = rt::now();
     if let Err(e) = card.open() {
         // Nessuno risponde al primo comando: lo slot è vuoto. Un altro errore viene da una scheda.
@@ -125,12 +130,12 @@ fn look(card: &mut Sd, screen: rt::Task, space: &mut [u8]) -> bool {
         return false;
     }
     info!("microSD: {} MB a {} MHz, riconosciuta in {} us", card.blocks() >> 11, card.hz() / 1_000_000, rt::now() - t);
-    tell(survey(card, space).map_or(State::Faulty, State::In), screen);
+    tell(survey(card, space, desk).map_or(State::Faulty, State::In), screen);
     true
 }
 
 /// I volumi, e quanto sono pieni.
-fn survey(card: &mut Sd, space: &mut [u8]) -> Option<Card> {
+fn survey(card: &mut Sd, space: &mut [u8], desk: &mut Desk) -> Option<Card> {
     let mut found = Card { size: card.blocks() * BLOCK as u64, volumes: [None; SHOWN], more: 0 };
     let parts = match parts(card) {
         Ok(parts) => parts,
@@ -145,7 +150,7 @@ fn survey(card: &mut Sd, space: &mut [u8]) -> Option<Card> {
     for (to, &part) in found.volumes.iter_mut().zip(parts.iter()) {
         let t = rt::now();
         let size = part.blocks * BLOCK as u64;
-        let volume = match Volume::open(&mut *card, part) {
+        let volume = match Volume::open(&mut *card, part, desk) {
             Ok(mut v) => {
                 let opened = rt::now() - t;
                 let free = v.free(space).ok();
@@ -169,7 +174,8 @@ fn survey(card: &mut Sd, space: &mut [u8]) -> Option<Card> {
 }
 
 /// Cancella la scheda, la rifà in exFAT e ci scrive: un file grande, molti piccoli, uno allungato a pezzetti.
-fn renewed(card: &mut Sd, space: &mut [u8]) -> Result<(), Fault<rusty_sd::Fault>> {
+#[inline(never)]
+fn renewed(card: &mut Sd, space: &mut [u8], desk: &mut Desk) -> Result<(), Fault<rusty_sd::Fault>> {
     const NOW: Stamp = Stamp { time: Time { year: 2026, month: 12, day: 15, hour: 12, minute: 0, second: 0 }, zone: None };
     const BIG: u64 = 64;
     // Diversi in ogni mega, e uguali se li si rifà: così si controllano senza tenerli.
@@ -190,19 +196,22 @@ fn renewed(card: &mut Sd, space: &mut [u8]) -> Result<(), Fault<rusty_sd::Fault>
     })?;
     info!("microSD: formattata in {} ms", (rt::now() - t) / 1000);
 
-    let mut v = Volume::open(&mut *card, part)?;
+    let mut v = Volume::open(&mut *card, part, desk)?;
     let root = v.root();
-    let mut file = v.draft(BIG << 20)?;
-    let (mut spent, mut longest) = (0, 0);
-    for i in 0..BIG {
-        fill(space, i as u32);
-        let t = rt::now();
-        v.push(&mut file, space)?;
-        let took = rt::now() - t;
-        (spent, longest) = (spent + took, longest.max(took));
+    // Due volte: la seconda sostituisce la prima, e intanto la radio si è calmata.
+    for _ in 0..2 {
+        let mut file = v.draft(BIG << 20)?;
+        let (mut spent, mut longest) = (0, 0);
+        for i in 0..BIG {
+            fill(space, i as u32);
+            let t = rt::now();
+            v.push(&mut file, space)?;
+            let took = rt::now() - t;
+            (spent, longest) = (spent + took, longest.max(took));
+        }
+        v.save(file, &root, "grande.bin", NOW)?;
+        info!("microSD: scritti {BIG} MB a {} KB/s, un MB al massimo in {longest} us", BIG * 1_024_000_000 / spent);
     }
-    v.save(file, &root, "grande.bin", NOW)?;
-    info!("microSD: scritti {BIG} MB a {} KB/s, un MB al massimo in {longest} us", BIG * 1_024_000_000 / spent);
 
     let t = rt::now();
     v.make_dir(&root, "tanti", NOW)?;
@@ -225,26 +234,24 @@ fn renewed(card: &mut Sd, space: &mut [u8]) -> Result<(), Fault<rusty_sd::Fault>
     v.sync()?;
 
     // Si riapre da capo: conta ciò che c'è sulla scheda, non ciò che ci si ricorda.
-    let mut v = Volume::open(v.into_disk(), part)?;
+    drop(v);
+    let mut v = Volume::open(&mut *card, part, desk)?;
     let root = v.root();
     let mut file = v.find(root, "GRANDE.BIN")?.file().ok_or(Fault::Broken)?;
     let mut wrong = 0;
     let mut spent = 0;
-    let mut piece = [0; 4096];
+    let mut piece = [0; 64];
     for i in 0..BIG {
         let t = rt::now();
         v.read(&mut file, i << 20, space)?;
         spent += rt::now() - t;
         let mut x = (i as u32).wrapping_mul(0x9E37_79B9) | 1;
-        for part in space.chunks(piece.len()) {
-            for w in piece.as_chunks_mut::<4>().0 {
-                (x ^= x << 13, x ^= x >> 17, x ^= x << 5);
-                *w = x.to_le_bytes();
-            }
-            wrong += (piece != *part) as u32;
+        for w in space.as_chunks::<4>().0 {
+            (x ^= x << 13, x ^= x >> 17, x ^= x << 5);
+            wrong += (*w != x.to_le_bytes()) as u32;
         }
     }
-    info!("microSD: riletti {BIG} MB a {} KB/s, pezzi diversi {wrong}", BIG * 1_024_000_000 / spent);
+    info!("microSD: riletti {BIG} MB a {} KB/s, parole diverse {wrong}", BIG * 1_024_000_000 / spent);
     let many = v.find(root, "tanti")?.dir().ok_or(Fault::Broken)?;
     let (mut dir, mut count) = (many, 0);
     while let Some(e) = v.next(&mut dir)? {
@@ -254,14 +261,14 @@ fn renewed(card: &mut Sd, space: &mut [u8]) -> Result<(), Fault<rusty_sd::Fault>
         count += 1;
     }
     let diary = v.find(root, "diario è lungo.txt")?.file().ok_or(Fault::Broken)?.size();
-    info!("microSD: file piccoli {count} su 198, diario {diary} byte, sbagliati {wrong}, ripetizioni {}", v.into_disk().recovered());
+    info!("microSD: file piccoli {count} su 198, diario {diary} byte, sbagliati {wrong}, ripetizioni {}", card.recovered());
     if wrong > 0 || count != 198 { Err(Fault::Broken) } else { Ok(()) }
 }
 
 /// Legge i primi 16 MB a pezzi di varie misure, e controlla che tornino sempre uguali.
-fn measure(card: &mut Sd, screen: rt::Task, space: &mut [u8]) -> ! {
+fn measure(card: &mut Sd, screen: rt::Task, space: &mut [u8], desk: &mut Desk) -> ! {
     rt::sleep(3_000_000);
-    while !look(card, screen, space) {
+    while !look(card, screen, space, desk) {
         rt::sleep(1_000_000);
     }
     let sum = |data: &[u8]| data.as_chunks::<4>().0.iter().fold(0u32, |s, w| s.rotate_left(5) ^ u32::from_le_bytes(*w));

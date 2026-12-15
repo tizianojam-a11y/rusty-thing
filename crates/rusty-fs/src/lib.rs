@@ -25,7 +25,7 @@ pub use boot::{Format, identify};
 pub use dir::{Dir, Entry, Name, Time};
 pub use format::{Blank, Trouble, format, renew};
 pub use table::{Part, Parts, parts};
-pub use volume::{File, Volume};
+pub use volume::{Desk, File, Volume};
 pub use write::{Draft, Stamp};
 
 pub const BLOCK: usize = 512;

@@ -12,6 +12,7 @@ use esp_hal::{Async, sdmmc::Slot};
 use rusty_fs::{BLOCK, Disk, DiskMut};
 use rusty_rt as rt;
 use sdio::{BlockDevice, MmcError, sd};
+use static_cell::ConstStaticCell;
 
 pub use sdio::MmcError as Fault;
 
@@ -23,6 +24,21 @@ pub const LONG_SLICE: usize = 512;
 const PATIENCE: u64 = 1_000_000;
 
 type Blocks = Aligned<A4, [u8; BLOCK]>;
+
+/// Di qui passano i dati che il DMA non può toccare da dove sono: non allineati, o in flash. 4 KB, e non
+/// sulla pila di chi chiama.
+type Passage = [Blocks; 8];
+
+/// Se i dati stanno fra le costanti del programma. Quelle sono in flash, e il DMA della microSD non ci arriva:
+/// `sdio` rifiuterebbe la richiesta (TRM ESP32-P4, capitolo SDHOST: solo RAM interna e PSRAM).
+fn in_flash(data: &[u8]) -> bool {
+    unsafe extern "C" {
+        static _rodata_start: u8;
+        static _rodata_end: u8;
+    }
+    // Del linker conta solo l'indirizzo: non si legge niente.
+    (&raw const _rodata_start..&raw const _rodata_end).contains(&data.as_ptr())
+}
 
 /// Le attese del driver fermano il task, non il core.
 struct Pause;
@@ -44,6 +60,8 @@ pub struct Sd {
     blocks: u64,
     slice: usize,
     recovered: u32,
+    /// `None` solo mentre lo si usa.
+    passage: Option<&'static mut Passage>,
     give_way: fn(u64) -> bool,
 }
 
@@ -56,8 +74,12 @@ unsafe impl Send for Sd {}
 impl Sd {
     /// Non tocca la scheda: ci pensa [`Sd::open`]. `give_way` riceve quanti microsecondi si è tenuto il
     /// controller, torna quando si può riprendere, e dice se l'altro slot tace.
+    ///
+    /// # Panics
+    /// Alla seconda chiamata: lo slot è uno.
     pub fn new(slot: Slot<'static, 0, Async>, give_way: fn(u64) -> bool) -> Self {
-        Self { card: BlockDevice::new_uninit(slot, Pause), blocks: 0, slice: SLICE, recovered: 0, give_way }
+        static PASSAGE: ConstStaticCell<Passage> = ConstStaticCell::new([const { Aligned([0; BLOCK]) }; 8]);
+        Self { passage: Some(PASSAGE.take()), card: BlockDevice::new_uninit(slot, Pause), blocks: 0, slice: SLICE, recovered: 0, give_way }
     }
 
     /// Riconosce la scheda inserita. Si può richiamare dopo averla cambiata.
@@ -87,6 +109,14 @@ impl Sd {
         }
         self.recovered += 1;
         self.ask(at, &mut what)
+    }
+
+    /// Presta il passaggio a `f` insieme alla scheda.
+    fn through(&mut self, f: impl FnOnce(&mut Self, &mut Passage) -> Result<(), Fault>) -> Result<(), Fault> {
+        let passage = core::mem::take(&mut self.passage).expect("passaggio già in uso");
+        let r = f(self, passage);
+        self.passage = Some(passage);
+        r
     }
 
     /// Se `len` byte da `at` sono blocchi interi e stanno sulla scheda.
@@ -148,11 +178,15 @@ impl Disk for Sd {
             }
             return Ok(());
         }
-        // Memoria non allineata a 4 byte: un blocco per volta, passando da qui.
-        let mut one = Aligned([0; BLOCK]);
-        for (i, to) in to.chunks_exact_mut(BLOCK).enumerate() {
-            self.insist(at + i as u64, What::Read(core::slice::from_mut(&mut one)))?;
-            to.copy_from_slice(&one[..]);
+        let mut at = at;
+        for to in to.chunks_mut(size_of::<Passage>()) {
+            let count = to.len() / BLOCK;
+            self.through(|sd, passage| {
+                sd.insist(at, What::Read(&mut passage[..count]))?;
+                to.chunks_exact_mut(BLOCK).zip(passage).for_each(|(to, b)| to.copy_from_slice(&b[..]));
+                Ok(())
+            })?;
+            at += count as u64;
         }
         Ok(())
     }
@@ -163,7 +197,7 @@ impl DiskMut for Sd {
         self.check(at, from.len())?;
         // SAFETY: come in `read`.
         let (head, whole, _) = unsafe { from.align_to::<Blocks>() };
-        if head.is_empty() {
+        if head.is_empty() && !in_flash(from) {
             let (mut at, mut rest) = (at, whole);
             while !rest.is_empty() {
                 let (piece, more) = rest.split_at(self.slice.min(rest.len()));
@@ -172,10 +206,14 @@ impl DiskMut for Sd {
             }
             return Ok(());
         }
-        let mut one = Aligned([0; BLOCK]);
-        for (i, from) in from.chunks_exact(BLOCK).enumerate() {
-            one.copy_from_slice(from);
-            self.insist(at + i as u64, What::Write(core::slice::from_ref(&one)))?;
+        let mut at = at;
+        for from in from.chunks(size_of::<Passage>()) {
+            let count = from.len() / BLOCK;
+            self.through(|sd, passage| {
+                from.chunks_exact(BLOCK).zip(passage.iter_mut()).for_each(|(from, b)| b.copy_from_slice(from));
+                sd.insist(at, What::Write(&passage[..count]))
+            })?;
+            at += count as u64;
         }
         Ok(())
     }

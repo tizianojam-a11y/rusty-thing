@@ -172,19 +172,19 @@ const FAT_MOST: u64 = 65_536 * 32;
 pub(crate) const FOLDER: u16 = 1 << 4;
 const HIDDEN: u16 = 1 << 1 | 1 << 2;
 
-pub(crate) fn next<D: Disk>(v: &mut Volume<D>, dir: &mut Dir) -> Got<D, Option<Entry>> {
+pub(crate) fn next<D: Disk>(v: &mut Volume<'_, D>, dir: &mut Dir) -> Got<D, Option<Entry>> {
     if v.map.format == Format::ExFat { next_exfat(v, dir) } else { next_fat(v, dir) }
 }
 
 /// La riga seguente, e il blocco in cui sta.
-fn step<D: Disk>(v: &mut Volume<D>, dir: &mut Dir) -> Got<D, Option<(u64, [u8; 32])>> {
+fn step<D: Disk>(v: &mut Volume<'_, D>, dir: &mut Dir) -> Got<D, Option<(u64, [u8; 32])>> {
     let raw = v.raw(&mut dir.stream, dir.at)?;
     dir.at += 32;
     // Zero vuol dire che da qui in poi non c'è mai stato niente.
     Ok(raw.filter(|(_, r)| r[0] != 0))
 }
 
-fn next_exfat<D: Disk>(v: &mut Volume<D>, dir: &mut Dir) -> Got<D, Option<Entry>> {
+fn next_exfat<D: Disk>(v: &mut Volume<'_, D>, dir: &mut Dir) -> Got<D, Option<Entry>> {
     while let Some((block, head)) = step(v, dir)? {
         if head[0] != 0x85 {
             continue;
@@ -205,7 +205,7 @@ fn next_exfat<D: Disk>(v: &mut Volume<D>, dir: &mut Dir) -> Got<D, Option<Entry>
 }
 
 /// Un gruppo di voci exFAT che parlano dello stesso file. `None` se qualcosa non torna.
-fn whole<D: Disk>(v: &mut Volume<D>, dir: &mut Dir, head: &[u8; 32], mut spot: Spot) -> Got<D, Option<Entry>> {
+fn whole<D: Disk>(v: &mut Volume<'_, D>, dir: &mut Dir, head: &[u8; 32], mut spot: Spot) -> Got<D, Option<Entry>> {
     let more = head[1];
     if !(2..=18).contains(&more) {
         return Ok(None);
@@ -251,7 +251,7 @@ pub(crate) fn add(sum: u16, bytes: &[u8]) -> u16 {
 }
 
 /// Se ciò che una voce dice di occupare può esistere.
-fn fits<D: Disk>(v: &Volume<D>, s: &Stream) -> bool {
+fn fits<D: Disk>(v: &Volume<'_, D>, s: &Stream) -> bool {
     if s.size == 0 {
         return true;
     }
@@ -260,7 +260,7 @@ fn fits<D: Disk>(v: &Volume<D>, s: &Stream) -> bool {
     v.holds(s.first) && clusters <= v.map.clusters as u64 && last <= v.map.clusters as u64 + 2
 }
 
-fn next_fat<D: Disk>(v: &mut Volume<D>, dir: &mut Dir) -> Got<D, Option<Entry>> {
+fn next_fat<D: Disk>(v: &mut Volume<'_, D>, dir: &mut Dir) -> Got<D, Option<Entry>> {
     // Il nome lungo arriva prima, a pezzi da 13 e dall'ultimo al primo.
     let mut long = Long::NONE;
     while let Some((_, r)) = step(v, dir)? {
@@ -354,24 +354,17 @@ fn short(r: &[u8; 32]) -> Name {
     name
 }
 
-/// Ciò che la cartella principale dice del volume. Le due tabelle ci sono solo su exFAT.
-pub(crate) struct About {
-    pub label: Name,
-    /// Quali cluster sono occupati.
-    pub bitmap: Option<Stream>,
-    /// Come si passa alle maiuscole.
-    pub upcase: Option<Stream>,
-}
-
-pub(crate) fn about<D: Disk>(v: &mut Volume<D>) -> Got<D, About> {
+/// Ciò che la cartella principale dice del volume: l'etichetta, che va sulla scrivania, e su exFAT le tabelle dei
+/// cluster occupati e delle maiuscole.
+pub(crate) fn about<D: Disk>(v: &mut Volume<'_, D>) -> Got<D, (Option<Stream>, Option<Stream>)> {
     let mut dir = v.root();
-    let (mut label, mut bitmap, mut upcase) = (Name::EMPTY, None, None);
+    let (mut bitmap, mut upcase) = (None, None);
     let exfat = v.map.format == Format::ExFat;
     while let Some((_, r)) = step(v, &mut dir)? {
         match (exfat, r[0]) {
             (true, 0x83) => {
                 for i in 0..r[1].min(11) as usize {
-                    label.push(u16_at(&r, 2 + i * 2));
+                    v.desk.label.push(u16_at(&r, 2 + i * 2));
                 }
             }
             (true, 0x81) if bitmap.is_none() => {
@@ -389,15 +382,15 @@ pub(crate) fn about<D: Disk>(v: &mut Volume<D>) -> Got<D, About> {
             (false, 0xE5) => {}
             (false, _) if r[11] & 0x3F == 8 => {
                 for &b in r[..11].trim_ascii_end() {
-                    label.push(if b.is_ascii() { b as u16 } else { b'_' as u16 });
+                    v.desk.label.push(if b.is_ascii() { b as u16 } else { b'_' as u16 });
                 }
             }
             _ => {}
         }
         // Su exFAT stanno prima dei file: non serve leggere una cartella da migliaia di voci.
-        if bitmap.is_some() && !label.is_empty() && upcase.is_some() || exfat && r[0] == 0x85 && bitmap.is_some() {
+        if bitmap.is_some() && !v.desk.label.is_empty() && upcase.is_some() || exfat && r[0] == 0x85 && bitmap.is_some() {
             break;
         }
     }
-    Ok(About { label, bitmap, upcase })
+    Ok((bitmap, upcase))
 }

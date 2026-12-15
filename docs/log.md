@@ -1,10 +1,20 @@
 # Log delle sessioni
 
+## 2026-12-15 (la microSD scrive, e le pile si calcolano)
+- **La microSD dell'utente è in exFAT**, formattata dalla scheda con la sua conferma, in un secondo. Scritti e riletti 64 MB senza una parola diversa, 198 file
+  piccoli, un file allungato 100 volte, uno spostato. Ci sono rimasti sopra: 👤 da aprire su Windows.
+- Due guasti che il PC non poteva mostrare. **Dati in flash**: il DMA della microSD non ci arriva, ora `fw/sd` li fa passare dalla RAM. **Pila finita** nel
+  task della microSD: la guardia ha fermato tutto prima che rovinasse altro, ma il sistema è rimasto su uno schermo blu (C8).
+- Nuovo `tools/stacks.py`: calcola dal programma compilato quanto scende ogni task. Ha trovato anche la pila della camera al limite (portata a 6 KB).
+- Lezione: la prima versione diceva "basta" e non bastava, perché non capiva le istruzioni delle cornici più grandi. Ora, se non capisce, si rifiuta di rispondere.
+- Un volume aperto si portava dietro i suoi blocchi, copiati sulla pila a ogni passaggio: ora stanno su una `Desk` fissa. Pila da 22,7 a 13,5 KB.
+- Prossimo: C8, poi "Formatta" nella pagina della memoria e la scrittura in FAT.
+
 ## 2026-12-15 (scrivere in exFAT, sul PC)
 - `rusty-fs` scrive: file, cartelle, aggiunte in fondo, cancellare, rinominare, e la **formattazione veloce**. Nessun `unsafe`. Diecimila operazioni a caso
   confrontate con un modello, un ispettore indipendente, `exfat-fs` come secondo lettore, e la corrente tolta dopo ogni blocco. `docs/adr/0013`.
 - `fw/sd` sa scrivere, ma **sulla scheda vera non è ancora stato provato**: la prova `sd-format-test` la cancella, e aspetta la conferma dell'utente.
-- Audit chiesto dall'utente: 173 righe `unsafe` su circa 26.000, quasi tutte sull'hardware; 9 senza il commento che le spiega, da completare. Debiti nuovi nel piano: il sistema non si rialza da un errore
+- Audit chiesto dall'utente: 173 righe `unsafe` su circa 25.000, quasi tutte sull'hardware; 9 senza il commento che le spiega, da completare. Debiti nuovi nel piano: il sistema non si rialza da un errore
   (C8), e le prove sulla scheda si lanciano a mano (C9).
 - Prossimo: formattare la microSD e provarla, rileggerla su Windows, poi C8.
 
@@ -267,4 +277,5 @@
 
 ## Come lavorare col repo
 - Host: `cargo test` e `cargo run --release -p rusty-sim` nella radice (`-- --bench` per i numeri senza finestra).
+- Pile dei task: `python tools/stacks.py` dopo ogni `cargo build --release` di `fw/system`, prima di caricare. Esce con errore se una non basta.
 - Scheda: `cd fw\hello; cargo run --release` (il firmware è fuori dal workspace host, ha il suo target).

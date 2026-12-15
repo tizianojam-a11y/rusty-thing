@@ -1,6 +1,6 @@
 # ADR 0013: microSD, che cosa si legge e che cosa no
 
-Data: 2026-12-15. Stato: deciso con l'utente ("exFAT... non è l'anello per dominarli?"). La **lettura** è fatta (`rusty-fs`, `fw/sd`). La scrittura e la formattazione in exFAT sono fatte e provate sul PC; in FAT la scrittura no.
+Data: 2026-12-15. Stato: deciso con l'utente ("exFAT... non è l'anello per dominarli?"). La **lettura** è fatta (`rusty-fs`, `fw/sd`). Anche la scrittura e la formattazione in exFAT, provate sul PC e sulla scheda; in FAT la scrittura no.
 
 ## Decisione
 
@@ -27,6 +27,7 @@ La **tabella delle partizioni** è un'altra cosa rispetto al formato: si leggono
 - Un file si prepara (`draft`, `push`) e compare solo quando si salva (`save`). Abbandonarlo non lascia niente.
 - Ciò che può restare dopo una corrente mancata: un po' di spazio occupato da nessuno, o lo stesso file sotto due nomi mentre lo si sposta. Il segno "si
   sta scrivendo" resta acceso, e il PC propone di controllare la scheda. Lo spegne `sync`.
+- Il DMA della microSD non arriva ai dati in flash: `fw/sd` li fa passare da 4 KB di RAM. Chi scrive molto tenga i dati in RAM o PSRAM.
 - Non si fa: spostare una cartella dentro un'altra, scrivere su schede aperte dalla copia dell'avvio, toccare file protetti.
 - La formattazione è veloce: scrive solo le tabelle. Prima toglie l'avvio vecchio e per ultimo scrive quello nuovo: a metà la scheda risulta da formattare.
 

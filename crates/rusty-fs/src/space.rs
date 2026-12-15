@@ -55,7 +55,7 @@ pub(crate) enum Which {
     Bits,
 }
 
-impl<D: DiskMut> Volume<D> {
+impl<D: DiskMut> Volume<'_, D> {
     /// Se qui si può scrivere.
     pub fn writable(&self) -> bool {
         self.pen.able && self.map.format == Format::ExFat && self.upcase.is_some()
@@ -91,9 +91,9 @@ impl<D: DiskMut> Volume<D> {
     /// Modifica un blocco sulla scheda.
     pub(crate) fn edit(&mut self, which: Which, at: u64, change: impl FnOnce(&mut [u8; BLOCK])) -> Got<D, ()> {
         let [held, a, b] = match which {
-            Which::Table => [&mut self.table, &mut self.block, &mut self.bits],
-            Which::Block => [&mut self.block, &mut self.table, &mut self.bits],
-            Which::Bits => [&mut self.bits, &mut self.block, &mut self.table],
+            Which::Table => [&mut self.desk.table, &mut self.desk.block, &mut self.desk.bits],
+            Which::Block => [&mut self.desk.block, &mut self.desk.table, &mut self.desk.bits],
+            Which::Bits => [&mut self.desk.bits, &mut self.desk.block, &mut self.desk.table],
         };
         held.load(&mut self.disk, at)?;
         change(&mut held.data);
@@ -113,7 +113,7 @@ impl<D: DiskMut> Volume<D> {
     /// Scrive blocchi interi di dati.
     pub(crate) fn blast(&mut self, at: u64, data: &[u8]) -> Got<D, ()> {
         let end = at + (data.len() / BLOCK) as u64;
-        for held in [&mut self.block, &mut self.table, &mut self.bits] {
+        for held in [&mut self.desk.block, &mut self.desk.table, &mut self.desk.bits] {
             if (at..end).contains(&held.at) {
                 held.at = u64::MAX;
             }
@@ -191,7 +191,7 @@ impl<D: DiskMut> Volume<D> {
         let (mut i, mut run) = (from, 0);
         while i < end {
             let block = self.bit_block(i)?;
-            let b = self.bits.load(&mut self.disk, block)?;
+            let b = self.desk.bits.load(&mut self.disk, block)?;
             let stop = end.min((i / PER_BLOCK + 1) * PER_BLOCK);
             while i < stop {
                 let byte = b[i as usize / 8 % BLOCK];

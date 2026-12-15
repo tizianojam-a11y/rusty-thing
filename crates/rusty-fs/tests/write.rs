@@ -69,13 +69,17 @@ fn blank(size: usize, cluster: u32) -> Vec<u8> {
     card.data
 }
 
-fn open(card: Card) -> Volume<Card> {
+fn desk() -> &'static mut Desk {
+    Box::leak(Box::default())
+}
+
+fn open(card: Card) -> Volume<'static, Card> {
     let part = Part { start: 0, blocks: card.blocks() };
-    Volume::open(card, part).unwrap()
+    Volume::open(card, part, desk()).unwrap()
 }
 
 /// La cartella con questo percorso; vuoto è la principale.
-fn dir(v: &mut Volume<Card>, path: &str) -> Dir {
+fn dir(v: &mut Volume<'static, Card>, path: &str) -> Dir {
     let root = v.root();
     if path.is_empty() { root } else { v.find(root, path).unwrap().dir().unwrap() }
 }
@@ -251,7 +255,7 @@ fn others(data: &[u8], name: &str) -> Tree {
     found
 }
 
-fn take(v: Volume<Card>) -> Card {
+fn take(v: Volume<'static, Card>) -> Card {
     v.into_disk()
 }
 
@@ -260,7 +264,7 @@ fn what_we_write_others_read() {
     let mut v = open(Card::new(blank(64 * MB, 4096)));
     let root = v.root();
     let mut wanted = Tree::new();
-    let mut put = |v: &mut Volume<Card>, path: &str, data: Vec<u8>| {
+    let mut put = |v: &mut Volume<'static, Card>, path: &str, data: Vec<u8>| {
         let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
         let d = dir(v, folder);
         v.put(&d, name, &data, NOW).unwrap();
@@ -387,7 +391,7 @@ impl Dice {
 }
 
 /// Un'operazione a caso, fatta sulla scheda e sul modello. Dice se ha cambiato qualcosa.
-fn anything(v: &mut Volume<Card>, model: &mut Tree, dice: &mut Dice, most: usize) -> bool {
+fn anything(v: &mut Volume<'static, Card>, model: &mut Tree, dice: &mut Dice, most: usize) -> bool {
     let folders: Vec<String> = std::iter::once(String::new()).chain(model.iter().filter(|(_, d)| d.is_none()).map(|(p, _)| p.clone() + "/")).collect();
     let folder = folders[dice.roll(folders.len())].clone();
     let names = ["a", "Bè", "una foto con un nome lungo abbastanza.jpg", "ж", &"z".repeat(100), "c", "d d d d d d d d d d", "e"];
@@ -587,7 +591,7 @@ fn a_new_card_is_as_everybody_expects_it() {
         let found = parts(&mut card).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!((found[0].start, found[0].blocks), (part.start, part.blocks));
-        let mut v = Volume::open(card, part).unwrap();
+        let mut v = Volume::open(card, part, desk()).unwrap();
         assert!(v.writable() && v.format() == Format::ExFat);
         assert_eq!(v.label().chars().collect::<String>(), label.chars().take(11).collect::<String>());
         let free = v.free(&mut [0; 4096]).unwrap();
@@ -605,7 +609,7 @@ fn a_new_card_is_as_everybody_expects_it() {
         let mut hurt = inner.to_vec();
         hurt[200] ^= 0x11;
         let part = Part { start: 0, blocks: (hurt.len() / BLOCK) as u64 };
-        assert!(!Volume::open(Card::new(hurt), part).unwrap().writable());
+        assert!(!Volume::open(Card::new(hurt), part, desk()).unwrap().writable());
     }
     let mut tiny = Card::new(vec![7; MB]);
     assert_eq!(renew(&mut tiny, Blank { label: "", serial: 0, cluster: 0 }, &mut [0; 512]), Err(Trouble::Size));
@@ -625,7 +629,7 @@ fn power_can_fail_while_formatting() {
     let part = Part { start: 0, blocks: card.blocks() };
     format(&mut card, part, Blank { label: "Nuova", serial: 1, cluster: 0 }, &mut [0; 4096]).unwrap();
     for (i, (at, block)) in card.log.iter().enumerate() {
-        let seen = Volume::open(Card::new(d.clone()), part);
+        let seen = Volume::open(Card::new(d.clone()), part, desk());
         assert_eq!(seen.is_ok(), i == 0, "dopo {i} scritture");
         d[*at..at + BLOCK].copy_from_slice(block);
     }

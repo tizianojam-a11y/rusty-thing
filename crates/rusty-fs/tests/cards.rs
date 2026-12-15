@@ -64,6 +64,10 @@ fn files(many: usize) -> BTreeMap<String, Vec<u8>> {
 }
 
 /// Tutto ciò che c'è, letto da noi.
+fn desk() -> &'static mut Desk {
+    Box::leak(Box::default())
+}
+
 fn tree<D: Disk<Error = ()>>(v: &mut Volume<D>) -> BTreeMap<String, Vec<u8>> {
     let mut found = BTreeMap::new();
     let mut todo = vec![(String::new(), v.root())];
@@ -271,7 +275,7 @@ fn exfat_comes_back_whole() {
         let mut card = Card::new(data);
         let found = parts(&mut card).unwrap();
         assert_eq!(found.len(), 1, "senza tabella, il volume è tutta la scheda");
-        let mut v = Volume::open(&mut card, found[0]).unwrap();
+        let mut v = Volume::open(&mut card, found[0], desk()).unwrap();
         assert_eq!((v.format(), v.label().to_string().as_str()), (Format::ExFat, "Prova"));
         same(&tree(&mut v), &wanted);
         let root = v.root();
@@ -307,7 +311,7 @@ fn fat_comes_back_whole() {
     for (kind, ours) in [(fatfs::FatType::Fat16, Format::Fat16), (fatfs::FatType::Fat32, Format::Fat32)] {
         let mut card = Card::new(fat(64 * MB, kind, &wanted));
         let part = parts(&mut card).unwrap()[0];
-        let mut v = Volume::open(&mut card, part).unwrap();
+        let mut v = Volume::open(&mut card, part, desk()).unwrap();
         assert_eq!((v.format(), v.label().to_string().as_str()), (ours, "PROVA FAT"));
         same(&tree(&mut v), &wanted);
     }
@@ -324,13 +328,13 @@ fn free_space_agrees_with_the_others() {
             s.free_clusters() as u64 * s.cluster_size() as u64
         };
         let part = Part { start: 0, blocks: (data.len() / BLOCK) as u64 };
-        assert_eq!(Volume::open(Card::new(data), part).unwrap().free(&mut room), Ok(theirs));
+        assert_eq!(Volume::open(Card::new(data), part, desk()).unwrap().free(&mut room), Ok(theirs));
     }
     // Su exFAT nessuno lo dice: si scrive un file e si guarda di quanto cala.
     let mut free = |wanted: &BTreeMap<String, Vec<u8>>| {
         let data = exfat(32 * MB, wanted);
         let part = Part { start: 0, blocks: (data.len() / BLOCK) as u64 };
-        let mut v = Volume::open(Card::new(data), part).unwrap();
+        let mut v = Volume::open(Card::new(data), part, desk()).unwrap();
         (v.free(&mut room).unwrap(), v.cluster(), v.size())
     };
     let (empty, cluster, size) = free(&BTreeMap::new());
@@ -343,7 +347,7 @@ fn free_space_agrees_with_the_others() {
 fn names_do_not_care_about_case() {
     let mut card = Card::new(exfat(64 * MB, &files(30)));
     let part = parts(&mut card).unwrap()[0];
-    let mut v = Volume::open(&mut card, part).unwrap();
+    let mut v = Volume::open(&mut card, part, desk()).unwrap();
     let root = v.root();
     assert_eq!(v.find(root, "MUSICA/Album UNO/01 - INTRO.mp3").unwrap().size(), 3 * MB as u64 + 17);
     assert_eq!(v.find(root, "PERCHÉ COSÌ ÀÈÌÒÙ.TXT").unwrap().size(), 513);
@@ -358,7 +362,7 @@ fn reading_in_pieces_is_the_same_and_whole_is_one_request() {
     let name = "musica/album uno/01 - intro.mp3";
     for data in [exfat(64 * MB, &wanted), fat(64 * MB, fatfs::FatType::Fat16, &wanted)] {
         let part = Part { start: 0, blocks: (data.len() / BLOCK) as u64 };
-        let mut v = Volume::open(Card::new(data), part).unwrap();
+        let mut v = Volume::open(Card::new(data), part, desk()).unwrap();
         let root = v.root();
         let mut file = v.find(root, name).unwrap().file().unwrap();
         let all = &wanted[name];
@@ -378,13 +382,13 @@ fn a_file_in_one_piece_costs_few_requests() {
     let wanted = BTreeMap::from([("film.mp4".to_string(), noise(8 * MB, 9))]);
     let mut card = Card::new(exfat(64 * MB, &wanted));
     let part = parts(&mut card).unwrap()[0];
-    let mut v = Volume::open(&mut card, part).unwrap();
+    let mut v = Volume::open(&mut card, part, desk()).unwrap();
     let root = v.root();
     let mut file = v.find(root, "film.mp4").unwrap().file().unwrap();
     let mut data = vec![0; 8 * MB];
     drop(v);
     card.asked = 0;
-    let mut v = Volume::open(&mut card, part).unwrap();
+    let mut v = Volume::open(&mut card, part, desk()).unwrap();
     v.read(&mut file, 0, &mut data).unwrap();
     drop(v);
     // L'apertura ne fa una quindicina; gli 8 MB devono essere una, o poco più se serve la tabella.
@@ -426,7 +430,7 @@ fn mbr_with_logical_volumes() {
     let found = parts(&mut card).unwrap();
     assert_eq!(found.iter().map(|p| p.start as u32).collect::<Vec<_>>(), starts);
     for &p in found.iter() {
-        same(&tree(&mut Volume::open(&mut card, p).unwrap()), &small);
+        same(&tree(&mut Volume::open(&mut card, p, desk()).unwrap()), &small);
     }
 }
 
@@ -453,7 +457,7 @@ fn gpt_and_its_second_copy() {
         let mut card = Card::new(data);
         let found = parts(&mut card).unwrap();
         assert_eq!((found.len(), found[0].start, found[0].blocks), (1, start as u64, (volume.len() / BLOCK) as u64));
-        same(&tree(&mut Volume::open(&mut card, found[0]).unwrap()), &small);
+        same(&tree(&mut Volume::open(&mut card, found[0], desk()).unwrap()), &small);
     }
 }
 
@@ -461,7 +465,7 @@ fn gpt_and_its_second_copy() {
 fn what_we_do_not_read_has_a_name() {
     let part = Part { start: 0, blocks: 2048 };
     let blank = || vec![0u8; MB];
-    let kind = |data| match Volume::open(Card::new(data), part) {
+    let kind = |data| match Volume::open(Card::new(data), part, desk()) {
         Err(Fault::Unknown(f)) => f,
         _ => panic!("non si doveva aprire"),
     };
@@ -485,7 +489,7 @@ fn the_second_boot_copy_saves_an_exfat_card() {
     // Un bit nel numero di cluster: il primo avvio non torna più con la sua somma.
     data[93] ^= 4;
     let part = Part { start: 0, blocks: (data.len() / BLOCK) as u64 };
-    same(&tree(&mut Volume::open(Card::new(data), part).unwrap()), &small);
+    same(&tree(&mut Volume::open(Card::new(data), part, desk()).unwrap()), &small);
 }
 
 #[test]
@@ -510,7 +514,7 @@ fn a_ruined_card_never_panics_nor_hangs() {
             let mut card = Card::new(data);
             let Ok(found) = parts(&mut card) else { continue };
             for &p in found.iter() {
-                let Ok(mut v) = Volume::open(&mut card, p) else { continue };
+                let Ok(mut v) = Volume::open(&mut card, p, desk()) else { continue };
                 _ = v.free(&mut [0; 4096]);
                 let mut todo = vec![v.root()];
                 let mut seen = 0;

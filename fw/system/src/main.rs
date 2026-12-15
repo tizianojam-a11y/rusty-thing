@@ -81,13 +81,14 @@ const PRIO_LOG: u8 = 2;
 
 static MEM0: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new());
 static MEM1: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new());
+// Quanto serve a ognuna lo calcola `tools/stacks.py` dal programma compilato: da rilanciare a ogni aggiunta.
 static BOOT1: ConstStaticCell<esp_hal::system::Stack<4096>> = ConstStaticCell::new(esp_hal::system::Stack::new());
 static HELPER: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new());
 static TOUCH: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
-static CAMERA: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
+static CAMERA: ConstStaticCell<Stack<{ 6 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static NET: ConstStaticCell<Stack<{ 12 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static MEMORY: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
-static STORE: ConstStaticCell<Stack<{ 24 * 1024 }>> = ConstStaticCell::new(Stack::new());
+static STORE: ConstStaticCell<Stack<{ 16 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::new(Lang::It, 80));

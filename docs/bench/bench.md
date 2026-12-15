@@ -91,5 +91,10 @@
 | 2026-12-15 | dopo 7e2b47a | prova lunga: schermo, camera, microSD e Wi-Fi insieme per 7 minuti e mezzo | 0 errori su 4,2 GB letti, 0 quadri persi su oltre 7000, 0 riavvii | `sd-test,camera-test`, letture da 1 MB a 12,5-13,2 MB/s; Wi-Fi collegato ma quasi fermo; camera a 16,6 quadri al secondo perché la stanza era buia |
 | 2026-12-15 | dopo 7e2b47a | microSD, una lettura fallita: senza rimedio / riconoscendola da capo | non riparte più / riparte in 13 ms, dati identici | 6 errori provocati chiedendo blocchi oltre la fine; l'errore stesso tiene il controller 420 ms |
 | 2026-12-15 | dopo 7e2b47a | primo ingresso in rete dopo un riavvio brusco, scheda->PC nei primi 20 s: senza / con l'uscita ordinata | fermo o sotto 3,5 Mbit/s, con un solo 6,7 / da 2,5 a 18,7, ma un avvio su tre fermo | `speed-test`, 3 avvii ciascuno: indica, non dimostra. Nei primi 5 s è fermo sempre |
+| 2026-12-15 | dopo 3da09a9 | microSD 7600 MB, formattazione veloce in exFAT | 0,68-1,01 s | `sd-format-test`, 4 volte, col Wi-Fi che entra in rete |
+| 2026-12-15 | dopo 3da09a9 | microSD, scrittura di 64 MB a pezzi da 1 MB | 7,2-7,8 MB/s, un MB in 290-600 ms al massimo | file exFAT in un pezzo solo; non si sa ancora quanto dipenda dalla scheda |
+| 2026-12-15 | dopo 3da09a9 | microSD, rilettura dello stesso file | 16,3 MB/s, nessuna parola diversa | attraverso `rusty-fs` |
+| 2026-12-15 | dopo 3da09a9 | microSD, file piccoli e aggiunte in fondo | 27 ms per file nuovo, 26 ms per riga aggiunta | 200 file e 100 righe; ogni modifica va subito sulla scheda |
+| 2026-12-15 | dopo 3da09a9 | pila del task della microSD: calcolata / misurata | 13520 / 12196 byte | `tools/stacks.py` contro "pila libera"; prima di `Desk` 22720 calcolati |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.
