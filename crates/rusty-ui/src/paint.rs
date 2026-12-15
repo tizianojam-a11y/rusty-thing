@@ -104,11 +104,19 @@ impl<'a> Painter<'a> {
     }
 
     pub fn fill(&mut self, r: Rect, color: Color) {
+        self.flood(r, self.theme.color(color));
+    }
+
+    /// Nero pieno, che nessun tema cambia.
+    pub fn black(&mut self, r: Rect) {
+        self.flood(r, 0);
+    }
+
+    fn flood(&mut self, r: Rect, color: u16) {
         let c = cut(self.clip, r);
         if c.w <= 0 || c.h <= 0 {
             return;
         }
-        let color = self.theme.color(color);
         if c.w == self.width {
             // Righe contigue: una scrittura sola.
             let end = c.w * c.h;
@@ -116,6 +124,33 @@ impl<'a> Painter<'a> {
         }
         for y in c.y..c.bottom() {
             fill_run(self.span(y, c.x, c.right()), color);
+        }
+    }
+
+    /// Una griglia di quadretti grandi `side` pixel, larga `width` e con l'angolo in (`x`, `y`): `cells`
+    /// sono indici in `colors`. Deve stare tutta nella larghezza dello schermo.
+    pub fn cells(&mut self, x: i32, y: i32, side: i32, width: usize, cells: &[u8], colors: &[u16; 256]) {
+        let height = (cells.len() / width) as i32;
+        let at = Rect::new(x, y, width as i32 * side, height * side);
+        let c = cut(self.clip, at);
+        if c.w < at.w || c.h <= 0 {
+            return;
+        }
+        let (mut done, mut row) = (-1, c.y);
+        while row < c.bottom() {
+            let j = (row - y) / side;
+            if j == done {
+                // Le righe dello stesso quadretto sono uguali: si copia quella sopra.
+                let from = ((row - 1 - self.y0) * self.width + x) as usize;
+                self.buf.copy_within(from..from + at.w as usize, from + self.width as usize);
+            } else {
+                let src = &cells[j as usize * width..][..width];
+                for (px, &i) in self.span(row, c.x, c.right()).chunks_exact_mut(side as usize).zip(src) {
+                    px.fill(colors[i as usize]);
+                }
+                done = j;
+            }
+            row += 1;
         }
     }
 

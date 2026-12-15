@@ -42,6 +42,7 @@ pub mod input;
 pub mod keyboard;
 mod paint;
 pub mod settings;
+pub mod splash;
 pub mod strings;
 pub mod theme;
 pub mod widgets;

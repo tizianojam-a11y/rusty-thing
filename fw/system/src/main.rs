@@ -33,6 +33,7 @@ use rusty_time::DateTime;
 use rusty_ui::{
     Buffers, Painter,
     settings::{self, SettingsScreen},
+    splash::Splash,
     strings::Lang,
     theme::DARK,
     wifi::{Action, Failure, MAX_NETWORKS, Network, Status},
@@ -61,6 +62,7 @@ static MEMORY: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new())
 static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 static SCREEN: ConstStaticCell<SettingsScreen> = ConstStaticCell::new(SettingsScreen::new(Lang::It, 80));
+static SPLASH: ConstStaticCell<Splash> = ConstStaticCell::new(Splash::new());
 
 /// L'ultimo stato delle dita, e quando il chip l'ha segnalato.
 static FINGERS: Mutex<Cell<(TouchState, u64)>> =
@@ -137,6 +139,14 @@ fn robot(screen: Task) -> ! {
 struct Page<'a>(&'a SettingsScreen);
 
 impl gfx::Picture for Page<'_> {
+    fn paint(&self, rows: &mut [u16], width: usize, y: usize) {
+        self.0.paint(&mut Painter::new(rows, width, y as i32, &DARK));
+    }
+}
+
+struct Opening<'a>(&'a Splash);
+
+impl gfx::Picture for Opening<'_> {
     fn paint(&self, rows: &mut [u16], width: usize, y: usize) {
         self.0.paint(&mut Painter::new(rows, width, y as i32, &DARK));
     }
@@ -258,6 +268,26 @@ fn main() -> ! {
     let mut seen = None;
     let mut report = Report::default();
     let mut answered = 0;
+    // L'apertura non fa aspettare nessuno: radio, rete e impostazioni lavorano intanto. Un tocco la salta.
+    let splash = SPLASH.take();
+    while splash.advance(rt::now()) && critical_section::with(|cs| FINGERS.borrow(cs).get()).0.count == 0 {
+        let bands = buffers.plan(splash.take_dirty(), panel.back_index());
+        if !bands.is_empty() {
+            let t = rt::now();
+            gfx::compose(&Opening(splash), panel.back_buffer(), width, bands.iter(), &mut lane, Some(helper));
+            let painted = rt::now();
+            if panel.present().is_err() || rt::block_on_until(panel.shown(), rt::now() + 100_000).is_none() {
+                log::error!("il DMA del display non avanza");
+            }
+            report.frame(bands.len(), painted - t, rt::now() - painted, None);
+            // La luce si accende quando il primo quadro è già a schermo.
+            light.set(screen.brightness());
+        }
+        // A ogni quadro del pannello, o al prossimo fotogramma se è più lontano.
+        rt::park_until(splash.next().max(rt::now() + 1_000));
+    }
+    screen.enter(&critical_section::with(|cs| FINGERS.borrow(cs).get()).0);
+    report.print();
     loop {
         let revision = service::view(|v| v.revision);
         if seen.replace(revision) != Some(revision) {
@@ -280,7 +310,6 @@ fn main() -> ! {
             if rt::block_on_until(panel.shown(), rt::now() + 100_000).is_none() {
                 log::error!("il DMA del display non avanza");
             }
-            // La luce si accende quando il primo quadro è già a schermo.
             light.set(screen.brightness());
         } else if screen.animating() {
             rt::sleep(FRAME_US);

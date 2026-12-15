@@ -116,6 +116,12 @@ impl SettingsScreen {
         self.view == View::Wifi && self.wifi.animating()
     }
 
+    /// Si arriva da un'altra schermata: le dita già appoggiate non contano finché non si staccano.
+    pub fn enter(&mut self, touch: &TouchState) {
+        self.pointer.ignore(touch);
+        self.dirty = Bands::ALL;
+    }
+
     /// Un passo: lo stato del touch e l'istante in microsecondi. Restituisce al massimo un'azione.
     pub fn handle(&mut self, touch: &TouchState, now: u64) -> Option<Action<'_>> {
         if self.view == View::Wifi {

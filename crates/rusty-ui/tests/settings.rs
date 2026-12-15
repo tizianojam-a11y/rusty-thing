@@ -179,3 +179,11 @@ fn dirty_bands_never_miss_a_pixel_across_pages() {
         }
     }
 }
+
+#[test]
+fn the_finger_that_skips_the_opening_presses_nothing() {
+    let mut r = Rig::new();
+    r.s.enter(&finger(ENGLISH.0, ENGLISH.1));
+    assert_eq!(r.step(finger(ENGLISH.0, ENGLISH.1)).or(r.step(NOBODY)), None);
+    assert!(r.tap(ENGLISH).is_some());
+}

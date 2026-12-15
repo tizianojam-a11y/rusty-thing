@@ -58,5 +58,7 @@
 | 2026-12-15 | dopo 636743b | impostazioni: ricomporre la pagina intera / solo la riga del cursore | 4,2 / 0,8 ms | fw/system `touch-test`, dito finto a 100 letture al secondo, due core |
 | 2026-12-15 | dopo 636743b | impostazioni: dal dito al quadro consegnato, trascinando la luminosità | massimo 10,7 ms, compresa l'apertura del Wi-Fi e il cambio di lingua | come sopra, 231 quadri in 20 s |
 | 2026-12-15 | dopo 636743b | impostazioni: scritture nella flash per una trascinata intera | 1 (circa 190 valori attraversati) | come sopra, si salva mezzo secondo dopo l'ultimo cambio |
+| 2026-12-15 | dopo 9c39bf0 | apertura: fotogrammi mostrati / composizione media e massima | 84 su 84 / 5,5 e 7,4 ms (a disposizione 33) | fw/system, un avvio, due core, radio e rete in avvio intanto |
+| 2026-12-15 | dopo 9c39bf0 | apertura: spazio occupato | 289 KB nel programma, 68 KB per la griglia | 84 fotogrammi da 340x200 quadretti, solo le differenze |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

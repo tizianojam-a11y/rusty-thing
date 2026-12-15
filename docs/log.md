@@ -1,5 +1,12 @@
 # Log delle sessioni
 
+## 2026-12-15 (schermata di apertura)
+- All'accensione il polpo del logo morde il panino, il chip si accende e sale la scritta: 3,4 s, si salta con un tocco. Radio e rete partono
+  intanto. `tools/splashgen.py` fa tutto partendo da `assets/logo-originale.webp` e scrive anche `assets/logo.png`, il logo da usare.
+- Il disegno è quello originale dell'utente, e così deve restare: via la R, e il tentacolo a sinistra gira dietro l'altro invece di finire a
+  punta (validato dall'utente). Ogni altro ritocco va fatto vedere prima.
+- Da provare con un dito vero: saltare l'apertura. La prova automatica c'è solo per "il dito che salta non preme nulla nella pagina sotto".
+
 ## 2026-12-15 (pagina delle impostazioni)
 - Il sistema ora parte da "Impostazioni": Wi-Fi (col nome della rete in uso), luminosità e lingua. La luce segue il dito, e tutto resta dopo lo
   spegnimento. Minimo 5%: sotto, lo schermo sarebbe nero e non si potrebbe più rialzare.
