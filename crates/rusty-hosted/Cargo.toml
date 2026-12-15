@@ -5,4 +5,11 @@ edition = "2024"
 publish = false
 description = "Il protocollo ESP-Hosted verso il chip radio ESP32-C6: messaggi e cornici, senza hardware."
 
+[features]
+# Scrive nel log ciò che passa col dispositivo collegato, chiavi e indirizzi esclusi.
+trace = []
+
 [dependencies]
+rusty-hal = { path = "../rusty-hal" }
+aes = { version = "0.8.4", default-features = false }
+log = "0.4"

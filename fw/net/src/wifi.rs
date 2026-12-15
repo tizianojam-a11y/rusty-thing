@@ -5,7 +5,7 @@ use esp_hal::gpio::Output;
 use heapless::Deque;
 use rusty_hosted::{
     frame::{self, Assembler, kind},
-    hci::Scanner,
+    hci::Host,
     pb::Writer,
     wifi::{self, ANSWER, Event, Network, command},
 };
@@ -21,13 +21,13 @@ pub struct Wifi<'d> {
     uid: u32,
     /// Eventi ancora da leggere.
     events: Deque<Event, 8>,
-    /// La ricerca dei dispositivi Bluetooth. Sta qui perché le sue risposte arrivano anche in mezzo a
+    /// I dispositivi Bluetooth. Sta qui perché le sue risposte arrivano anche in mezzo a
     /// quelle del Wi-Fi.
-    pub bluetooth: &'static mut Scanner,
+    pub bluetooth: &'static mut Host,
 }
 
 impl<'d> Wifi<'d> {
-    pub fn new(link: Link<'d>, assembler: &'static mut Assembler, bluetooth: &'static mut Scanner) -> Self {
+    pub fn new(link: Link<'d>, assembler: &'static mut Assembler, bluetooth: &'static mut Host) -> Self {
         Self { link, assembler, uid: 0, events: Deque::new(), bluetooth }
     }
 
@@ -110,10 +110,17 @@ impl<'d> Wifi<'d> {
         self.call(command::DISCONNECT, ANSWER_TIME, |_| (), |_| ())
     }
 
-    /// Spedisce il prossimo comando Bluetooth, se c'è.
+    /// Spedisce tutto ciò che il Bluetooth ha da dire adesso.
     pub fn advance_bluetooth(&mut self) -> Result<(), Error> {
         let Self { link, bluetooth, .. } = self;
-        link.send_with(|buf| bluetooth.next(buf, rt::now()))
+        let mut len = 1;
+        while len > 0 {
+            link.send_with(|buf| {
+                len = bluetooth.next(buf, rt::now());
+                len
+            })?;
+        }
+        Ok(())
     }
 
     /// Dà un comando e aspetta la risposta, che `read` interpreta. I pacchetti di rete che arrivano

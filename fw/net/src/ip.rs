@@ -330,7 +330,7 @@ impl Ip {
 }
 
 /// Numeri imprevedibili dal generatore del chip.
-fn random() -> u64 {
+pub(crate) fn random() -> u64 {
     let rng = esp_hal::rng::Rng::new();
     (rng.random() as u64) << 32 | rng.random() as u64
 }

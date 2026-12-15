@@ -11,6 +11,7 @@ use esp_hal::{
 };
 use log::{error, info, warn};
 use rusty_bsp::settings::Region;
+use rusty_hosted::peer::Bond;
 use rusty_rt as rt;
 use rusty_settings::{Journal, SavedNetwork, Settings};
 
@@ -60,6 +61,11 @@ pub fn change(f: impl FnOnce(&mut Settings)) {
 /// Una rete in cui si è entrati: da ora ci si rientra da soli.
 pub fn remember(name: &[u8], password: &[u8]) {
     change(|s| s.network = SavedNetwork::new(name, password));
+}
+
+/// Il gamepad abbinato, o nessuno.
+pub fn remember_gamepad(bond: Option<Bond>) {
+    change(|s| s.gamepad = bond.map(|b| b.to_bytes()));
 }
 
 /// Il task che salva.

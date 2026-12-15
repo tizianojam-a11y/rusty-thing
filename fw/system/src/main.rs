@@ -25,6 +25,7 @@ use rusty_gfx::{self as gfx, Lane, LaneMemory};
 use rusty_hal::{Display, Touch, TouchState};
 use rusty_hosted::{
     hci::{Class, State},
+    peer::{Address, Bond, Fault, Link as Pairing},
     wifi::Security,
 };
 use rusty_net::{
@@ -35,7 +36,7 @@ use rusty_rt::{self as rt, Stack, Task};
 use rusty_time::DateTime;
 use rusty_ui::{
     Buffers, Painter,
-    bluetooth::{Device, MAX_DEVICES},
+    bluetooth::{Device, Link, MAX_DEVICES},
     settings::{self, SettingsScreen},
     splash::Splash,
     strings::{Lang, Text},
@@ -215,7 +216,7 @@ fn refresh_nearby(screen: &mut SettingsScreen) {
     // Che cosa c'è intorno, senza nomi né indirizzi: quelli non vanno nel log.
     let known = |c: Class| near.devices.iter().filter(|d| d.class == c).count();
     info!("bluetooth: {:?}, dispositivi {}, gamepad {}, tastiere e mouse {}", near.state, near.devices.len(), known(Class::Gamepad), known(Class::Keyboard) + known(Class::Mouse) + known(Class::Input));
-    let mut list = [Device { name: &[], kind: None, signal: 0 }; MAX_DEVICES];
+    let mut list = [Device { id: 0, name: &[], kind: None, signal: 0 }; MAX_DEVICES];
     for (to, d) in list.iter_mut().zip(&near.devices) {
         let kind = match d.class {
             Class::Unknown => None,
@@ -228,9 +229,32 @@ fn refresh_nearby(screen: &mut SettingsScreen) {
             Class::Phone => Some(Text::Phone),
             Class::Computer => Some(Text::Computer),
         };
-        *to = Device { name: d.name(), kind, signal: d.signal };
+        *to = Device { id: pack(Address { bytes: d.address, random: d.random }), name: d.name(), kind, signal: d.signal };
     }
     screen.bluetooth.set_devices(&list[..near.devices.len().min(MAX_DEVICES)], near.state == State::Broken);
+    let (link, peer) = near.gamepad;
+    let link = match link {
+        Pairing::Off => Link::Off,
+        Pairing::Waiting => Link::Waiting,
+        Pairing::Connecting => Link::Connecting,
+        Pairing::Connected => Link::Connected,
+        Pairing::Failed(why) => Link::Failed(match why {
+            Fault::NoAnswer => Text::PadSilent,
+            Fault::Pairing(_) => Text::PairingFailed,
+            Fault::NotAPad | Fault::Lost(_) => Text::OtherFailure,
+        }),
+    };
+    screen.bluetooth.set_link(link, pack(peer));
+}
+
+/// Un indirizzo Bluetooth in un numero solo, e ritorno.
+fn pack(a: Address) -> u64 {
+    a.bytes.iter().rev().fold(a.random as u64, |n, &b| n << 8 | b as u64)
+}
+
+fn unpack(id: u64) -> Address {
+    let b = id.to_le_bytes();
+    Address { bytes: [b[0], b[1], b[2], b[3], b[4], b[5]], random: b[6] != 0 }
 }
 
 /// Esegue ciò che l'utente ha chiesto. La luce segue da sola la schermata, a ogni quadro.
@@ -238,6 +262,8 @@ fn obey(action: settings::Action) {
     let action = match action {
         settings::Action::Brightness(b) => return memory::change(|s| s.brightness = b),
         settings::Action::Language(l) => return memory::change(|s| s.language = (l == Lang::En) as u8),
+        settings::Action::ConnectGamepad(id) => return send(Some(Command::ConnectGamepad(unpack(id)))),
+        settings::Action::ForgetGamepad => return send(Some(Command::ForgetGamepad)),
         settings::Action::SearchBluetooth(on) => return send(Some(Command::SearchBluetooth(on))),
         settings::Action::Wifi(action) => action,
     };
@@ -291,7 +317,7 @@ fn main() -> ! {
             .with_data2(p.GPIO16)
             .with_data3(p.GPIO17)
             .into_async();
-        service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage, memory::remember)
+        service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage, memory::remember, memory::remember_gamepad)
     });
     if let Some(journal) = journal {
         rt::spawn("memoria", PRIO_MEMORY, Cpu::ProCpu, MEMORY.take(), move || memory::run(journal));
@@ -303,6 +329,9 @@ fn main() -> ! {
         service::command(Command::Rejoin(known));
     }
     service::command(Command::Scan);
+    if let Some(g) = &settings.gamepad {
+        service::command(Command::AwaitGamepad(Bond::from_bytes(g)));
+    }
     match touch {
         Ok(touch) => {
             let screen = Task::current();
@@ -361,6 +390,7 @@ fn main() -> ! {
         if core::mem::replace(&mut heard, revision) != revision {
             refresh_nearby(screen);
         }
+        screen.bluetooth.set_pad(service::gamepad());
         let (fingers, at) = critical_section::with(|cs| FINGERS.borrow(cs).get());
         if let Some(action) = screen.handle(&fingers, rt::now()) {
             obey(action);

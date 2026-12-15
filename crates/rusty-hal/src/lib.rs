@@ -73,3 +73,38 @@ pub trait Touch {
     /// Legge lo stato corrente dei tocchi, senza bloccare.
     fn read(&mut self) -> Result<TouchState, Self::Error>;
 }
+
+/// Un gamepad in questo istante.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pad {
+    /// Levetta sinistra e destra: x verso destra, y verso il basso; 0 = ferma.
+    pub left: (i16, i16),
+    pub right: (i16, i16),
+    /// Grilletti, da 0 a 1023.
+    pub triggers: (u16, u16),
+    /// Un bit per tasto: vedi [`button`].
+    pub buttons: u32,
+}
+
+pub mod button {
+    pub const A: u32 = 1 << 0;
+    pub const B: u32 = 1 << 1;
+    pub const X: u32 = 1 << 2;
+    pub const Y: u32 = 1 << 3;
+    pub const LB: u32 = 1 << 4;
+    pub const RB: u32 = 1 << 5;
+    pub const VIEW: u32 = 1 << 6;
+    pub const MENU: u32 = 1 << 7;
+    pub const HOME: u32 = 1 << 8;
+    pub const LEFT_STICK: u32 = 1 << 9;
+    pub const RIGHT_STICK: u32 = 1 << 10;
+    pub const SHARE: u32 = 1 << 11;
+    pub const UP: u32 = 1 << 12;
+    pub const RIGHT: u32 = 1 << 13;
+    pub const DOWN: u32 = 1 << 14;
+    pub const LEFT: u32 = 1 << 15;
+}
+
+impl Pad {
+    pub const IDLE: Self = Self { left: (0, 0), right: (0, 0), triggers: (0, 0), buttons: 0 };
+}

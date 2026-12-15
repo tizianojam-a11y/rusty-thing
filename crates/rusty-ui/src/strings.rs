@@ -64,7 +64,10 @@ strings! {
     Nearby: "Dispositivi vicini", "Nearby devices";
     Devices: "Dispositivi", "Devices";
     Nameless: "Senza nome", "Unnamed";
-    SearchOnly: "Per ora si può solo cercare", "Search only, for now";
+    PickGamepad: "Tocca un gamepad per usarlo", "Tap a gamepad to use it";
+    TurnOn: "Accendi il tuo gamepad", "Turn on your gamepad";
+    PadSilent: "Il gamepad non risponde", "Gamepad not responding";
+    PairingFailed: "Abbinamento non riuscito", "Pairing failed";
     Retry: "Riprova", "Retry";
     RadioSilent: "Il Bluetooth non risponde", "Bluetooth not responding";
     Keyboard: "Tastiera", "Keyboard";

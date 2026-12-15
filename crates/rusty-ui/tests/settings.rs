@@ -3,7 +3,7 @@
 use rusty_hal::{SCREEN_H, SCREEN_W, TouchPoint, TouchState};
 use rusty_ui::{
     BAND, Buffers, Painter,
-    bluetooth::Device,
+    bluetooth::{Device, Link},
     settings::{Action, MIN_BRIGHTNESS, SettingsScreen},
     strings::{Lang, Text},
     theme::DARK,
@@ -162,9 +162,14 @@ fn dirty_bands_never_miss_a_pixel_across_pages() {
                     let mut list = Vec::new();
                     for _ in 0..rng.below(20) {
                         let (name, kind) = pool[rng.below(4) as usize];
-                        list.push(Device { name, kind, signal: -40 - rng.below(50) as i8 });
+                        list.push(Device { id: rng.below(9), name, kind, signal: -40 - rng.below(50) as i8 });
                     }
                     r.s.bluetooth.set_devices(&list, rng.below(8) == 0);
+                }
+                8 => r.s.bluetooth.set_link([Link::Off, Link::Waiting, Link::Connecting, Link::Connected, Link::Failed(Text::PadSilent)][rng.below(5) as usize], rng.below(9)),
+                9..20 => {
+                    let mut v = || rng.below(65536) as u16;
+                    r.s.bluetooth.set_pad(rusty_hal::Pad { left: (v() as i16, v() as i16), right: (v() as i16, 0), triggers: (v() % 1024, 1023), buttons: v() as u32 });
                 }
                 _ => {}
             }
@@ -204,7 +209,7 @@ fn bluetooth_searches_only_while_its_page_is_open() {
     let mut r = Rig::new();
     let home = r.pixels();
     assert_eq!(r.tap(OPEN_BLUETOOTH).as_deref(), Some("SearchBluetooth(true)"));
-    let device = |name, kind, signal| Device { name, kind, signal };
+    let device = |name, kind, signal| Device { id: 5, name, kind, signal };
     let some = [device(b"K780", Some(Text::Keyboard), -50), device(b"", None, -60), device(b"", Some(Text::Watch), -70)];
     let empty = r.pixels();
     r.s.bluetooth.set_devices(&some, false);
@@ -224,4 +229,22 @@ fn bluetooth_searches_only_while_its_page_is_open() {
     assert_eq!(r.tap((200, 544)), None);
     r.s.bluetooth.set_devices(&[], true);
     assert_eq!(r.tap((200, 544)).as_deref(), Some("SearchBluetooth(true)"));
+}
+
+#[test]
+fn a_gamepad_connects_with_a_tap() {
+    let mut r = Rig::new();
+    r.tap(OPEN_BLUETOOTH);
+    let device = |id, kind| Device { id, name: b"Xbox", kind, signal: -50 };
+    r.s.bluetooth.set_devices(&[device(1, Some(Text::Keyboard)), device(2, Some(Text::Gamepad))], false);
+    let (row, bottom) = ((600, 200), (200, 544));
+    assert_eq!(r.tap(bottom), None);
+    assert_eq!(r.tap(row).as_deref(), Some("ConnectGamepad(2)"));
+    r.s.bluetooth.set_link(Link::Connected, 2);
+    assert_eq!(r.tap(row), None, "uno alla volta");
+    let still = r.pixels();
+    r.s.take_dirty();
+    r.s.bluetooth.set_pad(rusty_hal::Pad { buttons: rusty_hal::button::A, ..Default::default() });
+    assert!((1..=13).contains(&r.s.take_dirty().len()) && still != r.pixels());
+    assert_eq!(r.tap(bottom).as_deref(), Some("ForgetGamepad"));
 }

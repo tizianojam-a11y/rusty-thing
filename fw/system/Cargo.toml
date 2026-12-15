@@ -14,6 +14,8 @@ speed-test = ["rusty-net/speed-test"]
 touch-test = []
 # Due task si svegliano di continuo, uno per core, e dicono chi fa tardare le interruzioni.
 latency-test = ["rusty-rt/latency"]
+# Scrive nel log ogni pacchetto scambiato col dispositivo Bluetooth.
+bluetooth-trace = ["rusty-hosted/trace"]
 
 [dependencies]
 rusty-settings = { path = "../../crates/rusty-settings" }

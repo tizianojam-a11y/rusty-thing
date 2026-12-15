@@ -3,18 +3,20 @@
 //! L'interfaccia non aspetta mai la rete: manda un [`Command`] e guarda [`view`].
 
 use crate::{
-    ip::{Ip, Memory},
+    ip::{Ip, Memory, random},
     link::{Buffers, Error, Link},
     wifi::Wifi,
 };
-use core::{cell::RefCell, mem, ptr, sync::atomic};
+use core::{cell::{Cell, RefCell}, mem, ptr, sync::atomic};
 use critical_section::Mutex;
 use esp_hal::{Async, gpio::Output, sdmmc::Slot};
 use rusty_hosted::{
     frame::Assembler,
-    hci::{Device, MAX_DEVICES, Scanner, State},
+    hci::{Device, Host, MAX_DEVICES, State},
+    peer::{Address, Bond, Link as Pairing},
     wifi::{Event, Network},
 };
+use rusty_hal::Pad;
 use rusty_kernel::channel::Channel;
 use rusty_rt as rt;
 
@@ -84,6 +86,11 @@ pub enum Command {
     Leave,
     /// Comincia o smette di cercare i dispositivi Bluetooth vicini: vedi [`nearby`].
     SearchBluetooth(bool),
+    ConnectGamepad(Address),
+    /// Aspetta un gamepad già abbinato.
+    AwaitGamepad(Bond),
+    /// Scollega il gamepad e dimentica l'abbinamento.
+    ForgetGamepad,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,10 +157,19 @@ pub fn view<R>(f: impl FnOnce(&View) -> R) -> R {
 pub struct Nearby {
     pub state: State,
     pub devices: heapless::Vec<Device, MAX_DEVICES>,
+    /// Il gamepad: a che punto è e qual è.
+    pub gamepad: (Pairing, Address),
 }
 
-static NEARBY: Mutex<RefCell<Nearby>> = Mutex::new(RefCell::new(Nearby { state: State::Off, devices: heapless::Vec::new() }));
+static NEARBY: Mutex<RefCell<Nearby>> = Mutex::new(RefCell::new(Nearby { state: State::Off, devices: heapless::Vec::new(), gamepad: (Pairing::Off, Address { bytes: [0; 6], random: false }) }));
 static NEARBY_REVISION: atomic::AtomicU32 = atomic::AtomicU32::new(0);
+
+static GAMEPAD: Mutex<Cell<Pad>> = Mutex::new(Cell::new(Pad::IDLE));
+
+/// Tasti e levette del gamepad in questo istante; fermo se non ce n'è uno.
+pub fn gamepad() -> Pad {
+    critical_section::with(|cs| GAMEPAD.borrow(cs).get())
+}
 
 /// Cambia a ogni novità di [`nearby`].
 pub fn nearby_revision() -> u32 {
@@ -198,13 +214,13 @@ fn wake() {
 pub struct Storage {
     pub buffers: Buffers,
     pub assembler: Assembler,
-    pub bluetooth: Scanner,
+    pub bluetooth: Host,
     pub memory: Memory,
 }
 
 impl Storage {
     pub const fn new() -> Self {
-        Self { buffers: Buffers::new(), assembler: Assembler::new(), bluetooth: Scanner::new(), memory: Memory::new() }
+        Self { buffers: Buffers::new(), assembler: Assembler::new(), bluetooth: Host::new(), memory: Memory::new() }
     }
 }
 
@@ -222,6 +238,7 @@ struct Service<'d> {
     ip: Ip,
     /// Riceve nome e password di una rete appena si è ottenuto un indirizzo: ora si sa che sono giusti.
     proven: fn(&[u8], &[u8]),
+    paired: fn(Option<Bond>),
     wanted: Option<Credentials>,
     /// Tentativi falliti di fila.
     failures: u32,
@@ -247,7 +264,7 @@ struct Service<'d> {
 
 /// Esegue la rete, per sempre. Se il chip radio smette di rispondere lo riavvia e rientra nella rete.
 /// `proven` riceve nome e password di ogni rete nuova in cui si è entrati davvero, per salvarli.
-pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut Storage, proven: fn(&[u8], &[u8])) -> ! {
+pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut Storage, proven: fn(&[u8], &[u8]), paired: fn(Option<Bond>)) -> ! {
     let Storage { buffers, assembler, bluetooth, memory } = storage;
     let mut wifi = Wifi::new(Link::new(slot, buffers), assembler, bluetooth);
     let mac = loop {
@@ -260,6 +277,7 @@ pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut St
         wifi,
         ip: Ip::new(memory, mac),
         proven,
+        paired,
         wanted: None,
         failures: 0,
         trusted: false,
@@ -340,11 +358,18 @@ impl Service<'_> {
         if bluetooth.news(rt::now()) {
             critical_section::with(|cs| {
                 let n = &mut *NEARBY.borrow_ref_mut(cs);
-                n.state = bluetooth.state();
+                (n.state, n.gamepad) = (bluetooth.state(), bluetooth.link());
                 n.devices.clear();
                 let _ = n.devices.extend_from_slice(bluetooth.devices());
             });
             NEARBY_REVISION.fetch_add(1, atomic::Ordering::Release);
+            wake();
+        }
+        if let Some(bond) = bluetooth.take_bond() {
+            (self.paired)(bond);
+        }
+        if let Some(pad) = bluetooth.take_pad() {
+            critical_section::with(|cs| GAMEPAD.borrow(cs).set(pad));
             wake();
         }
         let bluetooth = bluetooth.due();
@@ -396,6 +421,9 @@ impl Service<'_> {
             Command::Join(wanted) => self.want(wanted, false)?,
             Command::Rejoin(wanted) => self.want(wanted, true)?,
             Command::SearchBluetooth(on) => self.wifi.bluetooth.want(on),
+            Command::ConnectGamepad(to) => self.wifi.bluetooth.connect(to, seed(), rt::now()),
+            Command::AwaitGamepad(bond) => self.wifi.bluetooth.remember(bond, seed()),
+            Command::ForgetGamepad => self.wifi.bluetooth.forget(rt::now()),
             Command::Leave => {
                 (self.wanted, self.retry) = (None, NEVER);
                 self.abandon()?;
@@ -540,6 +568,11 @@ impl Service<'_> {
         }
         Ok(())
     }
+}
+
+/// Numeri a caso per un abbinamento.
+fn seed() -> [u8; 16] {
+    (((random() as u128) << 64) | random() as u128).to_le_bytes()
 }
 
 /// Un comando rifiutato dal chip non è un guasto del collegamento: `Ok(false)`.

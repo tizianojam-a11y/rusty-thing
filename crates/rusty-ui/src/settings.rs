@@ -19,6 +19,9 @@ pub enum Action<'a> {
     Wifi(wifi::Action<'a>),
     /// Comincia o smette di cercare i dispositivi vicini: si cerca solo a pagina aperta.
     SearchBluetooth(bool),
+    /// Collega il gamepad con questo `id`.
+    ConnectGamepad(u64),
+    ForgetGamepad,
     /// In percentuale, da [`MIN_BRIGHTNESS`] a 100. Arriva a ogni passo del dito.
     Brightness(u8),
     Language(Lang),
@@ -116,8 +119,14 @@ impl SettingsScreen {
             View::Wifi => dirty.add(wifi),
             View::Bluetooth => dirty.add(bluetooth),
             // Qualunque novità della rete, qui, è una riga sola.
-            View::Home if !wifi.is_empty() => dirty.mark(WIFI),
-            View::Home => {}
+            View::Home => {
+                if !wifi.is_empty() {
+                    dirty.mark(WIFI);
+                }
+                if !bluetooth.is_empty() {
+                    dirty.mark(BLUETOOTH);
+                }
+            }
         }
         dirty
     }
@@ -152,14 +161,16 @@ impl SettingsScreen {
                 };
             }
             View::Bluetooth => {
-                return Some(Action::SearchBluetooth(match self.bluetooth.handle(touch, now)? {
-                    bluetooth::Action::Search(on) => on,
+                return Some(match self.bluetooth.handle(touch, now)? {
+                    bluetooth::Action::Search(on) => Action::SearchBluetooth(on),
+                    bluetooth::Action::Connect(id) => Action::ConnectGamepad(id),
+                    bluetooth::Action::Forget => Action::ForgetGamepad,
                     bluetooth::Action::Close => {
                         self.view = View::Home;
                         self.enter(touch);
-                        false
+                        Action::SearchBluetooth(false)
                     }
-                }));
+                });
             }
         }
         let mut action = None;
@@ -224,7 +235,8 @@ impl SettingsScreen {
         self.paint_card(p, BLUETOOTH, Icon::Bluetooth, Text::Bluetooth, face);
         p.icon(Icon::Next, Rect::new(BLUETOOTH.right() - 56, BLUETOOTH.y, 32, BLUETOOTH.h), Color::Dim, face);
         let value = Rect { y: BLUETOOTH.y, ..value };
-        p.label(&SMALL, value, Align::Right, Text::Nearby.get(self.lang).chars(), Color::Dim, face);
+        let text = if self.bluetooth.connected() { Text::Connected } else { Text::Nearby };
+        p.label(&SMALL, value, Align::Right, text.get(self.lang).chars(), Color::Dim, face);
 
         self.paint_card(p, LIGHT, Icon::Sun, Text::Brightness, Color::Panel);
         self.light.paint(p, Color::Panel);

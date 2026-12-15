@@ -15,6 +15,8 @@ const PER_SECTOR: u32 = SECTOR / PAGE;
 /// "RST" e la versione del formato.
 const MAGIC: u32 = u32::from_le_bytes(*b"RST\x01");
 const ERASED: u32 = u32::MAX;
+/// Quanto occupa un gamepad abbinato.
+pub const GAMEPAD: usize = 33;
 /// Numero progressivo e contenuto stanno fra la sigla e la somma di controllo.
 const BODY: usize = 8;
 
@@ -68,10 +70,12 @@ pub struct Settings {
     /// 0 = italiano, 1 = inglese.
     pub language: u8,
     pub network: Option<SavedNetwork>,
+    /// Il gamepad abbinato. Che cosa contiene lo sa chi l'ha messo, ma c'è la sua chiave.
+    pub gamepad: Option<[u8; GAMEPAD]>,
 }
 
 impl Settings {
-    pub const DEFAULT: Self = Self { brightness: 80, language: 0, network: None };
+    pub const DEFAULT: Self = Self { brightness: 80, language: 0, network: None, gamepad: None };
 
     fn encode(&self, number: u32) -> [u32; WORDS] {
         let mut b = [0u8; PAGE as usize];
@@ -83,6 +87,11 @@ impl Settings {
             (b[BODY + 2], b[BODY + 3]) = (n.name.len, n.password.len);
             b[BODY + 4..BODY + 36].copy_from_slice(&n.name.bytes);
             b[BODY + 36..BODY + 100].copy_from_slice(&n.password.bytes);
+        }
+        // Le registrazioni di prima qui hanno zeri: nessun gamepad.
+        if let Some(g) = &self.gamepad {
+            b[BODY + 100] = 1;
+            b[BODY + 101..][..GAMEPAD].copy_from_slice(g);
         }
         let mut page = [0; WORDS];
         for (w, b) in page.iter_mut().zip(b.as_chunks::<4>().0) {
@@ -106,7 +115,8 @@ impl Settings {
             0 => None,
             len => Some(SavedNetwork::new(part(BODY + 4, len, 32)?, part(BODY + 36, b[BODY + 3], 64)?)?),
         };
-        Some((page[1], Self { brightness: b[BODY].min(100), language: b[BODY + 1], network }))
+        let gamepad = (b[BODY + 100] == 1).then(|| b[BODY + 101..][..GAMEPAD].try_into().ok()).flatten();
+        Some((page[1], Self { brightness: b[BODY].min(100), language: b[BODY + 1], network, gamepad }))
     }
 }
 
@@ -159,13 +169,14 @@ impl<S: Store> Journal<S> {
         &self.saved
     }
 
-    /// Salva, se qualcosa è cambiato. Quando una rete si dimentica o si sostituisce, cancella anche
-    /// tutte le copie vecchie: la sua password non deve restare nella flash.
+    /// Salva, se qualcosa è cambiato. Quando una rete o un gamepad si dimentica o si sostituisce,
+    /// cancella anche tutte le copie vecchie: password e chiavi non devono restare nella flash.
     pub fn save(&mut self, settings: &Settings) -> Result<(), Error<S::Error>> {
         if *settings == self.saved {
             return Ok(());
         }
-        let wipe = self.saved.network.is_some() && self.saved.network != settings.network;
+        let wipe = self.saved.network.is_some() && self.saved.network != settings.network
+            || self.saved.gamepad.is_some() && self.saved.gamepad != settings.gamepad;
         let pages = self.store.sectors() * PER_SECTOR;
         let number = self.last.map_or(1, |(_, n)| n + 1);
         let page = settings.encode(number);
@@ -261,7 +272,7 @@ mod tests {
     }
 
     fn with(brightness: u8, password: &[u8]) -> Settings {
-        Settings { brightness, language: 1, network: SavedNetwork::new(b"Casa", password) }
+        Settings { brightness, language: 1, network: SavedNetwork::new(b"Casa", password), gamepad: Some(*b"chiave-del-gamepad-di-33-caratteri".first_chunk().unwrap()) }
     }
 
     fn reopen(flash: &Fake) -> Settings {
@@ -310,6 +321,10 @@ mod tests {
         j.save(&Settings { network: None, ..with(40, b"") }).unwrap();
         assert!(!j.store.contains(b"segreta-2") && !j.store.contains(b"Casa"));
         assert!(reopen(&j.store).network.is_none() && reopen(&j.store).brightness == 40);
+        assert!(j.store.contains(b"chiave-del-gamepad"));
+        let last = Settings { network: None, gamepad: None, ..with(40, b"") };
+        j.save(&last).unwrap();
+        assert!(!j.store.contains(b"chiave-del-gamepad") && reopen(&j.store) == last);
     }
 
     /// La corrente manca in ogni punto possibile: restano le impostazioni di prima o le nuove, e il
