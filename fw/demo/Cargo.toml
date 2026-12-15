@@ -6,7 +6,7 @@ publish = false
 
 [features]
 # Misure all'avvio: CPU, memorie, costo di ogni layer, segnale della retroilluminazione.
-probe = []
+probe = ["rusty-ppu/selftest"]
 
 [dependencies]
 rusty-bsp = { path = "../bsp" }

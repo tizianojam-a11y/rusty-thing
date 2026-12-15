@@ -13,8 +13,15 @@
 
 #![cfg_attr(not(feature = "std"), no_std)]
 
-#[cfg(test)]
+pub mod direct;
+#[cfg(any(test, feature = "selftest"))]
 mod reference;
+#[cfg(any(test, feature = "selftest"))]
+pub mod selftest;
+
+pub use direct::{DirectTile, DirectTiles, TileInfo};
+use core::mem::MaybeUninit;
+use direct::{TilePtrs, TileRun};
 
 pub const TILE: usize = 8;
 pub const TILE_BYTES: usize = TILE * TILE;
@@ -71,11 +78,17 @@ impl MapEntry {
 #[derive(Clone, Copy)]
 pub struct Tileset<'a> {
     pub pixels: &'a [u8],
+    /// Gli stessi tile già in RGB565, se l'app li ha convertiti: i layer ne approfittano.
+    pub direct: DirectTiles<'a>,
 }
 
 impl<'a> Tileset<'a> {
     pub const fn new(pixels: &'a [u8]) -> Self {
-        Self { pixels }
+        Self { pixels, direct: DirectTiles::NONE }
+    }
+    /// Aggiunge la versione convertita di *questo* tileset con la tavolozza della scena.
+    pub const fn with_direct(self, direct: DirectTiles<'a>) -> Self {
+        Self { direct, ..self }
     }
     #[inline]
     pub fn count(&self) -> usize {
@@ -265,8 +278,10 @@ pub fn render_band(scene: &Scene, rows: &mut [u16], w: usize, y0: usize) -> Fram
             n += 1;
         }
     }
+    let mut runs = [const { TileRun::NEW }; MAX_LAYERS];
+    let mut ptrs = [const { [MaybeUninit::uninit(); direct::MAX_BLOCKS + 1] }; MAX_LAYERS];
     for (i, row) in rows.chunks_exact_mut(w).enumerate() {
-        render_line(scene, row, y0 as i32 + i as i32, &active[..n], &mut stats);
+        render_line(scene, row, y0 as i32 + i as i32, &active[..n], &mut runs, &mut ptrs, &mut stats);
         stats.lines += 1;
     }
     stats
@@ -276,15 +291,52 @@ pub fn render_band(scene: &Scene, rows: &mut [u16], w: usize, y0: usize) -> Fram
 /// sprite normali, layer prio 1, sprite prio.
 ///
 /// `active` elenca, in ordine OAM, gli sprite visibili che possono toccare questa riga.
-fn render_line(scene: &Scene, row: &mut [u16], y: i32, active: &[u16], stats: &mut FrameStats) {
-    fill(row, scene.backdrop);
+fn render_line(
+    scene: &Scene,
+    row: &mut [u16],
+    y: i32,
+    active: &[u16],
+    runs: &mut [TileRun; MAX_LAYERS],
+    ptrs: &mut [TilePtrs; MAX_LAYERS],
+    stats: &mut FrameStats,
+) {
+    let visible = |l: &&Layer| l.enabled && l.rows.0 <= y && y < l.rows.1;
+
+    // Il primo layer, dal davanti, che copre tutta la riga: da lì in giù non serve comporre nulla,
+    // tranne i tile con priorità, che passano comunque davanti.
+    let mut bottom = MAX_LAYERS;
+    let mut with_prio = 0u32;
+    for (li, layer) in scene.layers.iter().enumerate() {
+        let Some(layer) = layer.as_ref().filter(visible) else { continue };
+        if !direct::usable(layer, row) {
+            // Di questo layer non si sa se ha priorità: non si può saltare, né lui né chi lo copre.
+            bottom = MAX_LAYERS;
+            break;
+        }
+        let look = direct::look(layer, &mut runs[li], &mut ptrs[li], row.len(), y);
+        with_prio |= (look.has_prio as u32) << li;
+        if look.covers && bottom == MAX_LAYERS {
+            bottom = li + 1;
+        }
+    }
+    if bottom == MAX_LAYERS {
+        fill(row, scene.backdrop);
+    }
 
     // I tile con priorità sono rari: alla prima passata ogni layer dice se su questa riga ne ha,
     // e la seconda visita solo quelli.
-    let mut with_prio = 0u32;
-    for (li, layer) in scene.layers.iter().enumerate().rev() {
-        if let Some(layer) = layer.as_ref().filter(|l| l.enabled && l.rows.0 <= y && y < l.rows.1) {
-            with_prio |= (draw_layer(layer, scene.palette, row, y, false) as u32) << li;
+    for (li, layer) in scene.layers[..bottom].iter().enumerate().rev() {
+        if let Some(layer) = layer.as_ref().filter(visible) {
+            let prio = if direct::usable(layer, row) {
+                let left = direct::draw(layer, &mut runs[li], &mut ptrs[li], row, y);
+                if left.has_flips {
+                    draw_layer_line(layer, scene.palette, row, y, Only::Flipped);
+                }
+                left.has_prio
+            } else {
+                draw_layer(layer, scene.palette, row, y, false)
+            };
+            with_prio |= (prio as u32) << li;
         }
     }
     draw_sprites_line(scene, active, row, y, false, stats);
@@ -306,7 +358,7 @@ fn draw_layer(layer: &Layer, pal: &[Rgb565; 256], row: &mut [u16], y: i32, want_
     }
     match &layer.affine {
         Some(aff) => draw_affine_line(layer, aff, pal, row, y, want_prio),
-        None => draw_layer_line(layer, pal, row, y, want_prio),
+        None => draw_layer_line(layer, pal, row, y, if want_prio { Only::Prio } else { Only::Normal }),
     }
 }
 
@@ -412,8 +464,30 @@ fn blit_part(dst: &mut [u16], (lo, hi): Row8, skip: usize, pal: &[Rgb565; 256]) 
     }
 }
 
+/// Quali tile disegna una passata di [`draw_layer_line`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Only {
+    /// Quelli senza priorità.
+    Normal,
+    /// Quelli con priorità.
+    Prio,
+    /// Quelli senza priorità ma specchiati, che il percorso veloce lascia indietro.
+    Flipped,
+}
+
+impl Only {
+    #[inline(always)]
+    fn skips(self, e: MapEntry) -> bool {
+        match self {
+            Only::Normal => e.prio(),
+            Only::Prio => !e.prio(),
+            Only::Flipped => e.prio() || !(e.flip_x() || e.flip_y()),
+        }
+    }
+}
+
 #[inline]
-fn draw_layer_line(layer: &Layer, pal: &[Rgb565; 256], row: &mut [u16], y: i32, want_prio: bool) -> bool {
+fn draw_layer_line(layer: &Layer, pal: &[Rgb565; 256], row: &mut [u16], y: i32, only: Only) -> bool {
     let sy = (y + layer.scroll_y).rem_euclid((layer.map_h * TILE) as i32) as usize;
     let sx = layer.scroll_x.rem_euclid((layer.map_w * TILE) as i32) as usize;
     let map_row = &layer.map[sy / TILE * layer.map_w..][..layer.map_w];
@@ -427,7 +501,7 @@ fn draw_layer_line(layer: &Layer, pal: &[Rgb565; 256], row: &mut [u16], y: i32, 
     let (left, rest) = row.split_at_mut(head);
     let mut tx = sx / TILE;
     if head > 0 {
-        skipped_prio |= part(left, &tiles, map_row[tx], in_y, skip, pal, want_prio);
+        skipped_prio |= part(left, &tiles, map_row[tx], in_y, skip, pal, only);
         tx = (tx + 1) % map_row.len();
     }
     let (mut whole, right) = rest.as_chunks_mut::<TILE>();
@@ -436,7 +510,7 @@ fn draw_layer_line(layer: &Layer, pal: &[Rgb565; 256], row: &mut [u16], y: i32, 
         let n = whole.len().min(map_row.len() - tx);
         let (now, later) = whole.split_at_mut(n);
         for (dst, &entry) in now.iter_mut().zip(&map_row[tx..tx + n]) {
-            if entry.prio() != want_prio {
+            if only.skips(entry) {
                 skipped_prio |= entry.prio();
                 continue;
             }
@@ -450,7 +524,7 @@ fn draw_layer_line(layer: &Layer, pal: &[Rgb565; 256], row: &mut [u16], y: i32, 
         }
     }
     if !right.is_empty() {
-        skipped_prio |= part(right, &tiles, map_row[tx], in_y, 0, pal, want_prio);
+        skipped_prio |= part(right, &tiles, map_row[tx], in_y, 0, pal, only);
     }
     skipped_prio
 }
@@ -463,9 +537,9 @@ fn part(
     in_y: usize,
     skip: usize,
     pal: &[Rgb565; 256],
-    want_prio: bool,
+    only: Only,
 ) -> bool {
-    if entry.prio() != want_prio {
+    if only.skips(entry) {
         return entry.prio();
     }
     let r = if entry.flip_y() { TILE - 1 - in_y } else { in_y };
@@ -496,101 +570,12 @@ fn draw_affine_line(
     let mut skipped_prio = false;
 
     if aff.wrap && pow2 {
-        // Lati potenza di due: il wrap è una maschera invece di una divisione per pixel.
-        let (mask_x, mask_y) = (layer.map_w - 1, layer.map_h - 1);
-        let pixels = layer.tiles.pixels;
-        let wrap_at = (layer.tiles.count() * TILE_BYTES).max(1);
-        const TILE_SHIFT: u32 = FP_SHIFT + TILE.trailing_zeros();
-        const IN_TILE: u32 = (1 << TILE_SHIFT) - 1;
-        // Verso l'orizzonte si cambia tile ogni paio di pixel: il calcolo dei tratti costerebbe più
-        // dei pixel, quindi si passa dalla mappa a ogni pixel, quattro alla volta.
-        if !want_prio && line.du.unsigned_abs().max(line.dv.unsigned_abs()) > FP_ONE as u32 * 5 / 4 {
-            let shift = layer.map_w.trailing_zeros();
-            let mut step = || {
-                let at = (u, v);
-                u = u.wrapping_add(line.du);
-                v = v.wrapping_add(line.dv);
-                at
-            };
-            let cell = |(u, v): (i32, i32)| map[((v >> TILE_SHIFT) as usize & mask_y) << shift | ((u >> TILE_SHIFT) as usize & mask_x)];
-            let inside = |(u, v): (i32, i32)| {
-                (v >> (FP_SHIFT - TILE.trailing_zeros())) as usize & (TILE_BYTES - TILE) | (u >> FP_SHIFT) as usize & (TILE - 1)
-            };
-            let mut one = |d: &mut u16, e: MapEntry, (u, v): (i32, i32)| {
-                let (px, py) = ((u >> FP_SHIFT) as usize & (TILE - 1), (v >> FP_SHIFT) as usize & (TILE - 1));
-                skipped_prio |= plot_texel(d, layer, e, px, py, pal, false);
-            };
-            let (groups, rest) = row.as_chunks_mut::<4>();
-            for d in groups {
-                let p = [step(), step(), step(), step()];
-                let e = p.map(cell);
-                // Voci senza flag e dentro il tileset: basta un confronto per tutte e quattro.
-                if (e[0].0 | e[1].0 | e[2].0 | e[3].0) > 0x0FFF {
-                    for k in 0..4 {
-                        one(&mut d[k], e[k], p[k]);
-                    }
-                    continue;
-                }
-                let at = [0, 1, 2, 3].map(|k| (e[k].0 as usize) << 6 | inside(p[k]));
-                if at.iter().any(|&a| a >= pixels.len()) {
-                    for k in 0..4 {
-                        one(&mut d[k], e[k], p[k]);
-                    }
-                    continue;
-                }
-                let c = at.map(|a| pixels[a] as usize);
-                for (d, c) in d.iter_mut().zip(c) {
-                    if c != 0 {
-                        *d = pal[c];
-                    }
-                }
-            }
-            for d in rest {
-                let p = step();
-                one(d, cell(p), p);
-            }
-            return skipped_prio;
-        }
-        // Reciproci dei passi in 0.32, arrotondati per difetto: una divisione per riga, non per tile.
-        let inverse = |d: i32| u32::try_from((1u64 << 32) / d.unsigned_abs().max(1) as u64).unwrap_or(u32::MAX);
-        let (inv_u, inv_v) = (inverse(line.du), inverse(line.dv));
-        // Passi ancora possibili prima di uscire dal tile. Può dirne qualcuno in meno, mai in più:
-        // in quel caso si rientra semplicemente nello stesso tile.
-        let steps = |c: i32, d: i32, inv: u32| {
-            let c = c as u32 & IN_TILE;
-            let dist = if d < 0 { c } else { IN_TILE - c };
-            ((dist as u64 * inv as u64) >> 32) as usize
+        let direct = &layer.tiles.direct;
+        return if direct.tiles.is_empty() {
+            draw_affine_wrapped(layer, &line, &Indexed::new(&layer.tiles, pal), row, want_prio)
+        } else {
+            draw_affine_wrapped(layer, &line, direct, row, want_prio)
         };
-        let mut rest = row;
-        while !rest.is_empty() {
-            let n = steps(u, line.du, inv_u).min(steps(v, line.dv, inv_v)) + 1;
-            let len = n.min(rest.len());
-            let (run, later) = core::mem::take(&mut rest).split_at_mut(len);
-            rest = later;
-            let (tx, ty) = ((u >> TILE_SHIFT) as usize & mask_x, (v >> TILE_SHIFT) as usize & mask_y);
-            let entry = map[ty * layer.map_w + tx];
-            if entry.prio() == want_prio {
-                let mut at = entry.tile() * TILE_BYTES;
-                if at >= wrap_at {
-                    at %= wrap_at;
-                }
-                let tile: &[u8; TILE_BYTES] = pixels[at..at + TILE_BYTES].first_chunk().unwrap();
-                // Solo la parte interna al tile, portata in cima alla parola. Specchiare 7-x è
-                // negare i bit, e il passo cambia segno.
-                let local = |c: i32, d: i32, flip: bool| {
-                    let (c, d) = ((c as u32) << (32 - TILE_SHIFT), (d as u32) << (32 - TILE_SHIFT));
-                    if flip { (!c, d.wrapping_neg()) } else { (c, d) }
-                };
-                let (cu, du) = local(u, line.du, entry.flip_x());
-                let (cv, dv) = local(v, line.dv, entry.flip_y());
-                draw_run(run, tile, pal, (cu, cv), (du, dv));
-            } else {
-                skipped_prio |= entry.prio();
-            }
-            u = u.wrapping_add(line.du.wrapping_mul(run.len() as i32));
-            v = v.wrapping_add(line.dv.wrapping_mul(run.len() as i32));
-        }
-        return skipped_prio;
     }
     for d in row {
         let (mut px, mut py) = (u >> FP_SHIFT, v >> FP_SHIFT);
@@ -609,41 +594,178 @@ fn draw_affine_line(
     skipped_prio
 }
 
-/// Pixel consecutivi di una riga affine che cadono tutti nello stesso tile. Le coordinate hanno i
-/// tre bit interi in cima alla parola. A gruppi di quattro: le letture in fila non si aspettano.
-#[inline(always)]
-fn draw_run(
-    run: &mut [u16],
-    tile: &[u8; TILE_BYTES],
-    pal: &[Rgb565; 256],
-    (mut u, mut v): (u32, u32),
-    (du, dv): (u32, u32),
-) {
-    const TOP: u32 = 32 - TILE.trailing_zeros();
-    let mut texel = || {
-        let at = (v >> (TOP - TILE.trailing_zeros()) & (TILE_BYTES - TILE) as u32) | u >> TOP;
-        u = u.wrapping_add(du);
-        v = v.wrapping_add(dv);
-        tile[at as usize] as usize
-    };
-    let (groups, rest) = run.as_chunks_mut::<4>();
-    for d in groups {
-        let c = [texel(), texel(), texel(), texel()];
-        if c[0] != 0 && c[1] != 0 && c[2] != 0 && c[3] != 0 {
-            *d = c.map(|c| pal[c]);
-        } else {
-            for (d, c) in d.iter_mut().zip(c) {
-                if c != 0 {
-                    *d = pal[c];
-                }
+/// Da dove vengono i pixel di un layer affine: indici più tavolozza, o tile già convertiti.
+trait Texels {
+    type Tile: Copy;
+    fn tile(&self, n: usize) -> Self::Tile;
+    /// Scrive in `d[k]` il pixel `at[k]` (0..64) del tile `t[k]`, se non è trasparente.
+    fn put<const N: usize>(&self, t: [Self::Tile; N], at: [usize; N], d: &mut [u16; N]);
+}
+
+struct Indexed<'a> {
+    pixels: &'a [[u8; TILE_BYTES]],
+    pal: &'a [Rgb565; 256],
+}
+
+impl<'a> Indexed<'a> {
+    fn new(tiles: &Tileset<'a>, pal: &'a [Rgb565; 256]) -> Self {
+        Self { pixels: tiles.pixels.as_chunks().0, pal }
+    }
+}
+
+impl<'a> Texels for Indexed<'a> {
+    type Tile = &'a [u8; TILE_BYTES];
+    #[inline(always)]
+    fn tile(&self, mut n: usize) -> Self::Tile {
+        if n >= self.pixels.len() {
+            n %= self.pixels.len().max(1);
+        }
+        &self.pixels[n]
+    }
+    #[inline(always)]
+    fn put<const N: usize>(&self, t: [Self::Tile; N], at: [usize; N], d: &mut [u16; N]) {
+        // Prima tutte le letture, poi i colori: in fila non si aspettano l'una con l'altra.
+        let c: [usize; N] = core::array::from_fn(|k| t[k][at[k] & (TILE_BYTES - 1)] as usize);
+        for (d, c) in d.iter_mut().zip(c) {
+            if c != 0 {
+                *d = self.pal[c];
             }
         }
     }
-    for d in rest {
-        let c = texel();
-        if c != 0 {
-            *d = pal[c];
+}
+
+impl<'a> Texels for DirectTiles<'a> {
+    /// Il tile, e se è opaco per intero.
+    type Tile = (&'a [u16; TILE_BYTES], bool);
+    #[inline(always)]
+    fn tile(&self, mut n: usize) -> Self::Tile {
+        if n >= self.tiles.len() {
+            n %= self.tiles.len().max(1);
         }
+        (self.tiles[n].rows.as_flattened().try_into().unwrap(), self.info[n].opaque == 0xFF)
+    }
+    #[inline(always)]
+    fn put<const N: usize>(&self, t: [Self::Tile; N], at: [usize; N], d: &mut [u16; N]) {
+        let c: [u16; N] = core::array::from_fn(|k| t[k].0[at[k] & (TILE_BYTES - 1)]);
+        if t.iter().all(|t| t.1) {
+            *d = c;
+            return;
+        }
+        for (d, c) in d.iter_mut().zip(c) {
+            if c != direct::KEY {
+                *d = c;
+            }
+        }
+    }
+}
+
+/// Riga affine su una mappa con lati potenza di due che si ripete: il wrap è una maschera invece
+/// di una divisione per pixel.
+#[inline]
+fn draw_affine_wrapped<T: Texels>(layer: &Layer, line: &AffineLine, texels: &T, row: &mut [u16], want_prio: bool) -> bool {
+    const TILE_SHIFT: u32 = FP_SHIFT + TILE.trailing_zeros();
+    const IN_TILE: u32 = (1 << TILE_SHIFT) - 1;
+    let map = &layer.map[..layer.map_w * layer.map_h];
+    let (mask_x, mask_y) = (layer.map_w - 1, layer.map_h - 1);
+    let shift = layer.map_w.trailing_zeros();
+    let cell = |u: i32, v: i32| map[((v >> TILE_SHIFT) as usize & mask_y) << shift | ((u >> TILE_SHIFT) as usize & mask_x)];
+    let (mut u, mut v) = (line.u0, line.v0);
+    let mut skipped_prio = false;
+
+    // Verso l'orizzonte si cambia tile ogni paio di pixel: il calcolo dei tratti costerebbe più
+    // dei pixel, quindi si passa dalla mappa a ogni pixel, quattro alla volta.
+    if !want_prio && line.du.unsigned_abs().max(line.dv.unsigned_abs()) > FP_ONE as u32 * 5 / 4 {
+        let mut step = || {
+            let at = (u, v);
+            u = u.wrapping_add(line.du);
+            v = v.wrapping_add(line.dv);
+            let in_x = (at.0 >> FP_SHIFT) as usize & (TILE - 1);
+            let in_y = (at.1 >> (FP_SHIFT - TILE.trailing_zeros())) as usize & (TILE_BYTES - TILE);
+            (cell(at.0, at.1), in_y | in_x)
+        };
+        let mut one = |d: &mut u16, (e, at): (MapEntry, usize)| {
+            if e.prio() {
+                skipped_prio = true;
+                return;
+            }
+            let flip = if e.flip_x() { TILE - 1 } else { 0 } | if e.flip_y() { TILE_BYTES - TILE } else { 0 };
+            texels.put([texels.tile(e.tile())], [at ^ flip], core::array::from_mut(d));
+        };
+        let (groups, rest) = row.as_chunks_mut::<4>();
+        for d in groups {
+            let p = [step(), step(), step(), step()];
+            // Voci senza alcun flag (il caso normale): un confronto per tutte e quattro.
+            if p[0].0.0 | p[1].0.0 | p[2].0.0 | p[3].0.0 <= 0x0FFF {
+                texels.put(p.map(|p| texels.tile(p.0.0 as usize)), p.map(|p| p.1), d);
+            } else {
+                for (d, p) in d.iter_mut().zip(p) {
+                    one(d, p);
+                }
+            }
+        }
+        for d in rest {
+            one(d, step());
+        }
+        return skipped_prio;
+    }
+
+    // Reciproci dei passi in 0.32, arrotondati per difetto: una divisione per riga, non per tile.
+    let inverse = |d: i32| match d.unsigned_abs() {
+        0 | 1 => u32::MAX,
+        // Minore di 2^32 / d al più di uno: basta la divisione a 32 bit, che l'hardware sa fare.
+        d => u32::MAX / d,
+    };
+    let (inv_u, inv_v) = (inverse(line.du), inverse(line.dv));
+    // Passi ancora possibili prima di uscire dal tile. Può dirne qualcuno in meno, mai in più:
+    // in quel caso si rientra semplicemente nello stesso tile.
+    let steps = |c: i32, d: i32, inv: u32| {
+        let c = c as u32 & IN_TILE;
+        let dist = if d < 0 { c } else { IN_TILE - c };
+        ((dist as u64 * inv as u64) >> 32) as usize
+    };
+    let mut rest = row;
+    while !rest.is_empty() {
+        let n = steps(u, line.du, inv_u).min(steps(v, line.dv, inv_v)) + 1;
+        let len = n.min(rest.len());
+        let (run, later) = core::mem::take(&mut rest).split_at_mut(len);
+        rest = later;
+        let entry = cell(u, v);
+        if entry.prio() == want_prio {
+            // Solo la parte interna al tile, portata in cima alla parola. Specchiare 7-x è
+            // negare i bit, e il passo cambia segno.
+            let local = |c: i32, d: i32, flip: bool| {
+                let (c, d) = ((c as u32) << (32 - TILE_SHIFT), (d as u32) << (32 - TILE_SHIFT));
+                if flip { (!c, d.wrapping_neg()) } else { (c, d) }
+            };
+            let (cu, du) = local(u, line.du, entry.flip_x());
+            let (cv, dv) = local(v, line.dv, entry.flip_y());
+            draw_run(run, texels, texels.tile(entry.tile()), (cu, cv), (du, dv));
+        } else {
+            skipped_prio |= entry.prio();
+        }
+        u = u.wrapping_add(line.du.wrapping_mul(len as i32));
+        v = v.wrapping_add(line.dv.wrapping_mul(len as i32));
+    }
+    skipped_prio
+}
+
+/// Pixel consecutivi di una riga affine che cadono tutti nello stesso tile. Le coordinate hanno i
+/// tre bit interi in cima alla parola.
+#[inline(always)]
+fn draw_run<T: Texels>(run: &mut [u16], texels: &T, tile: T::Tile, (mut u, mut v): (u32, u32), (du, dv): (u32, u32)) {
+    const TOP: u32 = 32 - TILE.trailing_zeros();
+    let mut next = || {
+        let at = (v >> (TOP - TILE.trailing_zeros()) & (TILE_BYTES - TILE) as u32) | u >> TOP;
+        u = u.wrapping_add(du);
+        v = v.wrapping_add(dv);
+        at as usize
+    };
+    let (groups, rest) = run.as_chunks_mut::<4>();
+    for d in groups {
+        texels.put([tile; 4], [next(), next(), next(), next()], d);
+    }
+    for d in rest {
+        texels.put([tile], [next()], core::array::from_mut(d));
     }
 }
 
@@ -882,117 +1004,19 @@ mod tests {
         assert_eq!(st.sprites_dropped, 5);
     }
 
-    /// Generatore pseudo-casuale per i test: scene diverse ma sempre le stesse.
-    struct Rng(u32);
-    impl Rng {
-        fn next(&mut self) -> u32 {
-            self.0 ^= self.0 << 13;
-            self.0 ^= self.0 >> 17;
-            self.0 ^= self.0 << 5;
-            self.0
-        }
-        fn below(&mut self, n: u32) -> u32 {
-            self.next() % n
-        }
-        fn range(&mut self, lo: i32, hi: i32) -> i32 {
-            lo + self.below((hi - lo) as u32) as i32
-        }
-    }
-
     #[test]
     fn to_fixed_matches_64_bit_conversion() {
-        let mut g = Rng(99);
+        let mut g = selftest::Rng(99);
         for _ in 0..200_000 {
             let v = g.range(-2_000_000, 2_000_000) as f32 / (1 << g.below(20)) as f32;
             assert_eq!(to_fixed(v), (v * FP_ONE as f32) as i64 as i32, "{v}");
         }
     }
 
-    /// 400 scene casuali (scroll, flip, priorità, affine, sprite fuori schermo e oltre il limite
-    /// per riga, tile oltre il tileset): la versione veloce deve dare gli stessi pixel e gli stessi
-    /// contatori di quella di riferimento.
     #[test]
     fn fast_path_matches_reference() {
-        let mut g = Rng(0x1234_5678);
-        let mut pal = [0u16; 256];
-        for p in pal.iter_mut() {
-            *p = g.next() as u16;
-        }
-        for case in 0..400 {
-            // Metà dei casi parte da un indirizzo dispari: si provano entrambe le letture dei tile.
-            #[repr(align(4))]
-            struct Aligned([u8; 12 * TILE_BYTES + 1]);
-            let mut store = Aligned([0; 12 * TILE_BYTES + 1]);
-            let shift = case % 2;
-            let tiles = &mut store.0[shift..shift + 12 * TILE_BYTES];
-            for tile in tiles.chunks_exact_mut(TILE_BYTES) {
-                let kind = g.below(5);
-                let solid = g.next() as u8;
-                for p in tile.iter_mut() {
-                    *p = match kind {
-                        0 => 0,
-                        1 => solid,
-                        2 => g.next() as u8 | 1,
-                        _ => if g.below(2) == 0 { 0 } else { g.next() as u8 },
-                    };
-                }
-            }
-            let (map_w, map_h) = if g.below(2) == 0 { (8, 4) } else { (7, 5) };
-            let mut map = [MapEntry::default(); 35];
-            for e in map.iter_mut() {
-                let flags = if g.below(3) == 0 { g.next() as u16 & 0xF000 } else { 0 };
-                *e = MapEntry::with_flags(g.below(16) as u16, flags);
-            }
-            let w = g.range(1, 120) as usize;
-            let h = g.range(1, 40) as usize;
-            // Passi da un quarto di pixel (zoom) a trenta pixel (orizzonte).
-            let step = [1, 4, 12, 120][g.below(4) as usize];
-            let mut lines = [AffineLine::default(); 40];
-            for l in lines.iter_mut() {
-                *l = AffineLine {
-                    u0: g.next() as i32,
-                    v0: g.next() as i32,
-                    du: g.range(-FP_ONE, FP_ONE) * step / 4,
-                    dv: g.range(-FP_ONE, FP_ONE) * step / 4,
-                };
-            }
-            let mut layers = [None; MAX_LAYERS];
-            for slot in layers.iter_mut().take(g.below(5) as usize) {
-                let mut l = Layer::new(Tileset::new(tiles), &map, map_w, map_h);
-                l.scroll_x = g.range(-300, 300);
-                l.scroll_y = g.range(-300, 300);
-                l.enabled = g.below(8) != 0;
-                if g.below(4) == 0 {
-                    l.rows = (g.range(-5, 20), g.range(0, 45));
-                }
-                if g.below(3) == 0 {
-                    let n = g.range(1, 41) as usize;
-                    l.affine = Some(Affine { lines: &lines[..n], y0: g.range(-5, 20), wrap: g.below(3) != 0 });
-                }
-                *slot = Some(l);
-            }
-            let mut sprites = [Sprite::default(); 150];
-            for s in sprites.iter_mut() {
-                *s = Sprite {
-                    x: g.range(-20, 130) as i16,
-                    y: g.range(-20, 45) as i16,
-                    tile: g.below(14) as u16,
-                    size: g.below(2) as u8,
-                    flags: g.next() as u8,
-                };
-            }
-            let scene = Scene {
-                palette: &pal,
-                backdrop: g.next() as u16,
-                layers,
-                sprites: &sprites[..g.below(151) as usize],
-                sprite_tiles: Tileset::new(tiles),
-            };
-            let (mut a, mut b) = ([0u16; 120 * 40], [0u16; 120 * 40]);
-            let sa = reference::render(&scene, &mut a[..w * h], w, h);
-            let sb = render(&scene, &mut b[..w * h], w, h);
-            assert_eq!(sa, sb, "contatori diversi nel caso {case}");
-            assert!(a == b, "pixel diversi nel caso {case} ({w}x{h})");
+        if let Err(e) = selftest::run(0..4000) {
+            panic!("{e:?}");
         }
     }
 }

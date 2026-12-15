@@ -70,6 +70,11 @@ fn main() -> ! {
     let lane1 = Lane::new(MEM1.take(), p.DMA_AXI_CH1).expect("DMA del core 1");
     #[cfg(feature = "probe")]
     {
+        // Il percorso veloce contro quello di riferimento, sulla CPU vera.
+        match rusty_ppu::selftest::run(0..1000) {
+            Ok(()) => info!("autotest PPU: 1000 scene casuali identiche al riferimento"),
+            Err(e) => info!("autotest PPU FALLITO: {e:?}"),
+        }
         probe::light(&mut light);
         probe::cpu();
         probe::run(lane0.scratch(), panel.back_buffer());

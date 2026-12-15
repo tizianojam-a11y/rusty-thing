@@ -69,6 +69,9 @@ pub struct Demo {
     h: usize,
     pal: [Rgb565; 256],
     tiles: Vec<u8>,
+    /// I tile dei layer già in RGB565, per il percorso veloce della PPU.
+    direct: Vec<DirectTile>,
+    direct_info: Vec<TileInfo>,
     sprite_tiles: Vec<u8>,
     sky: Vec<MapEntry>,
     wall: Vec<MapEntry>,
@@ -139,13 +142,20 @@ impl Demo {
             s.flags = Sprite::VISIBLE | if i % 7 == 0 { Sprite::FLIP_X } else { 0 };
         }
 
+        let tiles = build_tiles();
+        let n = tiles.len() / TILE_BYTES;
+        let (mut direct, mut direct_info) = (vec![DirectTile::EMPTY; n], vec![TileInfo::default(); n]);
+        DirectTiles::convert(&Tileset::new(&tiles), &pal, &mut direct, &mut direct_info);
+
         Self {
             kind: SceneKind::Parallax,
             frame: 0,
             w,
             h,
             pal,
-            tiles: build_tiles(),
+            tiles,
+            direct,
+            direct_info,
             sprite_tiles: build_sprite_tiles(),
             sky,
             wall,
@@ -178,7 +188,7 @@ impl Demo {
 
     /// Lo stato corrente come lo vuole la PPU.
     pub fn scene(&self) -> Scene<'_> {
-        let ts = Tileset::new(&self.tiles);
+        let ts = Tileset::new(&self.tiles).with_direct(DirectTiles::from_parts(&self.direct, &self.direct_info));
         let mut layers = [None; MAX_LAYERS];
         let mut l_sky = Layer::new(ts, &self.sky, SKY_W, SKY_H);
         match self.kind {

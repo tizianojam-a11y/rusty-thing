@@ -9,3 +9,5 @@ description = "PPU software di Rusty-thing: layer di tile, sprite, palette RGB56
 [features]
 default = []
 std = []
+# Confronto con la versione di riferimento, eseguibile anche sulla scheda.
+selftest = []
