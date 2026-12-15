@@ -466,6 +466,8 @@ impl Service<'_> {
             None => return,
         };
         if view(|v| v.phase != phase) {
+            #[cfg(feature = "speed-test")]
+            log::info!("velocità: pronta su {phase:?}");
             log::info!("wifi: {}", if matches!(phase, Phase::Online { .. }) { "indirizzo ricevuto" } else { "nessun indirizzo" });
             publish(|v| v.phase = phase);
         }

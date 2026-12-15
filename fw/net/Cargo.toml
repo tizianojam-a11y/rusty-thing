@@ -5,6 +5,10 @@ edition = "2024"
 publish = false
 description = "La rete di Rusty-thing: collegamento SDIO col chip radio ESP32-C6 e Wi-Fi."
 
+[features]
+# Un server TCP e UDP sulla porta 5001 per misurare la velocità con tools/netspeed.py.
+speed-test = []
+
 [dependencies]
 rusty-hosted = { path = "../../crates/rusty-hosted" }
 rusty-rt = { path = "../rt" }
@@ -18,8 +22,9 @@ embedded-hal-async = "1"
 log = "0.4"
 critical-section = "1.2"
 heapless = "0.9"
+static_cell = "2"
 smoltcp = { version = "0.14", default-features = false, features = [
     "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "proto-dns", "auto-icmp-echo-reply",
-    "socket-tcp", "socket-udp", "socket-dhcpv4", "socket-dns",
+    "socket-tcp", "socket-tcp-reno", "socket-udp", "socket-dhcpv4", "socket-dns",
     "dns-max-server-count-2", "dns-max-result-count-4",
 ] }

@@ -8,6 +8,8 @@ description = "Rusty-thing: il sistema che gira sulla scheda. Per ora le imposta
 [features]
 # Prova la memoria delle impostazioni con una rete finta: salva, riavvia, ritrova, dimentica.
 memory-test = []
+# Misura la rete: vedi tools/netspeed.py.
+speed-test = ["rusty-net/speed-test"]
 
 [dependencies]
 rusty-settings = { path = "../../crates/rusty-settings" }

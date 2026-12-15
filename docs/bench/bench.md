@@ -49,5 +49,11 @@
 | 2026-12-15 | 366e5ab | ingresso in una rete vera: dal comando al collegamento / poi all'indirizzo | 2,8 / 0,4 s | un solo ingresso, secondo tentativo; tempi letti dal PC sulla seriale |
 | 2026-12-15 | 328d16c | dal riavvio all'indirizzo IP, rete salvata | 12,5 e 13,1 s | 2 riavvii bruschi; il primo tentativo fallisce sempre col motivo 8 |
 | 2026-12-15 | dopo cf49002 | come sopra, configurazione mandata due volte e richiesta DHCP ogni secondo | 4,4 - 8,5 s in 6 riavvii su 8; oltre 14 s in 2 | il minimo: 1,3 s avvio del chip, 2,6 s ricerca sui canali, 0,4 s il resto. I due casi lenti: motivi 15 e 205 |
+| 2026-12-15 | dopo 23b6d97 | Wi-Fi, scheda -> PC, TCP | **33,6 Mbit/s** (prima fra 0,5 e 8; Espressif dichiara 32 per P4 + C6) | fw/system `speed-test`, tools/netspeed.py, 2 prove da 6 s, PC via cavo, segnale -41 dBm |
+| 2026-12-15 | dopo 23b6d97 | Wi-Fi, scheda -> PC, UDP a 5 / 20 / 40 Mbit/s | 0 pacchetti persi a ogni passo | come sopra, 600 / 1500 / 2500 pacchetti da 1400 byte |
+| 2026-12-15 | dopo 23b6d97 | Wi-Fi, PC -> scheda, ingresso riuscito bene | **da 24 a 35 Mbit/s**, 0 persi (Espressif: 30 in TCP) | UDP con risposta ogni 40 pacchetti, 18 prove da 1,5 s in 3 ingressi |
+| 2026-12-15 | dopo 23b6d97 | Wi-Fi, PC -> scheda, ingresso riuscito male | da 3 a 5 Mbit/s per tutta la connessione, 0 persi; in TCP da 3 a 11 | capita in quasi tutti i primi ingressi dopo un riavvio brusco; causa nel router o nel chip, vedi log |
+| 2026-12-15 | dopo 23b6d97 | ping dal PC, radio sempre accesa / risparmio minimo | 3 ms ma a blocchi di 5-14 s senza risposta (30-46% persi) / media 65, massimo 126 ms, 43 su 45 | 45 ping al secondo; si usa il secondo |
+| 2026-12-15 | dopo 23b6d97 | task "rete" a piena velocità in uscita | 13% di un core (prima fino al 72%, girando a vuoto) | come la prima riga |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

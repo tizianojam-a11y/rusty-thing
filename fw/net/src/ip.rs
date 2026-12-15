@@ -20,6 +20,8 @@ use smoltcp::{
 
 /// Pacchetti in partenza in attesa del filo.
 const OUTGOING: usize = 8;
+/// Pausa fra due tentativi mentre il chip chiede di rallentare.
+const SLOW_REST: u64 = 20_000;
 /// Prese di rete: indirizzo, nomi, ora, e quattro per i programmi.
 const SOCKETS: usize = 7;
 
@@ -74,15 +76,14 @@ struct Outgoing {
 }
 
 impl Outgoing {
+    /// Spedisce finché il chip accetta. Se chiede di rallentare il resto aspetta qui: a buttarlo via
+    /// TCP lo prenderebbe per una perdita e si fermerebbe.
     fn flush(&mut self, wire: &mut Wire) -> Result<(), Error> {
-        while self.len > 0 {
+        while self.len > 0 && !wire.slow {
             let (packet, len) = (&mut self.packets[self.head], self.lengths[self.head] as usize);
             self.head = (self.head + 1) % OUTGOING;
             self.len -= 1;
-            // Se il chip è in affanno i dati si lasciano cadere, come chiede: TCP rallenta da sé.
-            if !wire.slow {
-                wire.send(packet, len)?;
-            }
+            wire.send(packet, len)?;
         }
         Ok(())
     }
@@ -159,6 +160,8 @@ pub struct Ip {
     dns: SocketHandle,
     time: SocketHandle,
     step: TimeStep,
+    #[cfg(feature = "speed-test")]
+    speed: crate::speed::Server,
     /// Entrati in una rete: senza, non si spedisce niente.
     up: bool,
 }
@@ -182,7 +185,11 @@ impl Ip {
         let mut retry = dhcpv4::RetryConfig::default();
         (retry.discover_timeout, retry.initial_request_timeout) = (Duration::from_secs(1), Duration::from_secs(1));
         dhcp.set_retry_config(retry);
+        #[cfg(feature = "speed-test")]
+        let speed = crate::speed::Server::new(&mut sockets);
         Self {
+            #[cfg(feature = "speed-test")]
+            speed,
             iface,
             outgoing,
             dhcp: sockets.add(dhcp),
@@ -197,6 +204,7 @@ impl Ip {
     /// Entrati nella rete (`true`) o usciti: si riparte a chiedere un indirizzo, o lo si lascia.
     pub fn set_up(&mut self, up: bool) {
         self.up = up;
+        (self.outgoing.head, self.outgoing.len) = (0, 0);
         self.sockets.get_mut::<dhcpv4::Socket>(self.dhcp).reset();
         self.lose_address();
     }
@@ -227,9 +235,11 @@ impl Ip {
         loop {
             self.follow_dhcp();
             self.follow_time();
+            #[cfg(feature = "speed-test")]
+            self.speed.follow(&mut self.sockets, wire);
             let mut port = Port { arrived: None, outgoing: &mut self.outgoing };
             self.iface.poll(instant(), &mut port, &mut self.sockets);
-            if self.outgoing.len == 0 {
+            if self.outgoing.len == 0 || wire.slow {
                 break;
             }
             self.outgoing.flush(wire)?;
@@ -241,7 +251,12 @@ impl Ip {
             TimeStep::Name(_) => u64::MAX,
             TimeStep::Answer { asked, .. } => asked + TIME_ANSWER,
         };
-        Ok(protocols.min(time))
+        #[cfg(feature = "speed-test")]
+        let time = time.min(self.speed.due());
+        // Con l'anello fermo i protocolli chiedono di essere richiamati subito: si girerebbe a vuoto.
+        // Quando il chip si libera chiama lui.
+        let soonest = if wire.slow { rt::now() + SLOW_REST } else { 0 };
+        Ok(protocols.min(time).max(soonest))
     }
 
     fn lose_address(&mut self) {

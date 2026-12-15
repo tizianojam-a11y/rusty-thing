@@ -87,9 +87,10 @@ impl<'d> Wifi<'d> {
         for _ in 0..2 {
             self.call(command::SET_CONFIG, ANSWER_TIME, |w| wifi::station(w, name, password), |_| ())?;
         }
-        // La radio resta sempre sveglia: costa qualche decina di mA, ma toglie fino a 300 ms di
-        // ritardo a ogni pacchetto in arrivo. La scheda è alimentata dalla rete.
-        self.call(command::SET_POWER_SAVE, ANSWER_TIME, |w| w.uint(1, 0), |_| ())?;
+        // Risparmio minimo (1): il chip si sveglia a ogni annuncio del router e chiede i pacchetti in
+        // attesa. Con la radio sempre accesa (0) il ritardo medio scende da 65 a 3 ms, ma ogni tanto
+        // la scheda diventa sorda per 5-14 s: misurato, vedi docs/bench/bench.md.
+        self.call(command::SET_POWER_SAVE, ANSWER_TIME, |w| w.uint(1, 1), |_| ())?;
         self.call(command::CONNECT, ANSWER_TIME, |_| (), |_| ())
     }
 

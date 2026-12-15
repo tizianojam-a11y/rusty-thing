@@ -39,6 +39,10 @@ const OPEN_DATA_PATH: u8 = 1;
 const SLOW_DOWN: u32 = 1 << 7;
 const SPEED_UP: u32 = 1 << 6;
 
+/// Gli avvisi che chiedono qualcosa: i messaggi del chip (bit 0-7) e un pacchetto nuovo (23). Gli altri
+/// raccontano lo stato interno del chip, e qualcuno resta acceso anche dopo averlo cancellato.
+const CALLS: u32 = 1 << 23 | 0xFF;
+
 /// Quanto si dorme al massimo senza controllare: l'avviso del chip è un fronte, e uno perso non torna.
 /// Un controllo costa 40 us.
 const PATIENCE: u64 = 200_000;
@@ -107,6 +111,8 @@ pub struct Traffic {
     pub waits: u32,
     /// Dati trovati allo scadere di [`PATIENCE`] senza che il chip avesse chiamato: deve restare 0.
     pub missed: u32,
+    /// Volte in cui il chip ha chiesto di rallentare.
+    pub slowdowns: u32,
 }
 
 /// Il filo: ciò che serve per spedire. Sta a parte perché si possa rispondere a una cornice mentre
@@ -236,7 +242,7 @@ impl<'d> Link<'d> {
             return Err(Error::Bus(MmcError::Io));
         }
         let len = (length.wrapping_sub(self.received) & LENGTH_MASK) as usize;
-        self.quiet = pending == 0 && len == 0;
+        self.quiet = pending & CALLS == 0 && len == 0;
         if core::mem::take(&mut self.overslept) && !self.quiet {
             wire.traffic.missed += 1;
             log::warn!("chip radio: avviso perso, {} finora", wire.traffic.missed);
@@ -248,6 +254,7 @@ impl<'d> Link<'d> {
         }
         if pending & SLOW_DOWN != 0 {
             wire.slow = true;
+            wire.traffic.slowdowns += 1;
         }
         if pending & SPEED_UP != 0 {
             wire.slow = false;

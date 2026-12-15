@@ -1,5 +1,15 @@
 # Log delle sessioni
 
+## 2026-12-15 (velocità della rete)
+- **33,6 Mbit/s in uscita, fino a 35 in entrata**: alla pari coi numeri di Espressif. Cosa frenava: buffer e finestra AMPDU ai valori minimi,
+  nessun controllo di congestione (ora Reno; Cubic usa numeri a 64 bit che qui non compilano), e un avviso del chip radio (bit 21) che resta
+  sempre acceso: il task della rete lo prendeva per lavoro da fare e girava a vuoto.
+- Se il chip chiede di rallentare i pacchetti ora aspettano invece di cadere. Nelle prove non l'ha mai chiesto: **ramo non provato sulla scheda**.
+- Risparmio energetico minimo: con la radio sempre accesa la scheda diventava sorda per 5-14 s alla volta. Costa circa 60 ms di ritardo in più.
+- **Resta aperto**: in certi ingressi il router parla alla scheda a circa 5 Mbit/s e non risale più. Non dipende da risparmio, pannello acceso,
+  protocollo (b/g/n/ax) né dal Bluetooth, spento nel chip. Uscire e rientrare due volte di solito lo risolve. Ipotesi da provare: il router
+  ricorda la scheda spenta di colpo e ne abbassa la velocità; provare con un altro router o col telefono come punto d'accesso.
+
 ## 2026-12-15 (rientro in rete più veloce)
 - **Rete vera salvata e ritrovata**: la scheda rientra da sola a ogni riavvio.
 - Motivo 8 spiegato: se la configurazione non entra subito in vigore il firmware del chip la mette da parte e, a collegamento riuscito, lo disfa

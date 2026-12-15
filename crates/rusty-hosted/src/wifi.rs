@@ -20,18 +20,19 @@ pub mod command {
 }
 pub const ANSWER: u32 = 256;
 
-/// Configurazione della radio. Valori di `WIFI_INIT_CONFIG_DEFAULT` di ESP-IDF 5.5 per il C6.
+/// Configurazione della radio. Valori di `WIFI_INIT_CONFIG_DEFAULT` di ESP-IDF 5.5 per il C6; buffer e
+/// finestra AMPDU da `docs/performance_optimization.md` di ESP-Hosted, che li prova su P4 + C6.
 pub fn init(w: &mut Writer) {
     w.message(1, |w| {
         for (field, value) in [
-            (1, 10),  // buffer di ricezione fissi
-            (2, 32),  // e dinamici
+            (1, 16),  // buffer di ricezione fissi
+            (2, 64),  // e dinamici
             (3, 1),   // buffer di trasmissione dinamici
-            (5, 32),  // quanti
+            (5, 64),  // quanti
             (8, 1),   // AMPDU in ricezione
             (9, 1),   // e in trasmissione
             (11, 1),  // usa la memoria non volatile del chip
-            (13, 6),  // finestra AMPDU
+            (13, 32), // finestra AMPDU
             (15, 752),
             (16, 32),
             (17, 0x121), // WPA3, 11r, autenticazione aziendale
