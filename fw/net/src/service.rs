@@ -282,8 +282,9 @@ impl Service<'_> {
         if self.free() {
             if rt::now() >= self.retry {
                 self.join()?;
-            } else if self.scan && self.address == NEVER {
-                // Cercando la radio cambia canale: finché si aspetta l'indirizzo non la si distrae.
+            } else if self.scan && self.address == NEVER && (self.retry == NEVER || self.failures >= ATTEMPTS - 1) {
+                // Cercando la radio cambia canale: finché si aspetta l'indirizzo non la si distrae. E i
+                // primi tentativi falliti si ripetono subito, senza una ricerca di mezzo.
                 self.scan = false;
                 if tolerate(self.wifi.begin_scan())? {
                     self.searching = rt::now() + SCAN_TIME;
@@ -421,8 +422,8 @@ impl Service<'_> {
                 if self.leaving != NEVER {
                     self.leaving = NEVER; // l'abbiamo chiesto noi
                 } else if (joining || inside) && self.wanted.is_some() {
-                    // Vale anche per il motivo 8, "me ne vado io": al primo ingresso dopo un riavvio il
-                    // chip lo manda da solo, e poi non riprova.
+                    // Vale anche per il motivo 8, "me ne vado io": il chip lo manda pure di sua
+                    // iniziativa (vedi `Wifi::join`), e poi non riprova.
                     self.answer = NEVER;
                     self.fail(Failure::from_reason(reason));
                 }

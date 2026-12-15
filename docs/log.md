@@ -1,5 +1,15 @@
 # Log delle sessioni
 
+## 2026-12-15 (rientro in rete più veloce)
+- **Rete vera salvata e ritrovata**: la scheda rientra da sola a ogni riavvio.
+- Motivo 8 spiegato: se la configurazione non entra subito in vigore il firmware del chip la mette da parte e, a collegamento riuscito, lo disfa
+  (`slave_wifi_std.c`, ramo release/v2.x; la 2.3.2 esatta non l'ho letta, ma la prova sulla scheda torna). Rimedio: mandarla due volte.
+- L'indirizzo a volte arrivava dopo 10 s: era la ripetizione di smoltcp. Ora si ripete dopo 1 s.
+- Provato e scartato: dire al chip canale e indirizzo del punto d'accesso. Cerca comunque su tutti i canali, 2,4 s.
+- Dopo un riavvio brusco il router ci crede ancora collegati: 2-3 s in più, o un tentativo fallito (motivo 15) 2 volte su 8. Uscendo con ordine i
+  3 s spariscono: quando ci sarà "Spegni" o "Riavvia", prima lasciare la rete.
+- Visto un "avviso perso" del chip radio: la rete di sicurezza da 0,2 s serve. Resta da trovare dove si perde.
+
 ## 2026-12-15 (prima rete vera, impostazioni salvate)
 - **L'utente è entrato nella sua rete**: indirizzo IP e ora da internet giusti. Il blocco di prima era il motivo 8, "me ne vado io": il chip lo
   manda al primo ingresso e poi non riprova, e noi lo ignoravamo. Ora vale come tentativo fallito e si riprova dopo mezzo secondo.

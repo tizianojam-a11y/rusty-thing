@@ -81,7 +81,12 @@ impl<'d> Wifi<'d> {
     /// Comincia a entrare in una rete; password vuota = rete aperta. Poi arriva
     /// [`Event::Connected`] o [`Event::Disconnected`].
     pub fn join(&mut self, name: &[u8], password: &[u8]) -> Result<(), Error> {
-        self.call(command::SET_CONFIG, ANSWER_TIME, |w| wifi::station(w, name, password), |_| ())?;
+        // Due volte: se la prima non entra subito in vigore il firmware del chip la mette da parte, e
+        // quando il collegamento riesce lo disfa da solo col motivo 8 (`new_config_recvd` in
+        // `slave_wifi_std.c` di ESP-Hosted). Succede sempre al primo ingresso dopo l'accensione.
+        for _ in 0..2 {
+            self.call(command::SET_CONFIG, ANSWER_TIME, |w| wifi::station(w, name, password), |_| ())?;
+        }
         // La radio resta sempre sveglia: costa qualche decina di mA, ma toglie fino a 300 ms di
         // ritardo a ogni pacchetto in arrivo. La scheda è alimentata dalla rete.
         self.call(command::SET_POWER_SAVE, ANSWER_TIME, |w| w.uint(1, 0), |_| ())?;

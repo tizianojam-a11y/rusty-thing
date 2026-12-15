@@ -47,5 +47,7 @@
 | 2026-12-15 | dopo 366e5ab | salvare le impostazioni | circa 1 ms; 80 ms quando si dimentica una rete | 80 salvataggi, fw/system `memory-test`; nel secondo caso si cancellano anche le copie vecchie |
 | 2026-12-15 | dopo 366e5ab | ritardo massimo di un task puntuale mentre si salva, core 0 / core 1 | 3 / 2 us | come sopra; a riposo, con schermo e radio accesi, 11 / 18 us |
 | 2026-12-15 | 366e5ab | ingresso in una rete vera: dal comando al collegamento / poi all'indirizzo | 2,8 / 0,4 s | un solo ingresso, secondo tentativo; tempi letti dal PC sulla seriale |
+| 2026-12-15 | 328d16c | dal riavvio all'indirizzo IP, rete salvata | 12,5 e 13,1 s | 2 riavvii bruschi; il primo tentativo fallisce sempre col motivo 8 |
+| 2026-12-15 | dopo cf49002 | come sopra, configurazione mandata due volte e richiesta DHCP ogni secondo | 4,4 - 8,5 s in 6 riavvii su 8; oltre 14 s in 2 | il minimo: 1,3 s avvio del chip, 2,6 s ricerca sui canali, 0,4 s il resto. I due casi lenti: motivi 15 e 205 |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

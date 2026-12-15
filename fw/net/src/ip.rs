@@ -14,7 +14,7 @@ use smoltcp::{
     iface::{Config, Interface, SocketHandle, SocketSet, SocketStorage},
     phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken},
     socket::{dhcpv4, dns, udp},
-    time::Instant,
+    time::{Duration, Instant},
     wire::{DnsQueryType, EthernetAddress, HardwareAddress, IpAddress, IpCidr, Ipv4Cidr},
 };
 
@@ -177,10 +177,15 @@ impl Ip {
         let mut sockets = SocketSet::new(&mut sockets[..]);
         let buffer = |meta, data| udp::PacketBuffer::new(meta, data);
         let time = udp::Socket::new(buffer(&mut rx_meta[..], &mut rx[..]), buffer(&mut tx_meta[..], &mut tx[..]));
+        let mut dhcp = dhcpv4::Socket::new();
+        // Il primo pacchetto dopo l'ingresso si perde spesso: smoltcp riproverebbe dopo 10 s.
+        let mut retry = dhcpv4::RetryConfig::default();
+        (retry.discover_timeout, retry.initial_request_timeout) = (Duration::from_secs(1), Duration::from_secs(1));
+        dhcp.set_retry_config(retry);
         Self {
             iface,
             outgoing,
-            dhcp: sockets.add(dhcpv4::Socket::new()),
+            dhcp: sockets.add(dhcp),
             dns: sockets.add(dns::Socket::new(&[], &mut queries[..])),
             time: sockets.add(time),
             sockets,
