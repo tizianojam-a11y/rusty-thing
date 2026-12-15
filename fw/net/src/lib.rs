@@ -1,9 +1,12 @@
 //! La rete: il chip radio ESP32-C6 visto dal P4.
 //!
-//! [`link`] porta le cornici sul filo, [`wifi`] dà i comandi. Tutto è di un task solo, che dorme
-//! finché il chip non chiama: le funzioni qui fermano il task, mai il core.
+//! [`link`] porta le cornici sul filo, [`wifi`] dà i comandi, [`ip`] parla con internet, e
+//! [`service`] è il task che tiene insieme tutto e parla con l'interfaccia. Il task dorme finché
+//! il chip non chiama: le funzioni qui fermano lui, mai il core.
 
 #![no_std]
 
+pub mod ip;
 pub mod link;
+pub mod service;
 pub mod wifi;

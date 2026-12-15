@@ -1,8 +1,10 @@
 //! Il Wi-Fi: accendere la radio, cercare le reti, entrare in una.
 
-use crate::link::{Error, Link};
+use crate::link::{Error, Link, Wire};
+use esp_hal::gpio::Output;
+use heapless::Deque;
 use rusty_hosted::{
-    frame::{self, Assembler, Chip, Frame, kind},
+    frame::{self, Assembler, kind},
     pb::Writer,
     wifi::{self, ANSWER, Event, Network, command},
 };
@@ -13,52 +15,40 @@ const ANSWER_TIME: u64 = 5_000_000;
 const INIT_TIME: u64 = 10_000_000;
 
 pub struct Wifi<'d> {
-    link: Link<'d>,
+    pub link: Link<'d>,
     assembler: &'static mut Assembler,
     uid: u32,
-    /// Eventi arrivati mentre si aspettava altro.
-    seen: Seen,
-}
-
-#[derive(Default)]
-struct Seen {
-    started: bool,
-    scanned: bool,
-    /// L'ultimo cambio di stato del collegamento.
-    station: Option<Event>,
-}
-
-impl Seen {
-    fn note(&mut self, e: Event) {
-        match e {
-            Event::Started => self.started = true,
-            Event::ScanDone => self.scanned = true,
-            Event::Connected { .. } | Event::Disconnected { .. } => self.station = Some(e),
-            Event::Booted => {}
-            Event::Other(id) => log::debug!("wifi: evento {id}"),
-        }
-    }
+    /// Eventi ancora da leggere.
+    events: Deque<Event, 8>,
 }
 
 impl<'d> Wifi<'d> {
-    /// Accende la radio come stazione.
-    pub fn start(link: Link<'d>, assembler: &'static mut Assembler) -> Result<Self, Error> {
-        let mut s = Self { link, assembler, uid: 0, seen: Seen::default() };
-        s.call(command::INIT, INIT_TIME, wifi::init, |_| ())?;
+    pub fn new(link: Link<'d>, assembler: &'static mut Assembler) -> Self {
+        Self { link, assembler, uid: 0, events: Deque::new() }
+    }
+
+    /// Riavvia il chip e accende la radio come stazione.
+    pub fn restart(&mut self, reset: &mut Output) -> Result<(), Error> {
+        self.assembler.clear();
+        self.events.clear();
+        self.link.restart(reset)?;
+        self.call(command::INIT, INIT_TIME, wifi::init, |_| ())?;
         // Reti e password le tiene il P4: il chip non deve consumare la sua flash.
-        s.call(command::SET_STORAGE, ANSWER_TIME, |w| w.uint(1, 1), |_| ())?;
-        s.call(command::SET_MODE, ANSWER_TIME, |w| w.uint(1, 1), |_| ())?;
-        s.call(command::START, ANSWER_TIME, |_| (), |_| ())?;
-        s.until(ANSWER_TIME, |seen| seen.started.then_some(()))?;
-        Ok(s)
+        self.call(command::SET_STORAGE, ANSWER_TIME, |w| w.uint(1, 1), |_| ())?;
+        self.call(command::SET_MODE, ANSWER_TIME, |w| w.uint(1, 1), |_| ())?;
+        self.call(command::START, ANSWER_TIME, |_| (), |_| ())?;
+        let deadline = rt::now() + ANSWER_TIME;
+        while self.event() != Some(Event::Started) {
+            if self.poll(|_, _| ())? == 0 && !self.link.wait(deadline) {
+                return Err(Error::Timeout);
+            }
+        }
+        Ok(())
     }
 
-    pub fn chip(&self) -> Chip {
-        self.link.chip()
-    }
-
-    pub fn link(&self) -> &Link<'d> {
-        &self.link
+    /// Il prossimo evento arrivato dal chip.
+    pub fn event(&mut self) -> Option<Event> {
+        self.events.pop_front()
     }
 
     /// La versione del firmware del chip.
@@ -70,76 +60,94 @@ impl<'d> Wifi<'d> {
         self.call(command::GET_MAC, ANSWER_TIME, |_| (), wifi::mac)?.ok_or(Error::Protocol)
     }
 
-    /// Cerca le reti attorno e passa ciascuna a `each`, dalla più forte. Dura un paio di secondi.
-    pub fn scan(&mut self, mut each: impl FnMut(Network)) -> Result<u32, Error> {
-        self.seen.scanned = false;
-        self.call(command::SCAN_START, ANSWER_TIME, |_| (), |_| ())?;
-        self.until(ANSWER_TIME * 2, |seen| seen.scanned.then_some(()))?;
-        let n = self.call(command::SCAN_COUNT, ANSWER_TIME, |_| (), wifi::scan_count)?;
-        if n > 0 {
-            self.call(command::SCAN_RECORDS, ANSWER_TIME, |w| w.uint(1, n as u64), |b| wifi::networks(b).for_each(&mut each))?;
-        }
-        Ok(n)
+    /// Comincia a cercare le reti. Dopo un paio di secondi arriva [`Event::ScanDone`].
+    pub fn begin_scan(&mut self) -> Result<(), Error> {
+        self.call(command::SCAN_START, ANSWER_TIME, |_| (), |_| ())
     }
 
-    /// Dà un comando e aspetta la risposta, che `read` interpreta.
+    /// Le reti dell'ultima ricerca, dalla più forte.
+    pub fn networks(&mut self, mut each: impl FnMut(Network)) -> Result<(), Error> {
+        match self.call(command::SCAN_COUNT, ANSWER_TIME, |_| (), wifi::scan_count)? {
+            0 => Ok(()),
+            n => self.call(command::SCAN_RECORDS, ANSWER_TIME, |w| w.uint(1, n as u64), |b| wifi::networks(b).for_each(&mut each)),
+        }
+    }
+
+    /// Comincia a entrare in una rete; password vuota = rete aperta. Poi arriva
+    /// [`Event::Connected`] o [`Event::Disconnected`].
+    pub fn join(&mut self, name: &[u8], password: &[u8]) -> Result<(), Error> {
+        self.call(command::SET_CONFIG, ANSWER_TIME, |w| wifi::station(w, name, password), |_| ())?;
+        // La radio resta sempre sveglia: costa qualche decina di mA, ma toglie fino a 300 ms di
+        // ritardo a ogni pacchetto in arrivo. La scheda è alimentata dalla rete.
+        self.call(command::SET_POWER_SAVE, ANSWER_TIME, |w| w.uint(1, 0), |_| ())?;
+        self.call(command::CONNECT, ANSWER_TIME, |_| (), |_| ())
+    }
+
+    pub fn leave(&mut self) -> Result<(), Error> {
+        self.call(command::DISCONNECT, ANSWER_TIME, |_| (), |_| ())
+    }
+
+    /// Dà un comando e aspetta la risposta, che `read` interpreta. I pacchetti di rete che arrivano
+    /// intanto si perdono: sono pochi millisecondi, e chi li ha spediti li ripete.
     fn call<R>(&mut self, id: u32, time: u64, body: impl FnOnce(&mut Writer), read: impl FnOnce(&[u8]) -> R) -> Result<R, Error> {
         self.uid = self.uid.wrapping_add(1).max(1);
         let uid = self.uid;
-        let mut full = false;
-        self.link.send_with(|buf| frame::request(buf, id, uid, body).map(<[u8]>::len).unwrap_or_else(|_| {
-            full = true;
-            0
-        }))?;
-        if full {
+        let mut fits = true;
+        self.link.send_with(|buf| {
+            frame::request(buf, id, uid, body).map(<[u8]>::len).unwrap_or_else(|_| {
+                fits = false;
+                0
+            })
+        })?;
+        if !fits {
             return Err(Error::Protocol);
         }
         let mut read = Some(read);
         let mut answer = None;
         let deadline = rt::now() + time;
-        while answer.is_none() {
-            self.pump(deadline, |m| {
-                if m.uid == uid && (m.id == id + ANSWER || m.body.is_none()) {
-                    answer = Some(match m.body {
-                        Some(b) if wifi::outcome(m.id, b) == 0 => Ok(read.take().map(|r| r(b))),
-                        b => Err(Error::Refused { command: id, code: b.map_or(-1, |b| wifi::outcome(m.id, b)) }),
-                    });
-                }
-            })?;
-        }
-        answer.ok_or(Error::Timeout)??.ok_or(Error::Protocol)
-    }
-
-    /// Aspetta che gli eventi soddisfino `ready`.
-    fn until<R>(&mut self, time: u64, ready: impl Fn(&Seen) -> Option<R>) -> Result<R, Error> {
-        let deadline = rt::now() + time;
         loop {
-            if let Some(r) = ready(&self.seen) {
-                return Ok(r);
+            let n = self.dispatch(
+                |_, _| (),
+                |m| {
+                    if m.uid == uid && (m.id == id + ANSWER || m.body.is_none()) {
+                        let code = m.body.map_or(-1, |b| wifi::outcome(m.id, b));
+                        answer = Some(match (m.body, read.take()) {
+                            (Some(b), Some(read)) if code == 0 => Ok(read(b)),
+                            _ => Err(Error::Refused { command: id, code }),
+                        });
+                    }
+                },
+            )?;
+            match answer {
+                Some(answer) => return answer,
+                None if n == 0 && !self.link.wait(deadline) => return Err(Error::Timeout),
+                None => {}
             }
-            self.pump(deadline, |_| ())?;
         }
     }
 
-    /// Legge ciò che c'è, o aspetta il prossimo arrivo. Le risposte vanno a `answer`.
-    fn pump(&mut self, deadline: u64, mut answer: impl FnMut(frame::Message)) -> Result<(), Error> {
-        let Self { link, assembler, seen, .. } = self;
-        let n = link.receive(|f: Frame| {
-            if f.kind == kind::COMMANDS
-                && let Some(m) = assembler.push(&f)
-            {
-                match m.body {
-                    Some(body) if m.id > 768 => seen.note(Event::parse(m.id, body)),
-                    _ => answer(m),
+    /// Legge ciò che il chip ha pronto. I pacchetti di rete vanno a `packet`, gli eventi in coda.
+    /// Restituisce i byte letti.
+    pub fn poll(&mut self, packet: impl FnMut(&mut Wire<'d>, &[u8])) -> Result<usize, Error> {
+        self.dispatch(packet, |_| ())
+    }
+
+    fn dispatch(&mut self, mut packet: impl FnMut(&mut Wire<'d>, &[u8]), mut answer: impl FnMut(frame::Message)) -> Result<usize, Error> {
+        let Self { link, assembler, events, .. } = self;
+        link.receive(|wire, f| match f.kind {
+            kind::STATION => packet(wire, f.payload),
+            kind::COMMANDS => match assembler.push(&f) {
+                Some(frame::Message { id, body: Some(body), .. }) if id > 768 => {
+                    // In coda restano i più recenti: il vecchio stato non interessa.
+                    if events.is_full() {
+                        events.pop_front();
+                    }
+                    let _ = events.push_back(Event::parse(id, body));
                 }
-            }
-        })?;
-        if n == 0 {
-            if rt::now() >= deadline {
-                return Err(Error::Timeout);
-            }
-            link.wait(deadline);
-        }
-        Ok(())
+                Some(m) => answer(m),
+                None => {}
+            },
+            _ => {}
+        })
     }
 }

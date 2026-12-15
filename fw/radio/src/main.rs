@@ -5,19 +5,17 @@
 
 use esp_backtrace as _;
 use esp_hal::{
-    Async,
     clock::CpuClock,
     gpio::{Level, Output, OutputConfig},
     main,
-    sdmmc::{Config, SdHostController, Slot, SlotConfig},
+    sdmmc::{Config, SdHostController, SlotConfig},
     system::{Cpu, CpuControl},
 };
-use log::{error, info};
+use log::info;
 use rusty_bsp::usb_log;
-use rusty_hosted::frame::Assembler;
 use rusty_net::{
-    link::{Buffers, Error, Link},
-    wifi::Wifi,
+    ip,
+    service::{self, Command, Credentials, Phase, Storage},
 };
 use rusty_rt::{self as rt, Stack};
 use static_cell::ConstStaticCell;
@@ -27,8 +25,8 @@ esp_bootloader_esp_idf::esp_app_desc!();
 static BOOT1: ConstStaticCell<esp_hal::system::Stack<4096>> = ConstStaticCell::new(esp_hal::system::Stack::new());
 static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 
-static BUFFERS: ConstStaticCell<Buffers> = ConstStaticCell::new(Buffers::new());
-static ASSEMBLER: ConstStaticCell<Assembler> = ConstStaticCell::new(Assembler::new());
+static NET: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new());
+static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 
 #[main]
 fn main() -> ! {
@@ -41,43 +39,48 @@ fn main() -> ! {
     rt::spawn("log", 2, Cpu::ProCpu, LOG.take(), || rt::block_on(usb_log::pump()));
     info!("rusty-thing  |  chip radio");
 
-    let host = SdHostController::new(p.SDHOST, Config::default()).expect("controller SDIO");
-    let slot = host
-        .slot::<1>(SlotConfig::default())
-        .expect("slot 1")
-        .with_clk(p.GPIO18)
-        .with_cmd(p.GPIO19)
-        .with_data0(p.GPIO14)
-        .with_data1(p.GPIO15)
-        .with_data2(p.GPIO16)
-        .with_data3(p.GPIO17)
-        .into_async();
-    let mut reset = Output::new(p.GPIO54, Level::High, OutputConfig::default());
-    if let Err(e) = run(slot, &mut reset) {
-        error!("radio: {e:?}");
-    }
-    loop {
-        rt::sleep(1_000_000);
-    }
-}
+    let storage = STORAGE.take();
+    // Il driver del controller si crea dentro il task: le sue interruzioni sono del core che lo usa.
+    rt::spawn("rete", 8, Cpu::ProCpu, NET.take(), move || {
+        let host = SdHostController::new(p.SDHOST, Config::default()).expect("controller SDIO");
+        let slot = host
+            .slot::<1>(SlotConfig::default())
+            .expect("slot 1")
+            .with_clk(p.GPIO18)
+            .with_cmd(p.GPIO19)
+            .with_data0(p.GPIO14)
+            .with_data1(p.GPIO15)
+            .with_data2(p.GPIO16)
+            .with_data3(p.GPIO17)
+            .into_async();
+        service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage)
+    });
 
-fn run(slot: Slot<'_, 1, Async>, reset: &mut Output) -> Result<(), Error> {
+    let mut seen = u32::MAX;
+    let mut scans = 0;
     let t = rt::now();
-    let link = Link::open(slot, reset, BUFFERS.take())?;
-    info!("C6: pronto in {} ms, {:?}", (rt::now() - t) / 1000, link.chip());
-    let t = rt::now();
-    let mut wifi = Wifi::start(link, ASSEMBLER.take())?;
-    info!("radio accesa in {} ms; firmware del C6 {:?}", (rt::now() - t) / 1000, wifi.version()?);
-    for round in 1..=3 {
-        let t = rt::now();
+    let mut asked = false;
+    loop {
+        rt::sleep(50_000);
+        let revision = service::view(|v| v.revision);
+        if revision == seen {
+            continue;
+        }
+        seen = revision;
+        let ms = (rt::now() - t) / 1000;
         // Nomi e indirizzi delle reti dei vicini restano fuori dal log: basta contarle.
-        let (mut best, mut shown) = (i8::MIN, 0);
-        let n = wifi.scan(|net| {
-            (best, shown) = (best.max(net.signal), shown + 1);
-            info!("  nome di {} byte, canale {}, {} dBm, {:?}", net.name().len(), net.channel, net.signal, net.security);
-        })?;
-        info!("ricerca {round}: {n} reti ({shown} lette) in {} ms, la piu' forte {best} dBm", (rt::now() - t) / 1000);
+        let (phase, scanning, count) = service::view(|v| (v.phase, v.scanning, v.networks.len()));
+        info!("{ms} ms: {phase:?}, ricerca in corso {scanning}, reti {count}");
+        if phase == Phase::Idle && !scanning && scans < 2 {
+            scans += 1;
+            service::command(Command::Scan);
+        } else if phase == Phase::Idle && !scanning && !asked {
+            asked = true;
+            // Una rete che non esiste: prova il giro completo di un ingresso senza password vere.
+            service::command(Command::Join(Credentials::new(b"rusty-prova-inesistente", b"prova-di-nulla").expect("credenziali")));
+        }
+        if matches!(phase, Phase::Failed(_)) {
+            info!("clock {:?}", ip::clock());
+        }
     }
-    info!("traffico: {:?}", wifi.link().traffic);
-    Ok(())
 }

@@ -48,7 +48,7 @@ pub fn init(w: &mut Writer) {
 
 /// I dati per entrare in una rete. `password` vuota = rete aperta.
 pub fn station(w: &mut Writer, ssid: &[u8], password: &[u8]) {
-    // 1 = la stazione sarebbe il campo `iface`, che vale 0 e quindi non si scrive.
+    // Il campo 1 dice a quale interfaccia si riferisce: la stazione è la 0, e gli zeri non si scrivono.
     w.message(2, |w| {
         w.message(2, |w| {
             w.bytes(1, ssid);

@@ -390,6 +390,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-time"
+version = "0.0.1"
+
+[[package]]
 name = "sdl2"
 version = "0.38.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -12,7 +12,8 @@ rustflags = [
 ]
 
 [env]
-ESP_LOG = "info"
+# Finché il chip radio si avvia i primi tentativi falliscono, ed è previsto: i guasti li segnala il servizio.
+ESP_LOG = "info,esp_hal::sdmmc=error"
 # La sorveglianza dello stack di esp-hal usa un punto di controllo hardware sui dati: sul P4 ogni
 # lettura o scrittura passa da 1 a 3 cicli, anche in RAM interna (misurato, docs/bench/bench.md).
 ESP_HAL_CONFIG_STACK_GUARD_MONITORING = "false"

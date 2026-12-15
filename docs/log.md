@@ -5,7 +5,10 @@
 - Il C6 ha già il firmware ESP-Hosted 2.3.2. Collegato via SDIO (`fw/net`), accende la radio e **trova le reti** (`fw/radio`).
   Scelte, alternative e trappole in `docs/adr/0005-wifi-attraverso-il-c6.md`.
 - Nei log non si scrivono nomi e indirizzi delle reti vicine, né password.
-- Prossimo: entrare in una rete e prendere un indirizzo IP. La password la scrive l'utente sulla tastiera a schermo.
+- Servizio di rete (`fw/net/src/service.rs`): un task che cerca, entra, prende l'indirizzo, chiede l'ora a internet e si riprende da solo
+  se il chip si blocca. Provato sulla scheda: ricerche, e un ingresso in una rete inesistente che finisce in "non trovata" dopo tre
+  tentativi. **Non ancora provati**: ingresso vero, indirizzo IP, ora, riavvio dopo un guasto (serve la password dell'utente).
+- `crates/rusty-time`: calendario, ora legale europea, ora da internet (SNTP); provati sul PC.
 
 ## 2026-12-15 (kernel su due core)
 - Kernel preemptive su entrambi i core (`crates/rusty-kernel/src/sched.rs`, `fw/rt`), provato da `fw/kernel`. Cambio di contesto 1,6 us.

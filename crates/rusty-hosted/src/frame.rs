@@ -198,6 +198,11 @@ impl Assembler {
         Self { buf: [0; MAX_MESSAGE], len: 0, skip: false }
     }
 
+    /// Scarta il messaggio in corso: il chip si è riavviato e non lo finirà.
+    pub fn clear(&mut self) {
+        (self.len, self.skip) = (0, false);
+    }
+
     /// Aggiunge una cornice di comandi; restituisce il messaggio se era l'ultimo pezzo.
     pub fn push(&mut self, frame: &Frame) -> Option<Message<'_>> {
         match self.buf.get_mut(self.len..self.len + frame.payload.len()) {
