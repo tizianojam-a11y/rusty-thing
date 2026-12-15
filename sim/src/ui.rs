@@ -9,10 +9,11 @@ use rusty_ui::{
     font::{BODY, SMALL, TITLE},
     input::Pointer,
     keyboard::Key,
+    settings::{self, SettingsScreen},
     strings::Lang,
     theme::{Color, DARK, LIGHT, Theme},
     widgets::{Slider, Toggle},
-    wifi::{Action, Failure, Network, Status, WifiScreen},
+    wifi::{Action, Failure, Network, Status},
 };
 use std::path::Path;
 use std::time::Instant;
@@ -42,11 +43,10 @@ fn compose(fb: &mut [u16], bands: Bands, theme: &Theme, paint: impl Fn(&mut Pain
     }
 }
 
-pub struct WifiDemo {
-    screen: WifiScreen,
+pub struct SettingsDemo {
+    screen: SettingsScreen,
     /// La finestra ha un solo buffer.
     buffers: Buffers<1>,
-    lang: Lang,
     status: Status,
     /// Quando finisce ciò che la rete finta sta facendo, e come.
     until: Option<(u64, Status)>,
@@ -54,16 +54,11 @@ pub struct WifiDemo {
     before: Status,
 }
 
-impl WifiDemo {
+impl SettingsDemo {
     pub fn new(lang: Lang) -> Self {
-        let mut screen = WifiScreen::new(lang);
-        screen.set_networks(&nearby(None));
-        Self { screen, buffers: Buffers::new(), lang, status: Status::Idle, until: None, before: Status::Idle }
-    }
-
-    pub fn toggle_lang(&mut self) {
-        self.lang = if self.lang == Lang::It { Lang::En } else { Lang::It };
-        self.screen.set_lang(self.lang);
+        let mut screen = SettingsScreen::new(lang, 80);
+        screen.wifi.set_networks(&nearby(None));
+        Self { screen, buffers: Buffers::new(), status: Status::Idle, until: None, before: Status::Idle }
     }
 
     pub fn invalidate(&mut self) {
@@ -80,7 +75,7 @@ impl WifiDemo {
 
     /// La schermata e la rete finta, senza disegnare.
     fn step(&mut self, touch: &TouchState, now: u64) {
-        if let Some(action) = self.screen.handle(touch, now) {
+        if let Some(settings::Action::Wifi(action)) = self.screen.handle(touch, now) {
             match action {
                 Action::Rescan => {
                     self.before = self.status;
@@ -97,6 +92,7 @@ impl WifiDemo {
                     self.status = Status::Idle;
                     self.until = None;
                 }
+                Action::Close => {}
             }
         }
         if let Some((at, end)) = self.until
@@ -105,7 +101,7 @@ impl WifiDemo {
             self.status = end;
             self.until = None;
         }
-        self.screen.set_status(self.status);
+        self.screen.wifi.set_status(self.status);
     }
 }
 
@@ -173,7 +169,7 @@ impl Gallery {
 
 /// Un dito guidato dal programma, per le immagini e le misure senza finestra.
 struct Script {
-    demo: WifiDemo,
+    demo: SettingsDemo,
     now: u64,
     fb: Vec<u16>,
 }
@@ -195,7 +191,7 @@ impl Script {
     }
 
     fn key(&self, key: Key) -> (i32, i32) {
-        let r = self.demo.screen.keyboard().find(key).expect("tasto assente dalla pagina");
+        let r = self.demo.screen.wifi.keyboard().find(key).expect("tasto assente dalla pagina");
         (r.x + r.w / 2, r.y + r.h / 2)
     }
 
@@ -225,7 +221,11 @@ const fn row(i: i32) -> (i32, i32) {
 /// Percorre la schermata da sola, salva un'immagine per ogni momento e misura il disegno.
 pub fn run_headless(out: &Path) -> Result<(), String> {
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let mut s = Script { demo: WifiDemo::new(Lang::It), now: 0, fb: vec![0; SCREEN_W * SCREEN_H] };
+    let mut s = Script { demo: SettingsDemo::new(Lang::It), now: 0, fb: vec![0; SCREEN_W * SCREEN_H] };
+    s.step(None);
+    s.save(out, "settings")?;
+    s.step(Some((200, 144)));
+    s.save(out, "settings-pressed")?;
     s.step(None);
     s.save(out, "list")?;
     s.step(Some(row(3)));
@@ -278,8 +278,16 @@ pub fn run_headless(out: &Path) -> Result<(), String> {
     }
     s.step(None);
     s.save(out, "scrolled")?;
-    s.demo.toggle_lang();
+    s.tap(48, 48);
+    // Il cursore tenuto in fondo, poi la lingua.
+    for x in (340..800).rev().step_by(20) {
+        s.step(Some((x, 256)));
+    }
+    s.save(out, "settings-dim")?;
     s.step(None);
+    s.tap(660, 368);
+    s.save(out, "settings-english")?;
+    s.tap(200, 144);
     s.save(out, "english")?;
 
     let mut gallery = Gallery::new();
@@ -296,7 +304,7 @@ pub fn run_headless(out: &Path) -> Result<(), String> {
 
 fn measure() {
     const TURNS: u32 = 500;
-    let mut s = Script { demo: WifiDemo::new(Lang::It), now: 0, fb: vec![0; SCREEN_W * SCREEN_H] };
+    let mut s = Script { demo: SettingsDemo::new(Lang::It), now: 0, fb: vec![0; SCREEN_W * SCREEN_H] };
     let full = |s: &mut Script, what: &str| {
         let t = Instant::now();
         for _ in 0..TURNS {
@@ -305,6 +313,8 @@ fn measure() {
         println!("{what:<32} {BANDS:>2} fasce  {:>6.1} us", t.elapsed().as_secs_f64() * 1e6 / TURNS as f64);
     };
     s.step(None);
+    full(&mut s, "tutto lo schermo, impostazioni");
+    s.tap(200, 144);
     full(&mut s, "tutto lo schermo, elenco");
     s.tap(row(0).0, row(0).1);
     full(&mut s, "tutto lo schermo, tastiera");

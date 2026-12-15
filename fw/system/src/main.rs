@@ -32,9 +32,10 @@ use rusty_rt::{self as rt, Stack, Task};
 use rusty_time::DateTime;
 use rusty_ui::{
     Buffers, Painter,
+    settings::{self, SettingsScreen},
     strings::Lang,
     theme::DARK,
-    wifi::{Action, Failure, MAX_NETWORKS, Network, Status, WifiScreen},
+    wifi::{Action, Failure, MAX_NETWORKS, Network, Status},
 };
 use static_cell::ConstStaticCell;
 
@@ -59,7 +60,7 @@ static NET: ConstStaticCell<Stack<{ 12 * 1024 }>> = ConstStaticCell::new(Stack::
 static MEMORY: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
 static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
-static SCREEN: ConstStaticCell<WifiScreen> = ConstStaticCell::new(WifiScreen::new(Lang::It));
+static SCREEN: ConstStaticCell<SettingsScreen> = ConstStaticCell::new(SettingsScreen::new(Lang::It, 80));
 
 /// L'ultimo stato delle dita, e quando il chip l'ha segnalato.
 static FINGERS: Mutex<Cell<(TouchState, u64)>> =
@@ -82,16 +83,67 @@ fn touch_task(mut touch: Gt911, screen: Task) -> ! {
     }
 }
 
-struct Wifi<'a>(&'a WifiScreen);
+/// Un dito finto: apre e chiude il Wi-Fi, trascina la luminosità da un capo all'altro, cambia lingua,
+/// e alla fine rimette i valori che c'erano.
+#[cfg(feature = "touch-test")]
+fn robot(screen: Task) -> ! {
+    let put = |at: Option<(u16, u16)>| {
+        let mut t = TouchState::default();
+        if let Some((x, y)) = at {
+            t.points[0] = rusty_hal::TouchPoint { id: 0, x, y };
+            t.count = 1;
+        }
+        critical_section::with(|cs| FINGERS.borrow(cs).set((t, rt::now())));
+        screen.unpark();
+        // Il passo del touch vero: circa 100 letture al secondo.
+        rt::sleep(10_000);
+    };
+    let tap = |x, y| {
+        (0..5).for_each(|_| put(Some((x, y))));
+        put(None);
+        rt::sleep(700_000);
+    };
+    rt::sleep(12_000_000);
+    let before = memory::current();
+    info!("robot: luminosità {}, lingua {}", before.brightness, before.language);
+    tap(200, 144);
+    tap(48, 48);
+    for x in (360..880).chain((360..880).rev()).step_by(4) {
+        put(Some((x, 256)));
+    }
+    put(None);
+    rt::sleep(1_000_000);
+    info!("robot: in fondo a sinistra la luminosità è {}", memory::current().brightness);
+    tap(676, 368);
+    info!("robot: dopo \"English\" la lingua è {}", memory::current().language);
+    tap(460, 368);
+    info!("robot: dopo \"Italiano\" la lingua è {}", memory::current().language);
+    for x in 372..=860 {
+        put(Some((x, 256)));
+        rt::sleep(20_000);
+        if memory::current().brightness >= before.brightness {
+            break;
+        }
+    }
+    put(None);
+    rt::sleep(1_000_000);
+    let after = memory::current();
+    info!("robot: alla fine luminosità {}, lingua {}", after.brightness, after.language);
+    loop {
+        rt::park();
+    }
+}
 
-impl gfx::Picture for Wifi<'_> {
+struct Page<'a>(&'a SettingsScreen);
+
+impl gfx::Picture for Page<'_> {
     fn paint(&self, rows: &mut [u16], width: usize, y: usize) {
         self.0.paint(&mut Painter::new(rows, width, y as i32, &DARK));
     }
 }
 
 /// Porta nella schermata ciò che la rete ha pubblicato.
-fn refresh(screen: &mut WifiScreen) {
+fn refresh(screen: &mut SettingsScreen) {
     service::view(|v| {
         let online = matches!(v.phase, Phase::Online { .. });
         let empty = Network { name: &[], signal: 0, secured: false, connected: false };
@@ -99,8 +151,8 @@ fn refresh(screen: &mut WifiScreen) {
         for (to, n) in list.iter_mut().zip(&v.networks) {
             *to = Network { name: n.name(), signal: n.signal, secured: n.security != Security::Open, connected: online && n.name() == v.joined() };
         }
-        screen.set_networks(&list[..v.networks.len().min(MAX_NETWORKS)]);
-        screen.set_status(match v.phase {
+        screen.wifi.set_networks(&list[..v.networks.len().min(MAX_NETWORKS)]);
+        screen.wifi.set_status(match v.phase {
             Phase::Joining => Status::Connecting,
             Phase::Online { address } => Status::Connected { ip: address },
             Phase::Starting => Status::Scanning,
@@ -118,9 +170,15 @@ fn refresh(screen: &mut WifiScreen) {
     });
 }
 
-/// Passa alla rete ciò che l'utente ha chiesto.
-fn obey(action: Action) {
+/// Esegue ciò che l'utente ha chiesto. La luce segue da sola la schermata, a ogni quadro.
+fn obey(action: settings::Action) {
+    let action = match action {
+        settings::Action::Brightness(b) => return memory::change(|s| s.brightness = b),
+        settings::Action::Language(l) => return memory::change(|s| s.language = (l == Lang::En) as u8),
+        settings::Action::Wifi(action) => action,
+    };
     let command = match action {
+        Action::Close => return,
         Action::Rescan => Some(Command::Scan),
         Action::Connect { name, password } => Credentials::new(name, password).map(Command::Join),
         Action::Disconnect => Some(Command::Leave),
@@ -186,9 +244,16 @@ fn main() -> ! {
         Err(e) => log::error!("touch assente: {e:?}"),
     }
 
+    #[cfg(feature = "touch-test")]
+    {
+        static ROBOT: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
+        let screen = Task::current();
+        rt::spawn("robot", PRIO_TOUCH, Cpu::AppCpu, ROBOT.take(), move || robot(screen));
+    }
+
     let (width, _) = panel.size();
     let screen = SCREEN.take();
-    screen.set_lang(if settings.language == 1 { Lang::En } else { Lang::It });
+    screen.set(if settings.language == 1 { Lang::En } else { Lang::It }, settings.brightness);
     let mut buffers = Buffers::<{ panel::BUFFERS }>::new();
     let mut seen = None;
     let mut report = Report::default();
@@ -205,7 +270,7 @@ fn main() -> ! {
         let bands = buffers.plan(screen.take_dirty(), panel.back_index());
         if !bands.is_empty() {
             let t = rt::now();
-            gfx::compose(&Wifi(screen), panel.back_buffer(), width, bands.iter(), &mut lane, Some(helper));
+            gfx::compose(&Page(screen), panel.back_buffer(), width, bands.iter(), &mut lane, Some(helper));
             let painted = rt::now();
             if panel.present().is_err() {
                 log::error!("il DMA del display non avanza");
@@ -216,7 +281,7 @@ fn main() -> ! {
                 log::error!("il DMA del display non avanza");
             }
             // La luce si accende quando il primo quadro è già a schermo.
-            light.set(settings.brightness);
+            light.set(screen.brightness());
         } else if screen.animating() {
             rt::sleep(FRAME_US);
         } else {

@@ -1,0 +1,224 @@
+//! Le impostazioni: la pagina da cui si parte, e il Wi-Fi che si apre da lì.
+//!
+//! Come [`WifiScreen`] non conosce l'hardware: dice cosa ha scelto l'utente con [`Action`].
+
+use crate::{
+    Align, Bands, Icon, Painter, R16, Rect,
+    font::{BODY, SMALL, TITLE, lossy},
+    input::{Gesture, Pointer},
+    strings::{Lang, Text},
+    theme::Color,
+    widgets::{Button, Slider, Style},
+    wifi::{self, WifiScreen},
+};
+use rusty_hal::{SCREEN_H, SCREEN_W, TouchState};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Action<'a> {
+    Wifi(wifi::Action<'a>),
+    /// In percentuale, da [`MIN_BRIGHTNESS`] a 100. Arriva a ogni passo del dito.
+    Brightness(u8),
+    Language(Lang),
+}
+
+/// Sotto, lo schermo sarebbe nero e non si potrebbe più rialzare.
+pub const MIN_BRIGHTNESS: u8 = 5;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Home,
+    Wifi,
+}
+
+const W: i32 = SCREEN_W as i32;
+
+/// Una scheda della pagina, dall'alto.
+const fn card(i: i32) -> Rect {
+    Rect::new(24, 96 + 112 * i, W - 48, 96)
+}
+
+const WIFI: Rect = card(0);
+const LIGHT: Rect = card(1);
+const LANGUAGE: Rect = card(2);
+/// Dove finiscono i nomi delle voci e cominciano i comandi.
+const CONTROLS: i32 = 360;
+const PERCENT: Rect = Rect::new(LIGHT.right() - 120, LIGHT.y, 96, LIGHT.h);
+
+pub struct SettingsScreen {
+    lang: Lang,
+    view: View,
+    dirty: Bands,
+    pointer: Pointer,
+    /// Il Wi-Fi riceve le notizie della rete anche quando non si vede.
+    pub wifi: WifiScreen,
+    open_wifi: Button,
+    /// Parte da zero: la luminosità è [`MIN_BRIGHTNESS`] più questo.
+    light: Slider,
+    languages: [Button; Lang::ALL.len()],
+}
+
+impl SettingsScreen {
+    pub const fn new(lang: Lang, brightness: u8) -> Self {
+        const fn language(i: i32) -> Button {
+            Button::new(Rect::new(CONTROLS + 216 * i, LANGUAGE.y + 16, 200, 64))
+        }
+        let light = Rect::new(CONTROLS - 8, LIGHT.y + 16, PERCENT.x - CONTROLS, 64);
+        let mut s = Self {
+            lang,
+            view: View::Home,
+            dirty: Bands::ALL,
+            pointer: Pointer::new(),
+            wifi: WifiScreen::new(lang),
+            open_wifi: Button::new(WIFI),
+            light: Slider::new(light, 0, (100 - MIN_BRIGHTNESS) as i32),
+            languages: [language(0), language(1)],
+        };
+        s.light.value = steps(brightness);
+        s
+    }
+
+    /// I valori salvati. Se l'utente li cambia da qui non serve: la schermata si aggiorna da sola.
+    pub fn set(&mut self, lang: Lang, brightness: u8) {
+        self.light.value = steps(brightness);
+        self.set_lang(lang);
+    }
+
+    fn set_lang(&mut self, lang: Lang) {
+        self.lang = lang;
+        self.wifi.set_lang(lang);
+        self.dirty = Bands::ALL;
+    }
+
+    pub fn brightness(&self) -> u8 {
+        self.light.value as u8 + MIN_BRIGHTNESS
+    }
+
+    /// Tutto lo schermo va ridisegnato.
+    pub fn invalidate(&mut self) {
+        self.dirty = Bands::ALL;
+    }
+
+    /// Le fasce cambiate dall'ultima chiamata, da passare a [`crate::Buffers::plan`].
+    pub fn take_dirty(&mut self) -> Bands {
+        let wifi = self.wifi.take_dirty();
+        let mut dirty = self.dirty.take();
+        match self.view {
+            View::Wifi => dirty.add(wifi),
+            // Qualunque novità della rete, qui, è una riga sola.
+            View::Home if !wifi.is_empty() => dirty.mark(WIFI),
+            View::Home => {}
+        }
+        dirty
+    }
+
+    /// Qualcosa si muove da solo: `handle` va chiamata a ogni quadro anche se il touch tace.
+    pub fn animating(&self) -> bool {
+        self.view == View::Wifi && self.wifi.animating()
+    }
+
+    /// Un passo: lo stato del touch e l'istante in microsecondi. Restituisce al massimo un'azione.
+    pub fn handle(&mut self, touch: &TouchState, now: u64) -> Option<Action<'_>> {
+        if self.view == View::Wifi {
+            return match self.wifi.handle(touch, now)? {
+                wifi::Action::Close => {
+                    self.pointer.ignore(touch);
+                    self.view = View::Home;
+                    self.dirty = Bands::ALL;
+                    None
+                }
+                other => Some(Action::Wifi(other)),
+            };
+        }
+        let mut action = None;
+        for g in self.pointer.update(touch, false).into_iter().flatten() {
+            action = action.or(self.touch_home(g));
+            if self.view == View::Wifi {
+                self.wifi.enter(touch);
+                break;
+            }
+        }
+        action
+    }
+
+    fn touch_home(&mut self, g: Gesture) -> Option<Action<'static>> {
+        if self.open_wifi.touch(g, &mut self.dirty) {
+            self.view = View::Wifi;
+            return None;
+        }
+        if self.light.touch(g, &mut self.dirty).is_some() {
+            self.dirty.mark(PERCENT);
+            return Some(Action::Brightness(self.brightness()));
+        }
+        for (b, lang) in self.languages.iter_mut().zip(Lang::ALL) {
+            if b.touch(g, &mut self.dirty) && lang != self.lang {
+                self.set_lang(lang);
+                return Some(Action::Language(lang));
+            }
+        }
+        None
+    }
+
+    /// Disegna la parte di schermata che cade nella fascia di `p`.
+    pub fn paint(&self, p: &mut Painter) {
+        if self.view == View::Wifi {
+            return self.wifi.paint(p);
+        }
+        p.fill(Rect::new(0, 0, W, SCREEN_H as i32), Color::Screen);
+        p.label(&TITLE, Rect::new(32, 16, W - 64, 64), Align::Left, Text::Settings.get(self.lang).chars(), Color::Text, Color::Screen);
+
+        let face = if self.open_wifi.pressed() { Color::Pressed } else { Color::Panel };
+        self.paint_card(p, WIFI, Icon::Wifi, Text::Wifi, face);
+        p.icon(Icon::Next, Rect::new(WIFI.right() - 56, WIFI.y, 32, WIFI.h), Color::Dim, face);
+        let value = Rect::new(CONTROLS, WIFI.y, WIFI.right() - 72 - CONTROLS, WIFI.h);
+        match self.wifi.summary() {
+            Ok(name) => p.label(&BODY, value, Align::Right, lossy(name), Color::Text, face),
+            // Sotto il dito lo sfondo è chiaro, e il rosa dell'errore ci si legge male.
+            Err((text, ink)) => {
+                let ink = if self.open_wifi.pressed() { Color::Text } else { ink };
+                p.label(&SMALL, value, Align::Right, text.get(self.lang).chars(), ink, face);
+            }
+        }
+
+        self.paint_card(p, LIGHT, Icon::Sun, Text::Brightness, Color::Panel);
+        self.light.paint(p, Color::Panel);
+        let n = self.brightness();
+        let digits = [(n / 100, n >= 100), (n / 10 % 10, n >= 10), (n % 10, true)];
+        let digits = digits.into_iter().filter(|d| d.1).map(|d| (b'0' + d.0) as char);
+        p.label(&BODY, PERCENT, Align::Right, digits.chain(['%']), Color::Text, Color::Panel);
+
+        self.paint_card(p, LANGUAGE, Icon::Globe, Text::Language, Color::Panel);
+        for (b, lang) in self.languages.iter().zip(Lang::ALL) {
+            let style = if lang == self.lang { Style::Primary } else { Style::Normal };
+            b.paint(p, lang.name(), None, style, true, Color::Panel);
+        }
+    }
+
+    fn paint_card(&self, p: &mut Painter, r: Rect, icon: Icon, name: Text, face: Color) {
+        p.round(r, R16, face, Color::Screen);
+        p.icon(icon, Rect::new(r.x + 24, r.y, 32, r.h), Color::Accent, face);
+        let at = Rect::new(r.x + 76, r.y, CONTROLS - r.x - 92, r.h);
+        p.label(&BODY, at, Align::Left, name.get(self.lang).chars(), Color::Text, face);
+    }
+}
+
+/// Il posto di una luminosità sul cursore.
+const fn steps(brightness: u8) -> i32 {
+    let b = if brightness > 100 { 100 } else { brightness };
+    b.saturating_sub(MIN_BRIGHTNESS) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_fit_beside_their_controls() {
+        for lang in Lang::ALL {
+            for t in [Text::Wifi, Text::Brightness, Text::Language] {
+                assert!(BODY.width(t.get(lang).chars()) <= CONTROLS - WIFI.x - 92, "{t:?} {lang:?}");
+            }
+            assert!(BODY.width(lang.name().chars()) <= 200 - 16);
+        }
+        assert!(BODY.width("100%".chars()) <= PERCENT.w);
+    }
+}

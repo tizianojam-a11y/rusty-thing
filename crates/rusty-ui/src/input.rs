@@ -65,6 +65,11 @@ impl Pointer {
     pub fn release(&mut self) {
         self.active = None;
     }
+
+    /// Le dita di questa fotografia non iniziano gesti: erano lì per un'altra schermata.
+    pub fn ignore(&mut self, touch: &TouchState) {
+        (self.active, self.before) = (None, *touch);
+    }
 }
 
 impl Default for Pointer {

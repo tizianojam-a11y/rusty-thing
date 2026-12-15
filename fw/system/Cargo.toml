@@ -3,13 +3,15 @@ name = "rusty-system"
 version = "0.0.1"
 edition = "2024"
 publish = false
-description = "Rusty-thing: il sistema che gira sulla scheda. Per ora le impostazioni del Wi-Fi."
+description = "Rusty-thing: il sistema che gira sulla scheda. Per ora le impostazioni."
 
 [features]
 # Prova la memoria delle impostazioni con una rete finta: salva, riavvia, ritrova, dimentica.
 memory-test = []
 # Misura la rete: vedi tools/netspeed.py.
 speed-test = ["rusty-net/speed-test"]
+# Un dito finto usa la pagina delle impostazioni, poi rimette i valori di prima.
+touch-test = []
 
 [dependencies]
 rusty-settings = { path = "../../crates/rusty-settings" }

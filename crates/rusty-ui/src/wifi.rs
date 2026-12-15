@@ -53,6 +53,8 @@ pub enum Action<'a> {
     Disconnect,
     /// Lascia la rete e cancella ciò che se ne ricorda.
     Forget { name: &'a [u8] },
+    /// Torna alla schermata da cui si è arrivati.
+    Close,
 }
 
 impl core::fmt::Debug for Action<'_> {
@@ -63,6 +65,7 @@ impl core::fmt::Debug for Action<'_> {
             Self::Connect { .. } => "Connect { .. }",
             Self::Disconnect => "Disconnect",
             Self::Forget { .. } => "Forget { .. }",
+            Self::Close => "Close",
         })
     }
 }
@@ -146,6 +149,7 @@ enum Todo {
     Connect,
     Disconnect,
     Forget,
+    Close,
 }
 
 const W: i32 = SCREEN_W as i32;
@@ -219,6 +223,22 @@ impl WifiScreen {
     /// Tutto lo schermo va ridisegnato: dopo un'altra schermata, o un cambio di tema.
     pub fn invalidate(&mut self) {
         self.dirty = Bands::ALL;
+    }
+
+    /// Si arriva da un'altra schermata: le dita già appoggiate non contano finché non si staccano.
+    pub fn enter(&mut self, touch: &TouchState) {
+        self.pointer.ignore(touch);
+        self.invalidate();
+    }
+
+    /// Lo stato in una riga, per la pagina da cui si arriva: il nome della rete in uso, se c'è.
+    pub fn summary(&self) -> Result<&[u8], (Text, Color)> {
+        match self.shown() {
+            _ if self.online() => Ok(self.current().get()),
+            Status::Connecting => Err((Text::Connecting, Color::Dim)),
+            Status::Failed { .. } => Err((Text::Failed, Color::Error)),
+            _ => Err((Text::NotConnected, Color::Dim)),
+        }
     }
 
     /// Le fasce cambiate dall'ultima chiamata, da passare a [`crate::Buffers::plan`].
@@ -411,10 +431,15 @@ impl WifiScreen {
             Todo::Connect => Action::Connect { name: self.target.get(), password: self.field.as_bytes() },
             Todo::Disconnect => Action::Disconnect,
             Todo::Forget => Action::Forget { name: self.current().get() },
+            Todo::Close => Action::Close,
         })
     }
 
     fn touch_list(&mut self, g: Gesture, now: u64) -> Option<Todo> {
+        if self.back.touch(g, &mut self.dirty) {
+            self.list.cancel(&mut self.dirty);
+            return Some(Todo::Close);
+        }
         if let Some(i) = self.list.touch(g, now, &mut self.dirty) {
             let net = self.nets[i];
             if net.connected {
@@ -486,7 +511,8 @@ impl WifiScreen {
     }
 
     fn paint_list(&self, p: &mut Painter) {
-        let title = Rect::new(32, 16, 336, 64);
+        self.back.paint_icon(p, Icon::Back, Color::Text, Color::Screen);
+        let title = Rect::new(96, 16, 272, 64);
         p.label(&TITLE, title, Align::Left, self.say(Text::Wifi).chars(), Color::Text, Color::Screen);
         let heading = Rect::new(LIST.x + 16, 28, 400, 52);
         p.label(&SMALL, heading, Align::Left, self.say(Text::Networks).chars(), Color::Dim, Color::Screen);

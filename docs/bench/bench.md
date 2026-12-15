@@ -55,5 +55,8 @@
 | 2026-12-15 | dopo 23b6d97 | Wi-Fi, PC -> scheda, ingresso riuscito male | da 3 a 5 Mbit/s per tutta la connessione, 0 persi; in TCP da 3 a 11 | capita in quasi tutti i primi ingressi dopo un riavvio brusco; causa nel router o nel chip, vedi log |
 | 2026-12-15 | dopo 23b6d97 | ping dal PC, radio sempre accesa / risparmio minimo | 3 ms ma a blocchi di 5-14 s senza risposta (30-46% persi) / media 65, massimo 126 ms, 43 su 45 | 45 ping al secondo; si usa il secondo |
 | 2026-12-15 | dopo 23b6d97 | task "rete" a piena velocità in uscita | 13% di un core (prima fino al 72%, girando a vuoto) | come la prima riga |
+| 2026-12-15 | dopo 636743b | impostazioni: ricomporre la pagina intera / solo la riga del cursore | 4,2 / 0,8 ms | fw/system `touch-test`, dito finto a 100 letture al secondo, due core |
+| 2026-12-15 | dopo 636743b | impostazioni: dal dito al quadro consegnato, trascinando la luminosità | massimo 10,7 ms, compresa l'apertura del Wi-Fi e il cambio di lingua | come sopra, 231 quadri in 20 s |
+| 2026-12-15 | dopo 636743b | impostazioni: scritture nella flash per una trascinata intera | 1 (circa 190 valori attraversati) | come sopra, si salva mezzo secondo dopo l'ultimo cambio |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

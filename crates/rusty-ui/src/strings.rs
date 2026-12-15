@@ -8,6 +8,14 @@ pub enum Lang {
 
 impl Lang {
     pub const ALL: [Self; 2] = [Self::It, Self::En];
+
+    /// Il nome della lingua, nella lingua stessa: chi ha sbagliato scelta lo riconosce comunque.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::It => "Italiano",
+            Self::En => "English",
+        }
+    }
 }
 
 macro_rules! strings {
@@ -28,6 +36,9 @@ macro_rules! strings {
 }
 
 strings! {
+    Settings: "Impostazioni", "Settings";
+    Brightness: "Luminosità", "Brightness";
+    Language: "Lingua", "Language";
     Wifi: "Wi-Fi", "Wi-Fi";
     Networks: "Reti disponibili", "Available networks";
     NoNetworks: "Nessuna rete trovata", "No networks found";

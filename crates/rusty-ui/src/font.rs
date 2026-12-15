@@ -96,6 +96,9 @@ pub enum Icon {
     ShiftOn,
     Caps,
     Backspace,
+    Next,
+    Sun,
+    Globe,
 }
 
 pub const ICON: i32 = 32;
@@ -131,7 +134,7 @@ mod tests {
             assert_ne!(f.glyph(unambiguous('0')).at, f.glyph('0').at);
             assert!(f.glyph('€').w > 0 && f.glyph('’').w > 0);
         }
-        assert_eq!(ICONS.glyphs.len(), Icon::Backspace as usize + 1);
+        assert_eq!(ICONS.glyphs.len(), Icon::Globe as usize + 1);
         for f in [&SMALL, &BODY, &TITLE, &ICONS] {
             assert!(f.glyphs.iter().all(|g| g.at as usize + (g.w as usize).div_ceil(2) * g.h as usize <= f.bits.len()));
         }

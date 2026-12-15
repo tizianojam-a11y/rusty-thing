@@ -1214,6 +1214,7 @@ dependencies = [
  "rusty-time",
  "sdio",
  "smoltcp",
+ "static_cell",
 ]
 
 [[package]]

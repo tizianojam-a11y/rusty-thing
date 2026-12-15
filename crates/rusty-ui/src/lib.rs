@@ -11,14 +11,14 @@
 //!
 //! ```
 //! use rusty_hal::TouchState;
-//! use rusty_ui::{BAND, Buffers, Painter, wifi::WifiScreen, strings::Lang, theme::DARK};
+//! use rusty_ui::{BAND, Buffers, Painter, settings::SettingsScreen, strings::Lang, theme::DARK};
 //!
-//! let mut screen = WifiScreen::new(Lang::It);
+//! let mut screen = SettingsScreen::new(Lang::It, 80);
 //! let mut buffers = Buffers::<3>::new();
 //! let mut band = vec![0u16; 1024 * BAND];
 //! # let (touch, now, back) = (TouchState::default(), 0, 0);
 //! // A ogni quadro:
-//! if let Some(_action) = screen.handle(&touch, now) { /* alla rete */ }
+//! if let Some(_action) = screen.handle(&touch, now) { /* alla rete, alla luce */ }
 //! for b in buffers.plan(screen.take_dirty(), back).iter() {
 //!     screen.paint(&mut Painter::new(&mut band, 1024, (b * BAND) as i32, &DARK));
 //!     // ...e la fascia `b` va nel buffer video `back`.
@@ -41,6 +41,7 @@ mod geom;
 pub mod input;
 pub mod keyboard;
 mod paint;
+pub mod settings;
 pub mod strings;
 pub mod theme;
 pub mod widgets;

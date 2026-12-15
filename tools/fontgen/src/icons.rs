@@ -110,9 +110,30 @@ fn wifi(p: P) -> bool {
     arcs < PEN + 0.1 || (p.0 - c.0).hypot(p.1 - c.1) < 2.3
 }
 
+fn next(p: P) -> bool {
+    back((SIZE as f32 - p.0, p.1))
+}
+
+fn sun(p: P) -> bool {
+    let ring = ((p.0 - 16.0).hypot(p.1 - 16.0) - 5.4).abs();
+    let ray = |i: usize| {
+        let (sin, cos) = (i as f32 * PI / 4.0).sin_cos();
+        segment(p, (16.0 + 9.6 * cos, 16.0 + 9.6 * sin), (16.0 + 12.6 * cos, 16.0 + 12.6 * sin))
+    };
+    (0..8).map(ray).fold(ring, f32::min) < PEN
+}
+
+/// Il contorno, l'equatore e un meridiano: due archi che si incontrano ai poli.
+fn globe(p: P) -> bool {
+    let edge = ((p.0 - 16.0).hypot(p.1 - 16.0) - 11.5).abs();
+    let side = |p: P| arc(p, (5.28, 16.0), 15.72, -47.0, 47.0);
+    let meridian = side(p).min(side((SIZE as f32 - p.0, p.1)));
+    edge.min(meridian).min(segment(p, (4.5, 16.0), (27.5, 16.0))) < PEN - 0.15
+}
+
 /// Nell'ordine di `rusty_ui::Icon`.
 pub fn all() -> Vec<Image> {
-    let shapes: [fn(P) -> bool; 11] = [lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace];
+    let shapes: [fn(P) -> bool; 14] = [lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe];
     shapes
         .iter()
         .map(|shape| {

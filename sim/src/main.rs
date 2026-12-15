@@ -6,7 +6,7 @@
 //!     cargo run --release -p rusty-sim -- --ui      finestra, partendo dall'interfaccia
 //!     cargo run --release -p rusty-sim -- --ui --bench   immagini e misure dell'interfaccia
 //!
-//! In finestra: [1] parallasse, [2] Mode 7, [3] Wi-Fi, [4] widget, [L] lingua del Wi-Fi,
+//! In finestra: [1] parallasse, [2] Mode 7, [3] impostazioni, [4] widget,
 //! mouse premuto = touch, [Esc] esce.
 
 mod panel;
@@ -72,7 +72,7 @@ fn main() {
 #[derive(Clone, Copy, PartialEq)]
 enum View {
     Ppu(SceneKind),
-    Wifi,
+    Settings,
     Widgets,
 }
 
@@ -81,9 +81,9 @@ fn run_window(args: &Args) -> Result<(), String> {
     let mut panel = SimPanel::open("rusty-sim", SCREEN_W, SCREEN_H).map_err(|e| format!("finestra: {e}"))?;
     let (w, h) = panel.size();
     let mut demo = Demo::new(w, h);
-    let mut wifi = ui::WifiDemo::new(Lang::It);
+    let mut settings = ui::SettingsDemo::new(Lang::It);
     let mut gallery = ui::Gallery::new();
-    let mut view = if args.ui { View::Wifi } else { View::Ppu(SceneKind::Parallax) };
+    let mut view = if args.ui { View::Settings } else { View::Ppu(SceneKind::Parallax) };
     let start = Instant::now();
     let mut frame = 0u32;
     let mut draw_time = Duration::ZERO;
@@ -94,18 +94,15 @@ fn run_window(args: &Args) -> Result<(), String> {
         let views = [
             (Key::Key1, View::Ppu(SceneKind::Parallax)),
             (Key::Key2, View::Ppu(SceneKind::Mode7)),
-            (Key::Key3, View::Wifi),
+            (Key::Key3, View::Settings),
             (Key::Key4, View::Widgets),
         ];
         for (key, to) in views {
             if panel.key_pressed(key) && view != to {
                 view = to;
-                wifi.invalidate();
+                settings.invalidate();
                 gallery.invalidate();
             }
-        }
-        if panel.key_pressed(Key::L) {
-            wifi.toggle_lang();
         }
         let touch = panel.read().unwrap_or_default();
 
@@ -113,7 +110,7 @@ fn run_window(args: &Args) -> Result<(), String> {
         let fb = panel.back_buffer();
         count += match view {
             View::Ppu(kind) => demo.render(kind, frame, touch.primary(), fb).sprites_dropped,
-            View::Wifi => wifi.frame(&touch, start.elapsed().as_micros() as u64, fb) as u32,
+            View::Settings => settings.frame(&touch, start.elapsed().as_micros() as u64, fb) as u32,
             View::Widgets => gallery.frame(&touch, fb, &DARK) as u32,
         };
         draw_time += t0.elapsed();
@@ -124,9 +121,9 @@ fn run_window(args: &Args) -> Result<(), String> {
             let ms = draw_time.as_secs_f64() * 1000.0 / 30.0;
             let what = match view {
                 View::Ppu(kind) => format!("{} | PPU {ms:.2} ms/frame | sprite scartati {count}", kind.name()),
-                View::Wifi | View::Widgets => format!("interfaccia | {ms:.3} ms/frame | {count} fasce in 30 frame"),
+                View::Settings | View::Widgets => format!("interfaccia | {ms:.3} ms/frame | {count} fasce in 30 frame"),
             };
-            panel.set_title(&format!("rusty-sim | {what} | [1] parallasse  [2] Mode 7  [3] Wi-Fi  [4] widget  [L] lingua  [Esc] esci"));
+            panel.set_title(&format!("rusty-sim | {what} | [1] parallasse  [2] Mode 7  [3] impostazioni  [4] widget  [Esc] esci"));
             draw_time = Duration::ZERO;
             count = 0;
         }

@@ -1,5 +1,13 @@
 # Log delle sessioni
 
+## 2026-12-15 (pagina delle impostazioni)
+- Il sistema ora parte da "Impostazioni": Wi-Fi (col nome della rete in uso), luminosità e lingua. La luce segue il dito, e tutto resta dopo lo
+  spegnimento. Minimo 5%: sotto, lo schermo sarebbe nero e non si potrebbe più rialzare.
+- Provato sulla scheda con un dito finto (`--features touch-test`), che alla fine rimette i valori di prima. **Da provare con dita vere**: come si
+  vede la luce ai livelli bassi e se il cursore è comodo.
+- Prossimo: "Spegni/Riavvia" che lascia la rete con ordine, ora e fuso, Bluetooth LE. Aperti: ingressi lenti in ricezione, avviso perso del chip
+  radio, ritardo delle interruzioni con schermo e radio sotto carico, consumi mai misurati.
+
 ## 2026-12-15 (velocità della rete)
 - **33,6 Mbit/s in uscita, fino a 35 in entrata**: alla pari coi numeri di Espressif. Cosa frenava: buffer e finestra AMPDU ai valori minimi,
   nessun controllo di congestione (ora Reno; Cubic usa numeri a 64 bit che qui non compilano), e un avviso del chip radio (bit 21) che resta

@@ -44,6 +44,11 @@ impl Button {
         clicked
     }
 
+    /// Il dito è sopra: per chi disegna il pulsante a modo suo.
+    pub fn pressed(&self) -> bool {
+        self.pressed
+    }
+
     pub fn cancel(&mut self, dirty: &mut Bands) {
         if core::mem::take(&mut self.pressed) {
             dirty.mark(self.rect);
