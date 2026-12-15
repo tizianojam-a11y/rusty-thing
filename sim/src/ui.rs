@@ -9,7 +9,7 @@ use rusty_ui::{
     font::{BODY, SMALL, TITLE},
     input::Pointer,
     keyboard::Key,
-    home::{HomeScreen, SYSTEM},
+    home::{HomeScreen, SYSTEM, View},
     settings,
     strings::Lang,
     theme::{Color, DARK, LIGHT, Theme},
@@ -61,6 +61,7 @@ impl SettingsDemo {
         let mut screen = HomeScreen::new(lang, 80);
         assert_eq!(screen.set_items(&SYSTEM), 0);
         screen.settings.wifi.set_networks(&nearby(None));
+        screen.settings.set_info(settings::Info { version: "0.0.1", processor: "ESP32-P4", revision: (3, 2), mhz: 400, flash: 16, psram: 32 });
         Self { screen, buffers: Buffers::new(), status: Status::Idle, until: None, before: Status::Idle }
     }
 
@@ -195,6 +196,16 @@ impl Script {
         self.step(None);
     }
 
+    /// Va dritto a una pagina delle impostazioni.
+    fn page(&mut self, page: settings::Page) {
+        if self.demo.screen.view() == View::Space {
+            self.tap(788, 300);
+            self.settle();
+        }
+        self.demo.screen.settings.open(page, &TouchState::default());
+        self.step(None);
+    }
+
     fn settle(&mut self) {
         while self.demo.screen.animating() {
             self.step(None);
@@ -276,16 +287,19 @@ pub fn run_headless(out: &Path) -> Result<(), String> {
     s.hold(236, 300);
     s.save(out, "home-folder")?;
     s.tap(48, 48);
-    s.tap(833, 457);
-    s.settle();
-    s.tap(48, 48);
-    s.settle();
-    s.tap(833, 457);
-    s.settle();
-    s.save(out, "settings")?;
-    s.step(Some((200, 144)));
-    s.save(out, "settings-pressed")?;
-    s.step(None);
+    for name in ["bluetooth", "screen", "language", "system"] {
+        s.tap(833, 457);
+        s.settle();
+        s.save(out, name)?;
+        if name == "system" {
+            s.tap(760, 544);
+            s.save(out, "system-restart")?;
+        }
+        s.tap(48, 48);
+        s.settle();
+        s.save(out, &format!("home-{name}"))?;
+    }
+    s.page(settings::Page::Wifi);
     s.save(out, "list")?;
     s.step(Some(row(3)));
     s.save(out, "row-pressed")?;
@@ -337,16 +351,18 @@ pub fn run_headless(out: &Path) -> Result<(), String> {
     }
     s.step(None);
     s.save(out, "scrolled")?;
-    s.tap(48, 48);
     // Il cursore tenuto in fondo, poi la lingua.
+    s.page(settings::Page::Screen);
     for x in (340..800).rev().step_by(20) {
-        s.step(Some((x, 256)));
+        s.step(Some((x, 144)));
     }
-    s.save(out, "settings-dim")?;
+    s.save(out, "screen-dim")?;
     s.step(None);
-    s.tap(660, 368);
-    s.save(out, "settings-english")?;
-    s.tap(200, 144);
+    s.page(settings::Page::Language);
+    s.tap(500, 256);
+    s.page(settings::Page::System);
+    s.save(out, "system-english")?;
+    s.page(settings::Page::Wifi);
     s.save(out, "english")?;
 
     let mut gallery = Gallery::new();
@@ -376,12 +392,9 @@ fn measure() {
     full(&mut s, "tutto lo schermo, orbite");
     s.tap(833, 457);
     s.settle();
-    s.tap(48, 48);
-    s.settle();
-    s.tap(833, 457);
-    s.settle();
-    full(&mut s, "tutto lo schermo, impostazioni");
-    s.tap(200, 144);
+    s.page(settings::Page::System);
+    full(&mut s, "tutto lo schermo, sistema");
+    s.page(settings::Page::Wifi);
     full(&mut s, "tutto lo schermo, elenco");
     s.tap(row(0).0, row(0).1);
     full(&mut s, "tutto lo schermo, tastiera");

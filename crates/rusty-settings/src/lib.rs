@@ -19,6 +19,7 @@ const ERASED: u32 = u32::MAX;
 pub const GAMEPAD: usize = 33;
 /// Numero progressivo e contenuto stanno fra la sigla e la somma di controllo.
 const BODY: usize = 8;
+const SCREEN_OFF: usize = BODY + 101 + GAMEPAD;
 
 /// La zona di flash che ospita il registro. Gli indirizzi partono da zero.
 pub trait Store {
@@ -63,19 +64,24 @@ impl SavedNetwork {
     }
 }
 
+/// Lo schermo resta acceso.
+pub const NEVER: u16 = u16::MAX;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
     /// Luminosità dello schermo, in percentuale.
     pub brightness: u8,
     /// 0 = italiano, 1 = inglese.
     pub language: u8,
+    /// Dopo quanti secondi senza tocchi si spegne lo schermo; [`NEVER`] = mai.
+    pub screen_off: u16,
     pub network: Option<SavedNetwork>,
     /// Il gamepad abbinato. Che cosa contiene lo sa chi l'ha messo, ma c'è la sua chiave.
     pub gamepad: Option<[u8; GAMEPAD]>,
 }
 
 impl Settings {
-    pub const DEFAULT: Self = Self { brightness: 80, language: 0, network: None, gamepad: None };
+    pub const DEFAULT: Self = Self { brightness: 80, language: 0, screen_off: 120, network: None, gamepad: None };
 
     fn encode(&self, number: u32) -> [u32; WORDS] {
         let mut b = [0u8; PAGE as usize];
@@ -93,6 +99,7 @@ impl Settings {
             b[BODY + 100] = 1;
             b[BODY + 101..][..GAMEPAD].copy_from_slice(g);
         }
+        b[SCREEN_OFF..SCREEN_OFF + 2].copy_from_slice(&self.screen_off.to_le_bytes());
         let mut page = [0; WORDS];
         for (w, b) in page.iter_mut().zip(b.as_chunks::<4>().0) {
             *w = u32::from_le_bytes(*b);
@@ -116,7 +123,12 @@ impl Settings {
             len => Some(SavedNetwork::new(part(BODY + 4, len, 32)?, part(BODY + 36, b[BODY + 3], 64)?)?),
         };
         let gamepad = (b[BODY + 100] == 1).then(|| b[BODY + 101..][..GAMEPAD].try_into().ok()).flatten();
-        Some((page[1], Self { brightness: b[BODY].min(100), language: b[BODY + 1], network, gamepad }))
+        let screen_off = match u16::from_le_bytes([b[SCREEN_OFF], b[SCREEN_OFF + 1]]) {
+            // Le registrazioni di prima non ce l'hanno.
+            0 => Self::DEFAULT.screen_off,
+            s => s,
+        };
+        Some((page[1], Self { brightness: b[BODY].min(100), language: b[BODY + 1], screen_off, network, gamepad }))
     }
 }
 
@@ -272,7 +284,7 @@ mod tests {
     }
 
     fn with(brightness: u8, password: &[u8]) -> Settings {
-        Settings { brightness, language: 1, network: SavedNetwork::new(b"Casa", password), gamepad: Some(*b"chiave-del-gamepad-di-33-caratteri".first_chunk().unwrap()) }
+        Settings { brightness, language: 1, screen_off: 30 + brightness as u16, network: SavedNetwork::new(b"Casa", password), gamepad: Some(*b"chiave-del-gamepad-di-33-caratteri".first_chunk().unwrap()) }
     }
 
     fn reopen(flash: &Fake) -> Settings {

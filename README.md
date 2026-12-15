@@ -27,6 +27,7 @@ Documento funzionale: il doc condiviso "Rusty-thing — Documento Funzionale".
 - `fw/radio`             prove del Wi-Fi sulla scheda
 - `fw/demo`              la PPU sul pannello vero, su due core, con touch (`--features probe` per le misure)
 - `fw/audio`             prova audio: suona due note e ascolta dal microfono
+- `fw/turn`              misura della rotazione per il modo verticale (`docs/adr/0010`)
 - `factory/`             dump del firmware di fabbrica (NON committare: in .gitignore)
 - `tools/`               script per setup, dump e flash
 - `docs/piano.md`        **il piano**: roadmap, tappe, sottopiani, moduli

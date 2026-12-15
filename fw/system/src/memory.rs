@@ -3,7 +3,10 @@
 //! Scrivere la flash costa millisecondi, ma il programma gira dalla PSRAM: intanto schermo, touch e
 //! rete continuano, perché questo task cede il passo a tutti.
 
-use core::cell::Cell;
+use core::{
+    cell::Cell,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use critical_section::Mutex;
 use esp_hal::{
     flash::{Config, Flash},
@@ -16,6 +19,8 @@ use rusty_rt as rt;
 use rusty_settings::{Journal, SavedNetwork, Settings};
 
 static CURRENT: Mutex<Cell<Settings>> = Mutex::new(Cell::new(Settings::DEFAULT));
+/// L'ultima modifica non è ancora sulla flash.
+static PENDING: AtomicBool = AtomicBool::new(false);
 static SAVER: Mutex<Cell<Option<rt::Task>>> = Mutex::new(Cell::new(None));
 /// Chi trascina un cursore cambia un valore decine di volte al secondo: si salva quando ha finito.
 const CALM: u64 = 500_000;
@@ -51,11 +56,17 @@ pub fn change(f: impl FnOnce(&mut Settings)) {
         let mut s = cell.get();
         f(&mut s);
         cell.set(s);
+        PENDING.store(true, Ordering::Relaxed);
         SAVER.borrow(cs).get()
     });
     if let Some(saver) = saver {
         saver.unpark();
     }
+}
+
+/// C'è qualcosa di non ancora salvato: non è il momento di riavviare.
+pub fn pending() -> bool {
+    PENDING.load(Ordering::Relaxed)
 }
 
 /// Una rete in cui si è entrati: da ora ci si rientra da soli.
@@ -76,6 +87,12 @@ pub fn run(mut journal: Journal<Region>) -> ! {
     loop {
         let wanted = current();
         if wanted == *journal.saved() {
+            // Dentro la stessa sezione di `change`: una modifica arrivata adesso resta segnata.
+            critical_section::with(|cs| {
+                if CURRENT.borrow(cs).get() == wanted {
+                    PENDING.store(false, Ordering::Relaxed);
+                }
+            });
             rt::park();
             continue;
         }

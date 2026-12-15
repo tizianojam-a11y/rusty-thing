@@ -74,7 +74,7 @@ A App e launcher ──> B File ──> C Sistema completo ──> D Sviluppo da
 | ⬜ C3 | **Mouse.** Freccia a schermo, clic, rotella; si ridisegna solo dove passa | `rusty-hid` `rusty-ui` `fw/gfx` | il mouse dell'utente muove la freccia a 60 quadri/s |
 | ⬜ C4 | **Abbinamento sicuro** (curva ellittica P-256), obbligatorio prima delle tastiere: da lì passano le password | `rusty-hosted::smp` | esempi della specifica giusti sul PC, poi un dispositivo vero |
 | ⬜ C5 | **Tastiera**, e più dispositivi insieme (oggi uno) | `rusty-hid` `rusty-hosted` `rusty-settings` | si scrive la password del Wi-Fi con la tastiera vera, col mouse collegato |
-| ⬜ C6 | **Impostazioni complete**: ora e fuso, schermo che si abbassa e si spegne da solo, Spegni e Riavvia che lasciano la rete con ordine, pagina "Informazioni" | `rusty-ui` `rusty-time` `fw/system` | ogni voce resta dopo lo spegnimento |
+| 🔶 C6 | **Impostazioni complete**: ogni componente la sua app. Audit, passi S1-S12 e che cosa aspetta l'hardware in **[impostazioni.md](impostazioni.md)** | `rusty-ui` `rusty-settings` `fw/system` | ogni voce resta dopo lo spegnimento |
 | ⬜ C7 | **Rete alla prova**: ricezione lenta con un altro router o col telefono; i due rimedi mai visti scattare (indirizzo che non arriva, password forse cambiata) | `fw/net` | ogni caso provocato e superato sulla scheda |
 
 ### D. Sviluppo dalla rete

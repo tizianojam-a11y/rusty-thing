@@ -14,10 +14,12 @@ use core::cell::Cell;
 use critical_section::Mutex;
 use esp_backtrace as _;
 use esp_hal::{
+    clock::cpu_clock,
+    efuse::chip_revision,
     gpio::{Level, Output, OutputConfig},
     main,
     sdmmc::{Config, SdHostController, SlotConfig},
-    system::{Cpu, CpuControl},
+    system::{Cpu, CpuControl, software_reset},
 };
 use log::info;
 use rusty_bsp::{backlight::Backlight, gt911::Gt911, panel, usb_log};
@@ -38,7 +40,8 @@ use rusty_ui::{
     Buffers, Painter,
     bluetooth::{Device, Link, MAX_DEVICES},
     home::{HomeScreen, SYSTEM},
-    settings::{self, SettingsScreen},
+    idle::{Idle, Light},
+    settings::{self, Info, SettingsScreen},
     splash::Splash,
     strings::{Lang, Text},
     theme::DARK,
@@ -50,6 +53,8 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 /// Passo del pannello: 59,06 quadri al secondo.
 const FRAME_US: u64 = 16_934;
+/// Da quando si chiede il riavvio: il tempo di salutare la rete.
+const RESTART_US: u64 = 1_200_000;
 
 /// Priorità dei task: ciò che si vede e si tocca prima di tutto, il log per ultimo.
 const PRIO_SCREEN: u8 = 20;
@@ -85,14 +90,18 @@ fn touch_task(mut touch: Gt911, screen: Task) -> ! {
         let state = touch.read().unwrap_or_default();
         if state != last {
             last = state;
+            // Durante la prova comanda solo il dito finto: uno vero falserebbe le misure.
+            if cfg!(feature = "touch-test") {
+                continue;
+            }
             critical_section::with(|cs| FINGERS.borrow(cs).set((state, at)));
             screen.unpark();
         }
     }
 }
 
-/// Un dito finto: gira le orbite, entra nelle impostazioni, apre e chiude il Wi-Fi e il Bluetooth, trascina la luminosità da un capo all'altro, cambia lingua,
-/// e alla fine rimette i valori che c'erano.
+/// Un dito finto: gira le orbite, apre le app delle impostazioni, trascina la luminosità da un capo all'altro,
+/// lascia spegnere lo schermo e lo riaccende, cambia lingua, rimette i valori che c'erano e riavvia.
 #[cfg(feature = "touch-test")]
 fn robot(screen: Task) -> ! {
     let put = |at: Option<(u16, u16)>| {
@@ -111,6 +120,13 @@ fn robot(screen: Task) -> ! {
         put(None);
         rt::sleep(700_000);
     };
+    use esp_hal::{rtc_cntl::SocResetReason, system::reset_reason};
+    if matches!(reset_reason(), Some(SocResetReason::CoreSw | SocResetReason::Cpu0Sw)) {
+        info!("robot: è ripartita da sola, il giro è finito");
+        loop {
+            rt::park();
+        }
+    }
     rt::sleep(12_000_000);
     let before = memory::current();
     info!("robot: luminosità {}, lingua {}", before.brightness, before.language);
@@ -130,40 +146,49 @@ fn robot(screen: Task) -> ! {
     swipe(830, 430, 280, 30);
     swipe(830, 280, 430, 30);
     info!("robot: orbite girate");
-    // Il Bluetooth e ritorno lo portano nel fuoco: sotto di lui ci sono le impostazioni generali.
+    // Ogni app delle impostazioni, dalla seconda in giù: il tocco sul corpo vicino la apre.
     tap(833, 457);
-    tap(48, 48);
-    tap(833, 457);
-    tap(200, 144);
-    tap(48, 48);
-    tap(200, 256);
     rt::sleep(15_000_000);
     let near = service::nearby();
     info!("robot: bluetooth {:?}, dispositivi {}, con nome {}", near.state, near.devices.len(), near.devices.iter().filter(|d| !d.name().is_empty()).count());
     tap(48, 48);
     info!("robot: chiusa la pagina, bluetooth {:?}", service::nearby().state);
+    tap(833, 457);
     for x in (360..880).chain((360..880).rev()).step_by(4) {
-        put(Some((x, 368)));
+        put(Some((x, 144)));
     }
     put(None);
     rt::sleep(1_000_000);
     info!("robot: in fondo a sinistra la luminosità è {}", memory::current().brightness);
-    tap(676, 480);
-    info!("robot: dopo \"English\" la lingua è {}", memory::current().language);
-    tap(460, 480);
-    info!("robot: dopo \"Italiano\" la lingua è {}", memory::current().language);
     for x in 372..=860 {
-        put(Some((x, 368)));
+        put(Some((x, 144)));
         rt::sleep(20_000);
         if memory::current().brightness >= before.brightness {
             break;
         }
     }
     put(None);
+    // Mezzo minuto, e lo si lascia spegnere. Il tocco che lo riaccende sta sul pulsante "1 min": non deve valere.
+    tap(416, 256);
+    rt::sleep(1_000_000);
+    info!("robot: si spegne dopo {} s", memory::current().screen_off);
+    rt::sleep(45_000_000);
+    tap(536, 256);
+    info!("robot: riacceso, e si spegne ancora dopo {} s", memory::current().screen_off);
+    memory::change(|s| s.screen_off = before.screen_off);
+    tap(48, 48);
+    tap(833, 457);
+    tap(500, 256);
+    info!("robot: dopo \"English\" la lingua è {}", memory::current().language);
+    tap(500, 144);
+    info!("robot: dopo \"Italiano\" la lingua è {}", memory::current().language);
     rt::sleep(1_000_000);
     let after = memory::current();
     tap(48, 48);
-    info!("robot: alla fine luminosità {}, lingua {}", after.brightness, after.language);
+    tap(833, 457);
+    info!("robot: alla fine luminosità {}, lingua {}, spegnimento {}", after.brightness, after.language, after.screen_off);
+    tap(760, 544);
+    tap(760, 544);
     loop {
         rt::park();
     }
@@ -283,6 +308,9 @@ fn unpack(id: u64) -> Address {
 fn obey(action: settings::Action) {
     let action = match action {
         settings::Action::Brightness(b) => return memory::change(|s| s.brightness = b),
+        settings::Action::ScreenOff(s) => return memory::change(|all| all.screen_off = s),
+        // Prima si saluta la rete: il punto d'accesso non deve credere che ci siamo ancora.
+        settings::Action::Restart => return send(Some(Command::Leave)),
         settings::Action::Language(l) => return memory::change(|s| s.language = (l == Lang::En) as u8),
         settings::Action::ConnectGamepad(id) => return send(Some(Command::ConnectGamepad(unpack(id)))),
         settings::Action::ForgetGamepad => return send(Some(Command::ForgetGamepad)),
@@ -313,7 +341,9 @@ fn send(command: Option<Command>) {
 fn main() -> ! {
     let p = rusty_bsp::init();
     usb_log::init(p.USB_DEVICE, p.GPIO25, p.GPIO24);
-    info!("rusty-thing");
+    info!("rusty-thing, avvio per {:?}", esp_hal::system::reset_reason());
+    // L'orologio di `rt` non riparte da zero a ogni avvio.
+    let born = rt::now();
     let journal = memory::open(p.FLASH);
     let mut light = Backlight::new(p.RMT, p.RMT_CH0, p.GPIO23);
     let (mut panel, _psram) = panel::init(p.MIPI_DSI, p.VDMA_CH0, p.PSRAM, p.GPIO0);
@@ -383,7 +413,16 @@ fn main() -> ! {
     if left_out > 0 {
         log::error!("{left_out} app con la scheda illeggibile");
     }
-    screen.settings.set(if settings.language == 1 { Lang::En } else { Lang::It }, settings.brightness);
+    screen.settings.set(if settings.language == 1 { Lang::En } else { Lang::It }, settings.brightness, settings.screen_off);
+    let revision = chip_revision();
+    screen.settings.set_info(Info {
+        version: env!("CARGO_PKG_VERSION"),
+        processor: "ESP32-P4",
+        revision: (revision.major, revision.minor),
+        mhz: cpu_clock().as_mhz() as u16,
+        flash: rusty_bsp::FLASH_MB,
+        psram: rusty_bsp::PSRAM_MB,
+    });
     let mut buffers = Buffers::<{ panel::BUFFERS }>::new();
     let mut seen = None;
     let mut heard = service::nearby_revision();
@@ -407,6 +446,9 @@ fn main() -> ! {
         // A ogni quadro del pannello, o al prossimo fotogramma se è più lontano.
         rt::park_until(splash.next().max(rt::now() + 1_000));
     }
+    let mut idle = Idle::new(None, rt::now());
+    let mut lit = Light::Full;
+    let mut restart = None;
     screen.enter(&critical_section::with(|cs| FINGERS.borrow(cs).get()).0);
     report.print();
     loop {
@@ -420,10 +462,32 @@ fn main() -> ! {
         }
         let unix = ip::clock();
         screen.set_clock(unix.map(DateTime::central_europe));
-        screen.settings.bluetooth.set_pad(service::gamepad());
+        let pad = service::gamepad();
+        screen.settings.bluetooth.set_pad(pad);
         let (fingers, at) = critical_section::with(|cs| FINGERS.borrow(cs).get());
+        idle.limit = Some(screen.settings.screen_off()).filter(|&s| s != settings::NEVER).map(|s| s as u64 * 1_000_000);
+        let (fingers, light_now) = idle.step(&fingers, &pad, rt::now());
+        let before = core::mem::replace(&mut lit, light_now);
+        if lit == Light::Off {
+            // Al buio non si disegna niente: ciò che cambia resta segnato per quando si riaccende.
+            light.set(0);
+            if before != Light::Off {
+                info!("schermo: spento");
+            }
+            rt::park_until(report.next());
+            report.print();
+            continue;
+        }
+        screen.settings.set_minutes(((rt::now() - born) / 60_000_000) as u32);
         if let Some(action) = screen.handle(&fingers, rt::now()) {
+            if action == settings::Action::Restart {
+                restart = Some(rt::now() + RESTART_US);
+            }
             obey(action);
+        }
+        if restart.is_some_and(|t| rt::now() >= t && !memory::pending()) {
+            light.set(0);
+            software_reset();
         }
         let bands = buffers.plan(screen.take_dirty(), panel.back_index());
         if !bands.is_empty() {
@@ -438,14 +502,25 @@ fn main() -> ! {
             if rt::block_on_until(panel.shown(), rt::now() + 100_000).is_none() {
                 log::error!("il DMA del display non avanza");
             }
-            light.set(screen.settings.brightness());
-        } else if screen.animating() {
+        }
+        // Dopo il quadro, così riaccendendosi non si vede quello vecchio.
+        light.set(match lit {
+            Light::Dim => screen.settings.brightness().div_ceil(4),
+            _ => screen.settings.brightness(),
+        });
+        if before == Light::Off {
+            info!("schermo: riacceso {} us dopo il tocco", rt::now().saturating_sub(at));
+        }
+        if !bands.is_empty() {
+            // Il quadro ha già dato il passo.
+        } else if screen.animating() || restart.is_some() {
             rt::sleep(FRAME_US);
         } else {
             // Niente da fare finché il dito o la rete non svegliano questo task, o non cambia il minuto;
             // ogni tanto due conti.
+            answered = at;
             let minute = unix.map_or(u64::MAX, |at| rt::now() + (60_000_000 - at.rem_euclid(60_000_000)) as u64);
-            rt::park_until(report.next().min(minute));
+            rt::park_until(report.next().min(minute).min(idle.deadline(rt::now()).unwrap_or(u64::MAX)));
         }
         report.print();
     }

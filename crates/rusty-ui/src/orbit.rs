@@ -124,6 +124,11 @@ impl Orbit {
         self.target = i as i32 * ONE;
     }
 
+    /// Ci arriva subito.
+    pub fn settle(&mut self) {
+        (self.grip, self.at) = (None, self.target);
+    }
+
     pub fn grab(&mut self, y: i32, now: u64) {
         self.grip = Some((self.at, y));
         (self.speed, self.last) = (0, (now, y));

@@ -1,0 +1,15 @@
+[build]
+target = "riscv32imafc-unknown-none-elf"
+
+[target.riscv32imafc-unknown-none-elf]
+runner = "espflash flash --flash-freq 80mhz --monitor"
+rustflags = [
+  "-C", "link-arg=-Tlinkall.x",
+  "-C", "force-frame-pointers",
+]
+
+[env]
+ESP_LOG = "info"
+# Il programma si copia nella PSRAM all'avvio e gira da lì. Dalla flash ogni riga di cache mancata
+# fermava il core fino a 3 us, anche dentro un'interruzione (docs/adr/0004 e bench).
+ESP_HAL_CONFIG_CODE_IN_PSRAM = "true"

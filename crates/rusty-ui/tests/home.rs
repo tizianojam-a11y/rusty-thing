@@ -166,20 +166,13 @@ fn the_other_tear_stays_still() {
 }
 
 #[test]
-fn settings_go_back_one_page_at_a_time() {
+fn every_settings_page_opens_and_closes() {
     let mut r = Rig::new(&SYSTEM);
     r.settle();
-    r.tap(RIGHT_NEXT);
-    r.tap(BACK);
+    assert_eq!(r.tap(RIGHT_NEXT).as_deref(), Some("SearchBluetooth(true)"));
+    assert_eq!(r.tap(BACK).as_deref(), Some("SearchBluetooth(false)"));
     r.tap(RIGHT_NEXT);
     assert_eq!(r.h.view(), View::Running(At::App(2)));
-    let settings = r.pixels();
-    assert_eq!(r.tap((200, 256)).as_deref(), Some("SearchBluetooth(true)"));
-    assert_eq!(r.tap(BACK).as_deref(), Some("SearchBluetooth(false)"));
-    assert!(settings == r.pixels());
-    r.tap((200, 144));
-    r.tap(BACK);
-    assert!(settings == r.pixels());
     r.tap(BACK);
     assert_eq!(r.h.view(), View::Space);
 }

@@ -1,0 +1,14 @@
+[package]
+name = "rusty-turn"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Misura quanto costa ruotare il quadro per il modo verticale."
+
+[dependencies]
+esp-hal = { version = "1.3.0", features = ["esp32p4", "log-04", "unstable"] }
+esp-backtrace = { version = "0.21.0", features = ["esp32p4", "panic-handler", "log-04", "custom-pre-backtrace"] }
+esp-bootloader-esp-idf = { version = "0.7.0", features = ["esp32p4"] }
+log = "0.4"
+rusty-bsp = { path = "../bsp" }
+rusty-hal = { path = "../../crates/rusty-hal" }

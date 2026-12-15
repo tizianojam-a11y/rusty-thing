@@ -1,10 +1,10 @@
-//! La pagina delle impostazioni usata come farà la scheda.
+//! Le pagine delle impostazioni usate come farà la scheda.
 
 use rusty_hal::{SCREEN_H, SCREEN_W, TouchPoint, TouchState};
 use rusty_ui::{
     BAND, Buffers, Painter,
     bluetooth::{Device, Link},
-    settings::{Action, MIN_BRIGHTNESS, SettingsScreen},
+    settings::{Action, MIN_BRIGHTNESS, NEVER, Page, SCREEN_OFF, SettingsScreen},
     strings::{Lang, Text},
     theme::DARK,
     wifi::{self, Network, Status},
@@ -18,12 +18,17 @@ fn finger(x: i32, y: i32) -> TouchState {
 }
 
 const NOBODY: TouchState = TouchState { points: [TouchPoint { id: 0, x: 0, y: 0 }; rusty_hal::MAX_TOUCHES], count: 0 };
-const OPEN_WIFI: (i32, i32) = (200, 144);
+const PAGES: [Page; 5] = [Page::Wifi, Page::Bluetooth, Page::Screen, Page::Language, Page::System];
 const BACK: (i32, i32) = (48, 48);
-const OPEN_BLUETOOTH: (i32, i32) = (200, 256);
-const LIGHT_Y: i32 = 368;
-const ITALIAN: (i32, i32) = (460, 480);
-const ENGLISH: (i32, i32) = (676, 480);
+const LIGHT_Y: i32 = 144;
+const ITALIAN: (i32, i32) = (500, 144);
+const ENGLISH: (i32, i32) = (500, 256);
+const RESTART: (i32, i32) = (760, 544);
+
+/// Il pulsante di una durata.
+const fn off_after(i: usize) -> (i32, i32) {
+    (416 + 120 * i as i32, 256)
+}
 
 struct Rig {
     s: SettingsScreen,
@@ -47,6 +52,10 @@ impl Rig {
         self.step(finger(x, y)).or(self.step(NOBODY))
     }
 
+    fn open(&mut self, page: Page) {
+        self.s.open(page, &NOBODY);
+    }
+
     fn pixels(&self) -> Vec<u16> {
         let mut px = vec![0xDEAD; SCREEN_W * SCREEN_H];
         self.s.paint(&mut Painter::new(&mut px, SCREEN_W, 0, &DARK));
@@ -57,6 +66,7 @@ impl Rig {
 #[test]
 fn the_light_never_goes_out_and_reaches_full() {
     let mut r = Rig::new();
+    r.open(Page::Screen);
     let mut seen = vec![r.s.brightness()];
     for x in (0..1024).chain((0..1024).rev()) {
         // Il dito può anche uscire dalla riga: la presa resta.
@@ -71,64 +81,102 @@ fn the_light_never_goes_out_and_reaches_full() {
     assert!((MIN_BRIGHTNESS..=100).all(|b| seen.contains(&b)), "ogni valore si può scegliere");
     // Valori salvati fuori scala, per esempio da una versione futura.
     for (saved, shown) in [(0, MIN_BRIGHTNESS), (37, 37), (100, 100), (255, 100)] {
-        r.s.set(Lang::It, saved);
+        r.s.set(Lang::It, saved, NEVER);
         assert_eq!(r.s.brightness(), shown);
     }
 }
 
 #[test]
-fn a_language_is_reported_once_and_changes_every_screen() {
+fn a_language_is_reported_once_and_changes_every_page() {
     let mut r = Rig::new();
-    let (home, _) = (r.pixels(), r.tap(OPEN_WIFI));
-    let wifi = r.pixels();
-    r.tap(BACK);
-    assert!(home == r.pixels(), "indietro riporta alla stessa pagina");
+    let all = |r: &mut Rig| PAGES.map(|page| {
+        r.open(page);
+        r.pixels()
+    });
+    let italian = all(&mut r);
+    r.open(Page::Language);
     assert_eq!(r.tap(ITALIAN), None, "è già quella");
     assert_eq!(r.tap(ENGLISH).as_deref(), Some("Language(En)"));
     assert_eq!(r.tap(ENGLISH), None);
-    assert!(home != r.pixels());
-    r.tap(OPEN_WIFI);
-    assert!(wifi != r.pixels(), "anche il Wi-Fi cambia lingua");
+    for ((it, en), page) in italian.iter().zip(all(&mut r)).zip(PAGES) {
+        assert!(*it != en, "{page:?} resta in italiano");
+    }
 }
 
 #[test]
-fn network_news_costs_one_row_at_home_and_nothing_when_repeated() {
+fn every_duration_can_be_chosen_once() {
     let mut r = Rig::new();
+    r.s.set(Lang::It, 80, 60);
+    r.open(Page::Screen);
+    for (i, seconds) in SCREEN_OFF.into_iter().enumerate().rev() {
+        let said = r.tap(off_after(i));
+        assert_eq!(said, (seconds != r.s.screen_off() || said.is_some()).then(|| format!("ScreenOff({seconds})")));
+        assert_eq!((r.s.screen_off(), r.tap(off_after(i))), (seconds, None));
+    }
+    // Un valore che non c'è fra quelli: si torna a quello di partenza.
+    r.s.set(Lang::It, 80, 7);
+    assert_eq!(r.s.screen_off(), 120);
+}
+
+#[test]
+fn restarting_takes_two_taps_in_a_row() {
+    let mut r = Rig::new();
+    r.open(Page::System);
+    let calm = r.pixels();
+    assert_eq!(r.tap(RESTART), None);
+    assert!(calm != r.pixels(), "lo chiede");
+    // Toccare altrove, o uscire, è un ripensamento.
+    assert_eq!(r.tap((500, 300)), None);
+    assert!(calm == r.pixels());
+    r.tap(RESTART);
+    r.open(Page::System);
+    assert!(calm == r.pixels());
+    r.tap(RESTART);
+    assert_eq!(r.tap(RESTART).as_deref(), Some("Restart"));
+    assert_eq!(r.tap(RESTART), None, "sta già ripartendo");
+}
+
+#[test]
+fn news_costs_one_row_on_the_system_page_and_nothing_elsewhere() {
+    let mut r = Rig::new();
+    for page in [Page::Screen, Page::Language] {
+        r.open(page);
+        r.s.take_dirty();
+        r.s.wifi.set_status(if page == Page::Screen { Status::Idle } else { Status::Connecting });
+        r.s.set_minutes(page as u32 + 1);
+        assert!(r.s.take_dirty().is_empty(), "{page:?}");
+    }
+    r.open(Page::System);
     r.s.take_dirty();
-    r.s.wifi.set_status(Status::Connecting);
-    let dirty = r.s.take_dirty();
-    assert!((1..=13).contains(&dirty.len()), "{} fasce", dirty.len());
-    r.s.wifi.set_status(Status::Connecting);
-    r.step(NOBODY);
-    assert!(r.s.take_dirty().is_empty());
-    assert!(!r.s.animating());
+    r.s.wifi.set_status(Status::Connected { ip: [10, 0, 0, 7] });
+    assert!((1..=9).contains(&r.s.take_dirty().len()));
+    r.s.set_minutes(1500);
+    assert!((1..=9).contains(&r.s.take_dirty().len()));
+    r.s.set_minutes(1500);
+    r.s.wifi.set_status(Status::Connected { ip: [10, 0, 0, 7] });
+    assert!(r.s.take_dirty().is_empty() && !r.s.animating());
 }
 
 #[test]
 fn fingers_left_from_the_other_page_do_nothing() {
-    let mut r = Rig::new();
-    let two = |a: (i32, i32), b: (i32, i32)| {
-        let mut t = finger(a.0, a.1);
+    let two = |b: (i32, i32)| {
+        let mut t = finger(200, 300);
         t.points[1] = TouchPoint { id: 1, x: b.0 as u16, y: b.1 as u16 };
         t.count = 2;
         t
     };
-    let only_second = |b: (i32, i32)| {
-        let mut t = finger(b.0, b.1);
-        t.points[0].id = 1;
-        t
-    };
-    // Il secondo dito sta dove comparirà la prima rete: aprire il Wi-Fi non deve sceglierla.
-    let row = (600, 120);
-    r.step(finger(OPEN_WIFI.0, OPEN_WIFI.1));
-    r.step(two(OPEN_WIFI, row));
-    for t in [only_second(row), only_second(row), NOBODY] {
-        assert_eq!(r.step(t), None);
+    // Il secondo dito sta dove comparirà qualcosa da toccare.
+    for (page, at) in [(Page::Wifi, (600, 120)), (Page::Screen, off_after(0)), (Page::Language, ENGLISH), (Page::System, RESTART)] {
+        let mut r = Rig::new();
+        r.s.open(page, &two(at));
+        let still = r.pixels();
+        let mut left = finger(at.0, at.1);
+        left.points[0].id = 1;
+        for t in [two(at), left, left, NOBODY] {
+            assert_eq!(r.step(t), None);
+        }
+        assert!(still == r.pixels(), "{page:?}");
     }
-    let list = r.pixels();
-    r.tap(BACK);
-    r.tap(OPEN_WIFI);
-    assert!(list == r.pixels(), "si era aperta la password");
 }
 
 /// Generatore minimo (xorshift): le prove devono ripetersi uguali.
@@ -151,7 +199,7 @@ fn dirty_bands_never_miss_a_pixel_across_pages() {
         let mut fbs = vec![vec![0xBEEF; SCREEN_W * SCREEN_H]; 3];
         let mut buffers = Buffers::<3>::new();
         let (mut back, mut front, mut at) = (0, 0, None::<(i32, i32)>);
-        for step in 0..1200 {
+        for step in 0..1200u32 {
             match rng.below(40) {
                 0 => r.s.wifi.set_status(Status::Idle),
                 1 => r.s.wifi.set_status(Status::Connecting),
@@ -173,7 +221,11 @@ fn dirty_bands_never_miss_a_pixel_across_pages() {
                 }
                 _ => {}
             }
-            let spots = [OPEN_WIFI, OPEN_BLUETOOTH, (500, 300), BACK, BACK, (500, LIGHT_Y), ITALIAN, ENGLISH, (600, 120)];
+            if rng.below(40) == 0 {
+                r.open(PAGES[rng.below(5) as usize]);
+            }
+            r.s.set_minutes(step / 9 * 400);
+            let spots = [(500, 300), BACK, (500, LIGHT_Y), ITALIAN, ENGLISH, (600, 120), off_after(1), off_after(4), RESTART];
             at = match at {
                 Some(_) if rng.below(4) == 0 => None,
                 Some((x, y)) => Some(((x + rng.below(41) as i32 - 20).clamp(0, 1023), y)),
@@ -199,7 +251,7 @@ fn dirty_bands_never_miss_a_pixel_across_pages() {
 #[test]
 fn the_finger_that_skips_the_opening_presses_nothing() {
     let mut r = Rig::new();
-    r.s.enter(&finger(ENGLISH.0, ENGLISH.1));
+    r.s.open(Page::Language, &finger(ENGLISH.0, ENGLISH.1));
     assert_eq!(r.step(finger(ENGLISH.0, ENGLISH.1)).or(r.step(NOBODY)), None);
     assert!(r.tap(ENGLISH).is_some());
 }
@@ -207,8 +259,8 @@ fn the_finger_that_skips_the_opening_presses_nothing() {
 #[test]
 fn bluetooth_searches_only_while_its_page_is_open() {
     let mut r = Rig::new();
-    let home = r.pixels();
-    assert_eq!(r.tap(OPEN_BLUETOOTH).as_deref(), Some("SearchBluetooth(true)"));
+    // Che la ricerca cominci lo dice la schermata iniziale, aprendola.
+    r.open(Page::Bluetooth);
     let device = |name, kind, signal| Device { id: 5, name, kind, signal };
     let some = [device(b"K780", Some(Text::Keyboard), -50), device(b"", None, -60), device(b"", Some(Text::Watch), -70)];
     let empty = r.pixels();
@@ -223,9 +275,8 @@ fn bluetooth_searches_only_while_its_page_is_open() {
     // Toccare una riga non fa niente, per ora.
     assert_eq!(r.tap((600, 120)), None);
     assert_eq!(r.tap(BACK).as_deref(), Some("SearchBluetooth(false)"));
-    assert!(home == r.pixels());
     // Se la radio non risponde si può riprovare.
-    r.tap(OPEN_BLUETOOTH);
+    r.open(Page::Bluetooth);
     assert_eq!(r.tap((200, 544)), None);
     r.s.bluetooth.set_devices(&[], true);
     assert_eq!(r.tap((200, 544)).as_deref(), Some("SearchBluetooth(true)"));
@@ -234,7 +285,7 @@ fn bluetooth_searches_only_while_its_page_is_open() {
 #[test]
 fn a_gamepad_connects_with_a_tap() {
     let mut r = Rig::new();
-    r.tap(OPEN_BLUETOOTH);
+    r.open(Page::Bluetooth);
     let device = |id, kind| Device { id, name: b"Xbox", kind, signal: -50 };
     r.s.bluetooth.set_devices(&[device(1, Some(Text::Keyboard)), device(2, Some(Text::Gamepad))], false);
     let (row, bottom) = ((600, 200), (200, 544));

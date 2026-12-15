@@ -40,6 +40,18 @@ strings! {
     Brightness: "Luminosità", "Brightness";
     Language: "Lingua", "Language";
     Wifi: "Wi-Fi", "Wi-Fi";
+    Screen: "Schermo", "Display";
+    System: "Sistema", "System";
+    ScreenOff: "Si spegne dopo", "Turns off after";
+    ScreenOffNote: "Prima di spegnersi si abbassa. Un tocco lo riaccende, senza premere niente.", "It dims before turning off. A touch wakes it without pressing anything.";
+    Never: "Mai", "Never";
+    Processor: "Processore", "Processor";
+    Memory: "Memoria", "Memory";
+    Address: "Indirizzo di rete", "Network address";
+    UpTime: "Acceso da", "Running for";
+    Restart: "Riavvia", "Restart";
+    RestartSure: "Tocca ancora per riavviare", "Tap again to restart";
+    Restarting: "Riavvio…", "Restarting…";
     Open: "Apri", "Open";
     Version: "Versione", "Version";
     Contents: "Contenuto della cartella", "Folder contents";

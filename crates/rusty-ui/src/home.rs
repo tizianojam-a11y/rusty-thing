@@ -15,7 +15,7 @@
 //! si vede, e torna qui quando si chiude.
 
 use crate::{
-    Align, Bands, Circle, Icon, Painter, R16, Rect,
+    Align, Bands, Icon, Painter, R16, Rect,
     fab,
     font::{BODY, CLOCK, SMALL, TITLE, lossy},
     input::{Gesture, Pointer},
@@ -24,7 +24,7 @@ use crate::{
     strings::{Lang, MONTHS, Text, WEEKDAYS},
     tear::{self, Tear},
     theme::{Color, blend, mix},
-    widgets::{Button, SLOP, Style},
+    widgets::{Button, Line, SLOP, Style},
 };
 use core::fmt::Write;
 use rusty_bundle::{File, ICON_BYTES, ICON_SIDE, Item, Main, Manifest, Package, Suite, SuiteManifest};
@@ -51,7 +51,7 @@ pub static SYSTEM: [Item; 6] = {
         [File { path: name, bytes: card.len() as u32 }, File { path: "icon.bin", bytes: ICON_BYTES as u32 }]
     }
     [
-        suite!("settings.suite", ["wifi.app", "bluetooth.app", "general.app"]),
+        suite!("settings.suite", ["wifi.app", "bluetooth.app", "screen.app", "language.app", "system.app"]),
         suite!("sandbox.suite", ["projects.app", "try.app", "publish.app"]),
         suite!("house.suite", ["lights.app", "climate.app", "sensors.app"]),
         suite!("youtube.suite", ["search.app", "watch.app"]),
@@ -64,12 +64,8 @@ pub static SYSTEM: [Item; 6] = {
 pub const MAX_ITEMS: usize = 12;
 /// Da qui in poi il dito non è più un tocco: apre la cartella.
 const HOLD_US: u64 = 500_000;
-/// Quanto dura l'ingresso in un'app.
-const ZOOM_US: u64 = 220_000;
 /// Quanto ci mette ad accendersi il chip di destra quando cambia il mondo.
 const POWER_US: u64 = 250_000;
-/// Spessore del suo bordo, in sedicesimi di pixel.
-const ZOOM_PEN: i32 = 8 * 16;
 
 const W: i32 = SCREEN_W as i32;
 const H: i32 = SCREEN_H as i32;
@@ -117,9 +113,11 @@ impl App {
     /// Che cosa parte, se si può. I programmi della cartella aspettano il caricatore (piano, tappa A).
     fn page(&self) -> Option<Page> {
         match self.manifest.main {
-            Main::System("settings") => Some(Page::Main),
             Main::System("wifi") => Some(Page::Wifi),
             Main::System("bluetooth") => Some(Page::Bluetooth),
+            Main::System("screen") => Some(Page::Screen),
+            Main::System("language") => Some(Page::Language),
+            Main::System("system") => Some(Page::System),
             _ => None,
         }
     }
@@ -176,16 +174,6 @@ struct Thumb {
     dragging: bool,
 }
 
-/// L'ingresso in un'app: un cerchio che parte dal suo corpo e copre tutto.
-#[derive(Clone, Copy)]
-struct Zoom {
-    at: At,
-    page: Page,
-    since: u64,
-    side: Side,
-    circle: Circle,
-}
-
 pub struct HomeScreen {
     view: View,
     dirty: Bands,
@@ -202,7 +190,8 @@ pub struct HomeScreen {
     switched: u64,
     power: i32,
     thumb: Option<Thumb>,
-    zoom: Option<Zoom>,
+    /// L'app da aprire, appena finito coi gesti di questo passo.
+    opening: Option<(At, Page)>,
     back: Button,
     start: Button,
     /// `None` finché la rete non ha detto l'ora.
@@ -227,7 +216,7 @@ impl HomeScreen {
             switched: 0,
             power: 256,
             thumb: None,
-            zoom: None,
+            opening: None,
             back: Button::new(Rect::new(16, 16, 64, 64)),
             start: Button::new(Rect::new(CARD.x + 24, CARD.bottom() - 88, CARD.w - 48, 64)),
             clock: None,
@@ -305,7 +294,7 @@ impl HomeScreen {
     /// Qualcosa cambia da solo: `handle` va chiamata a ogni quadro anche se il touch tace.
     pub fn animating(&self) -> bool {
         match self.view {
-            View::Space => self.power < 256 || self.thumb.is_some() || self.zoom.is_some() || self.left.moving() || self.right.moving(),
+            View::Space => self.power < 256 || self.thumb.is_some() || self.left.moving() || self.right.moving(),
             View::Folder(_) => false,
             View::Running(_) => self.settings.animating(),
         }
@@ -340,21 +329,6 @@ impl HomeScreen {
         if self.left.advance(now) | self.right.advance(now) && self.view == View::Space {
             self.dirty = Bands::ALL;
         }
-        if let Some(z) = &mut self.zoom {
-            self.pointer.ignore(touch);
-            self.dirty = Bands::ALL;
-            let t = now.saturating_sub(z.since);
-            if t < ZOOM_US {
-                // Accelera: si cade dentro.
-                let t = (t * 1024 / ZOOM_US) as i32;
-                z.circle.r = BODY_R * 16 + (1100 * 16 * (t * t / 1024)) / 1024;
-                return None;
-            }
-            let (at, page) = (z.at, z.page);
-            self.show(View::Running(at));
-            self.settings.open(page, touch);
-            return (page == Page::Bluetooth).then_some(Action::SearchBluetooth(true));
-        }
         for g in self.pointer.update(touch, false).into_iter().flatten() {
             match self.view {
                 View::Folder(at) => self.touch_folder(g, at, now),
@@ -382,11 +356,15 @@ impl HomeScreen {
         for (tear, orbit, pulse) in [(0, &self.left, 0), (1, &self.right, self.power)] {
             self.tears[tear].follow(orbit.travel(), pulse);
         }
-        None
+        // Si entra e basta: nessun effetto, il dito vede subito la pagina.
+        let (at, page) = self.opening.take()?;
+        self.show(View::Running(at));
+        self.settings.open(page, touch);
+        (page == Page::Bluetooth).then_some(Action::SearchBluetooth(true))
     }
 
     fn show(&mut self, view: View) {
-        (self.view, self.dirty, self.thumb, self.zoom) = (view, Bands::ALL, None, None);
+        (self.view, self.dirty, self.thumb) = (view, Bands::ALL, None);
     }
 
     fn orbit(&mut self, side: Side) -> &mut Orbit {
@@ -448,12 +426,10 @@ impl HomeScreen {
         match it {
             Shown::App(app) => match app.page() {
                 Some(page) => {
-                    let (side, i) = match at {
-                        At::World(i) => (Side::Left, i),
-                        At::App(i) => (Side::Right, i),
-                    };
-                    let circle = self.orbit(side).body(i).circle;
-                    self.zoom = Some(Zoom { at, page, since: now, side, circle });
+                    // Tornando, l'app si trova già nel fuoco.
+                    self.left.settle();
+                    self.right.settle();
+                    self.opening = Some((at, page));
                 }
                 None => self.show(View::Folder(at)),
             },
@@ -490,10 +466,6 @@ impl HomeScreen {
             }
             View::Space => {}
         }
-        // Il bordo verde è spesso, e metà sta dentro: la fascia è coperta solo se sta tutta più in là.
-        if let Some(z) = self.zoom.filter(|z| p.hidden_by(Circle { r: z.circle.r - ZOOM_PEN, ..z.circle })) {
-            return self.tears[z.side as usize].paint_through(p, z.circle);
-        }
         p.fill(Rect::new(0, 0, W, H), Color::Screen);
         let sides = [(&self.left, &self.worlds, Side::Left), (&self.right, &self.apps, Side::Right)];
         fab::paint(p);
@@ -518,10 +490,6 @@ impl HomeScreen {
                 let power = if side == Side::Right { self.power } else { 256 };
                 paint_body(p, orbit.body(i), power, it, side, pressed, lang);
             }
-        }
-        if let Some(z) = &self.zoom {
-            self.tears[z.side as usize].paint_through(p, z.circle);
-            p.ring(z.circle, ZOOM_PEN, tear::GREEN);
         }
     }
 
@@ -578,9 +546,13 @@ impl HomeScreen {
                 let text = if self.gamepad { Text::Connected } else { Text::NotConnected };
                 p.label(&SMALL, STATE_AT, Align::Center, text.get(lang).chars(), Color::Dim, Color::Screen);
             }
-            Some(Page::Main) => {
+            Some(page) => {
                 let mut line = Line::<48>::new();
-                let _ = write!(line, "{} {}%", Text::Brightness.get(lang), self.settings.brightness());
+                let _ = match page {
+                    Page::Screen => write!(line, "{} {}%", Text::Brightness.get(lang), self.settings.brightness()),
+                    Page::Language => line.write_str(lang.name()),
+                    _ => write!(line, "{} {}", Text::Version.get(lang), self.settings.version()),
+                };
                 p.label(&SMALL, STATE_AT, Align::Center, line.chars(), Color::Dim, Color::Screen);
             }
             None => {}
@@ -692,35 +664,9 @@ fn paint_chip(p: &mut Painter, (x, y): (i32, i32), icon: &[u8], face: u16, ink: 
     p.sprite(icon, ICON_SIDE as i32, (x * 16, y * 16), ICON, &blend(face, ink));
 }
 
-/// Una riga di testo composta sul posto. Ciò che non ci sta si perde.
-struct Line<const N: usize> {
-    text: [u8; N],
-    len: usize,
-}
-
-impl<const N: usize> Line<N> {
-    const fn new() -> Self {
-        Self { text: [0; N], len: 0 }
-    }
-
-    fn chars(&self) -> core::str::Chars<'_> {
-        str::from_utf8(&self.text[..self.len]).unwrap_or_default().chars()
-    }
-}
-
-impl<const N: usize> Write for Line<N> {
-    fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        let room = self.text.get_mut(self.len..self.len + s.len()).ok_or(core::fmt::Error)?;
-        room.copy_from_slice(s.as_bytes());
-        self.len += s.len();
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::string::String;
 
     #[test]
     fn everything_fits() {
@@ -752,13 +698,5 @@ mod tests {
             assert!(date <= DATE_AT.w, "{lang:?}: {date}");
         }
         assert!(CLOCK.width("00:00".chars()) <= CLOCK_AT.w && CLOCK.cap <= CLOCK_AT.h);
-    }
-
-    #[test]
-    fn a_line_never_overflows() {
-        let mut l = Line::<8>::new();
-        assert!(write!(l, "{} abc", 12).is_ok());
-        assert!(write!(l, "troppo").is_err());
-        assert_eq!(l.chars().collect::<String>(), "12 abc");
     }
 }

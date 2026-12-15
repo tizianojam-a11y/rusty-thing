@@ -73,5 +73,9 @@
 | 2026-12-15 | dopo e28a274 | schermata iniziale, dal dito al quadro consegnato | 23,2 ms al massimo | come sopra |
 | 2026-12-15 | dopo e28a274 | trama del chip a tutto schermo, un core: con `copy_within` / con `copy_from_slice` | 18,4 / 6,2 ms | prova apposita, fasce in RAM interna |
 | 2026-12-15 | dopo e28a274 | schermata di apertura, quadro peggiore: prima e dopo la stessa correzione | 7,4 / 4,1 ms | fw/system |
+| 2026-12-15 | dopo 55f43b0 | schermata iniziale e ingresso nelle app, quadro peggiore, tolto il cerchio a tutto schermo | 9,4 ms, prima 13,3 | fw/system `touch-test`, due core, 386 quadri in 10 s |
+| 2026-12-15 | dopo 55f43b0 | schermo spento da solo: quadri ricomposti / dal tocco alla luce, a pagina ferma | 0 in 10 s / 12 us | come sopra; il tocco che riaccende non preme il pulsante che ha sotto |
+| 2026-12-15 | dopo 55f43b0 | quadro verticale intero ruotato: PPA da RAM interna / PPA da PSRAM / CPU | **7,3** / 10,4 / 19,8 ms | fw/turn, pannello acceso, fasce da 32 righe, media di 20; la CPU è una fascia moltiplicata per 32, un core |
+| 2026-12-15 | dopo 55f43b0 | una fascia verticale da 32 righe ruotata dalla PPA | 0,23 ms | come sopra, da RAM interna; da PSRAM 0,38 |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

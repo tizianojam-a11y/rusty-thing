@@ -178,9 +178,14 @@ fn ring(p: P, c: P, r: f32) -> f32 {
 /// Il peso dei tratti nelle icone grandi, un po' più sottile.
 const THIN: f32 = 1.2;
 
-fn sliders(p: P) -> bool {
-    let row = |y: f32, x: f32| segment(p, (5.0, y), (27.0, y)).max(THIN + 0.1 - ((p.0 - x).hypot(p.1 - y) - 3.2)).min(ring(p, (x, y), 3.2));
-    row(8.0, 20.5).min(row(16.0, 11.0)).min(row(24.0, 18.5)) < THIN
+/// Il processore, con i suoi piedini.
+fn chip(p: P) -> bool {
+    let pin = |at: f32| {
+        let side = |p: P| segment(p, (at, 4.5), (at, 8.5)).min(segment(p, (at, 23.5), (at, 27.5)));
+        side(p).min(side((p.1, p.0)))
+    };
+    let pins = [11.5, 16.0, 20.5].map(pin).into_iter().fold(f32::MAX, f32::min);
+    block(p, (16.0, 16.0), (7.5, 7.5), 2.0).abs().min(pins) < THIN || block(p, (16.0, 16.0), (2.6, 2.6), 0.8) < 0.0
 }
 
 /// Un cubo visto dallo spigolo: lo spazio dove si costruisce.
@@ -265,11 +270,13 @@ pub const APP_SIZE: usize = 64;
 
 /// Le suite e le app di `apps/`: la cartella e l'icona.
 pub fn apps() -> Vec<(&'static str, Image)> {
-    let shapes: [(&'static str, fn(P) -> bool); 21] = [
+    let shapes: [(&'static str, fn(P) -> bool); 23] = [
         ("settings.suite", gear),
         ("settings.suite/wifi.app", wifi),
         ("settings.suite/bluetooth.app", bluetooth),
-        ("settings.suite/general.app", sliders),
+        ("settings.suite/screen.app", sun),
+        ("settings.suite/language.app", globe),
+        ("settings.suite/system.app", chip),
         ("sandbox.suite", cube),
         ("sandbox.suite/projects.app", code),
         ("sandbox.suite/try.app", play),

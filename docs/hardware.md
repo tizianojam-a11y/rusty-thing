@@ -23,7 +23,7 @@ Bus I2C comune: SDA GPIO7, SCL GPIO8. Indirizzi visti: 0x14, 0x18, 0x32, 0x36, 0
 | componente | cosa sappiamo | come si verifica |
 | --- | --- | --- |
 | Altoparlante | **nessuna cassa rilevata**: `fw/audio` suona 800 e 1000 Hz, l'utente vicino alla scheda non sente niente e il microfono nemmeno, con GPIO11 sia alto sia basso. La nota arriva al codec (copia interna del DAC). Non provati: stadio analogico d'uscita e amplificatore | collegare una piccola cassa al connettore a 2 poli e rifare la prova |
-| microSD | nessuna scheda ha risposto. La sonda su questo slot non è ancora stata provata con una scheda inserita | ripetere con una microSD inserita |
+| **microSD** | scheda dell'utente da 7600 MB: risponde, si presenta come "SD08G" (costruttore 0x27), alta capacità. Interrogata in sola lettura il 2026-12-15 | leggerla davvero: driver sullo slot 0, tappa B |
 | Batteria | GPIO53 legge ~2690 su 4095, non calibrato: non dice se una batteria è collegata | misurare con e senza batteria |
 | RS485 | il firmware di fabbrica usa UART1, TX 26, RX 27 | serve un altro dispositivo RS485 |
 | Immagine della camera | il sensore risponde; nessun fotogramma acquisito | driver MIPI-CSI |

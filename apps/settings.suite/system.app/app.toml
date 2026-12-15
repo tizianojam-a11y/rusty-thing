@@ -1,0 +1,5 @@
+id = rusty.settings.system
+name = Sistema
+name.en = System
+version = 0.1.0
+main = system:system

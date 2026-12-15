@@ -15,6 +15,7 @@ Data: 2026-12-15. Stato: accettata (idee e correzioni dell'utente, viste sul PC;
 - Griglia di icone con cartelle, da telefono: già vista.
 - Orbite disegnate coi loro cerchi e puntini, "effetto galassia"; icone rotonde, o che crescono nel fuoco.
 - Uno strappo unico in basso.
+- Il circuito che si allarga a tutto schermo entrando in un'app: "cringe". Si entra subito, senza effetti.
 
 ## Che cosa si è imparato
 - `copy_within` (`memmove`) sul P4 è circa otto volte più lenta di `copy_from_slice`. Nel codice di disegno non si usa.

@@ -1,0 +1,5 @@
+id = rusty.settings.language
+name = Lingua
+name.en = Language
+version = 0.1.0
+main = system:language

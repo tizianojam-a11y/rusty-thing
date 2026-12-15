@@ -15,6 +15,10 @@ pub mod usb_log;
 
 use esp_hal::{clock::CpuClock, peripherals::Peripherals};
 
+/// La memoria montata sulla scheda: `docs/hardware.md`.
+pub const FLASH_MB: u16 = 16;
+pub const PSRAM_MB: u16 = 32;
+
 /// Prima riga di ogni firmware: CPU al massimo e cache intera.
 pub fn init() -> Peripherals {
     let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));

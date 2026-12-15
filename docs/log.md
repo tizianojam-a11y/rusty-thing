@@ -1,5 +1,15 @@
 # Log delle sessioni
 
+## 2026-12-15 (impostazioni: un'app per componente)
+- Audit e sottopiano in `docs/impostazioni.md`: 13 componenti, passi S1-S12, con la camera e la sua anteprima chieste dall'utente.
+- Fatti e provati sulla scheda: Schermo, Lingua e Sistema come app a sé, **schermo che si spegne da solo** (2 minuti, si sceglie), riavvio ordinato.
+- Via il circuito che si allargava a tutto schermo entrando in un'app (l'utente: "cringe"). Il quadro peggiore passa da 13,3 a 9,4 ms.
+- **Modo verticale: si può**, lo ruota la PPA in 7,3 ms (`docs/adr/0010`). Serve ancora il disegno delle pagine.
+- La microSD dell'utente risponde: 7600 MB, finora solo interrogata. Non ci si scrive senza il suo permesso.
+- Lezione: l'orologio di `rt` non riparte da zero a ogni avvio, e lo schermo si spegneva appena acceso. E col dito finto il touch vero va ignorato:
+  l'utente la stava usando, e le due cose si mescolavano.
+- Prossimo: mondo SD, B1 (leggere la scheda mentre il Wi-Fi lavora: il controller è lo stesso).
+
 ## 2026-12-15 (schermata iniziale: due orbite nella megafab)
 - L'utente sceglie app e launcher per primi. Ogni icona è una cartella, le suite raccolgono app (`docs/adr/0008`, `crates/rusty-bundle`). La
   prima versione, a griglia, è stata bocciata: quella di adesso, due orbite sotto i pollici, è in `docs/adr/0009`.

@@ -38,12 +38,13 @@ extern crate std;
 
 pub mod bluetooth;
 pub mod font;
-mod geom;
 mod fab;
+mod geom;
 pub mod home;
-mod orbit;
+pub mod idle;
 pub mod input;
 pub mod keyboard;
+mod orbit;
 mod paint;
 pub mod settings;
 pub mod splash;

@@ -9,6 +9,7 @@ use crate::{
     input::Gesture,
     theme::Color,
 };
+use core::fmt::Write;
 
 /// Di quanto il dito può uscire da un pulsante, o muoversi su un elenco, restando un tocco: 2 mm.
 pub const SLOP: i32 = 14;
@@ -476,6 +477,35 @@ impl Toggle {
     }
 }
 
+/// Una riga di testo composta sul posto. Ciò che non ci sta si perde.
+pub struct Line<const N: usize> {
+    text: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> Line<N> {
+    pub const fn new() -> Self {
+        Self { text: [0; N], len: 0 }
+    }
+
+    pub fn as_str(&self) -> &str {
+        str::from_utf8(&self.text[..self.len]).unwrap_or_default()
+    }
+
+    pub fn chars(&self) -> core::str::Chars<'_> {
+        self.as_str().chars()
+    }
+}
+
+impl<const N: usize> Write for Line<N> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let room = self.text.get_mut(self.len..self.len + s.len()).ok_or(core::fmt::Error)?;
+        room.copy_from_slice(s.as_bytes());
+        self.len += s.len();
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,5 +594,13 @@ mod tests {
         f.wipe(&mut d);
         f.pop(&mut d);
         assert_eq!((f.len, f.buf), (0, [0; 64]));
+    }
+
+    #[test]
+    fn a_line_never_overflows() {
+        let mut l = Line::<8>::new();
+        assert!(write!(l, "{} abc", 12).is_ok());
+        assert!(write!(l, "troppo").is_err());
+        assert_eq!(l.as_str(), "12 abc");
     }
 }

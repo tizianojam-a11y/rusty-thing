@@ -1,0 +1,5 @@
+id = rusty.settings.screen
+name = Schermo
+name.en = Display
+version = 0.1.0
+main = system:screen

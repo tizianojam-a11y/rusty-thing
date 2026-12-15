@@ -5,7 +5,7 @@
 //! profondità diversa dalla pelle, e sulle piste passa corrente. Non si muove mai da solo: la corrente
 //! avanza solo con la propria orbita, così uno schermo fermo non costa niente.
 
-use crate::{Circle, Painter, Rect, orbit::Side, theme::mix};
+use crate::{Painter, Rect, orbit::Side, theme::mix};
 
 /// Uno strappo per lato, prima il sinistro. Le righe non hanno i bordi vuoti.
 static TEARS: &[u8] = include_bytes!("../assets/tear.bin");
@@ -37,7 +37,7 @@ const fn rgb(hex: u32) -> u16 {
 
 const DEEP: u16 = rgb(0x041000);
 /// Il verde delle carrozzerie.
-pub const GREEN: u16 = rgb(0x6CCB12);
+const GREEN: u16 = rgb(0x6CCB12);
 const HOT: u16 = rgb(0xE6FFA0);
 
 /// Luce sulla pelle, poi le fibre del bordo.
@@ -116,22 +116,6 @@ impl Tear {
                     paint(b, s & 15, u + 1);
                 }
                 u += 2;
-            }
-        });
-    }
-
-    /// Il chip visto attraverso un cerchio.
-    pub fn paint_through(&self, p: &mut Painter, c: Circle) {
-        p.rows_in(c, |y, x, row| {
-            let (tile, shift) = self.tile(y);
-            let first = row.len().min(TILE_W);
-            for (px, u) in row[..first].iter_mut().zip(x as usize + shift..) {
-                *px = self.colors[SHADES - 1][tile[u % TILE_W] as usize];
-            }
-            // Da qui la piastrella si ripete: si copia. Non con `copy_within`, che sul P4 va un byte alla volta.
-            let (first, rest) = row.split_at_mut(first);
-            for part in rest.chunks_mut(TILE_W) {
-                part.copy_from_slice(&first[..part.len()]);
             }
         });
     }

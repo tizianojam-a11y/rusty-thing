@@ -236,6 +236,11 @@ impl WifiScreen {
         }
     }
 
+    /// L'indirizzo avuto dalla rete.
+    pub fn address(&self) -> Option<[u8; 4]> {
+        self.ip
+    }
+
     /// Le fasce cambiate dall'ultima chiamata, da passare a [`crate::Buffers::plan`].
     pub fn take_dirty(&mut self) -> Bands {
         self.dirty.take()
