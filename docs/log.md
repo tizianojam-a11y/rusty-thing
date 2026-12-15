@@ -1,5 +1,18 @@
 # Log delle sessioni
 
+## 2026-12-15 (interfaccia e sistema)
+- `fw/system`: il primo firmware che unisce schermo, touch e rete. Parte sulla scheda, cerca le reti e le mostra; si disegna solo ciò che
+  cambia e a schermo fermo i core dormono. Il touch ora sveglia il sistema da solo (piedino INT), non si legge più a vuoto.
+- `crates/rusty-ui`: caratteri Inter (licenza OFL), elenco, tastiera, campo password, italiano e inglese. Nel simulatore con `--ui`.
+- **Da provare con l'utente**: dita vere su elenco e tastiera, ingresso nella sua rete, indirizzo IP, ora da internet, velocità.
+- Prossimo: impostazioni che restano dopo lo spegnimento (rete, luminosità, lingua). "Dimentica" per ora disconnette e basta.
+- Logo scelto dall'utente: polpo arancione col panino-chip. Va tolta la R (marchio di Rust); l'arancione è il colore d'accento.
+
+## 2026-12-15 (kernel: chiusi i due debiti)
+- Ritardi delle interruzioni: la causa era la flash. Ora il programma gira dalla PSRAM e il massimo scende da 7,4 a 0,14 us.
+- Pile sorvegliate dal chip a ogni ciclo. Cache L2 raddoppiata e più larga: PSRAM quasi due volte più veloce.
+- Compositore a fasce in un pezzo comune (`fw/gfx`), usato dalla demo e poi dall'interfaccia. Dettagli in `docs/adr/0004`.
+
 ## 2026-12-15 (Wi-Fi: il chip radio risponde)
 - Agenda decisa con l'utente: prima il Wi-Fi, poi impostazioni, Bluetooth, audio. Priorità ribadita: efficienza e prestazioni.
 - Il C6 ha già il firmware ESP-Hosted 2.3.2. Collegato via SDIO (`fw/net`), accende la radio e **trova le reti** (`fw/radio`).

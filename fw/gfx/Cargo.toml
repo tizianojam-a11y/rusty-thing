@@ -1,0 +1,10 @@
+[package]
+name = "rusty-gfx"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Composizione di un quadro a fasce, su due core, con copia DMA verso la PSRAM."
+
+[dependencies]
+rusty-rt = { path = "../rt" }
+esp-hal = { version = "1.3.0", features = ["esp32p4", "unstable"] }

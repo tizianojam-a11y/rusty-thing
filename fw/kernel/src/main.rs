@@ -13,7 +13,6 @@ use core::{
 use critical_section::Mutex;
 use esp_backtrace as _;
 use esp_hal::{
-    clock::CpuClock,
     interrupt::{DirectBindableCpuInterrupt, Priority, software::SoftwareInterrupt},
     main,
     peripherals::{FROM_CPU_INTR3, Interrupt},
@@ -50,7 +49,7 @@ fn cycles() -> u32 {
 
 #[main]
 fn main() -> ! {
-    let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+    let p = rusty_bsp::init();
     usb_log::init(p.USB_DEVICE, p.GPIO25, p.GPIO24);
     info!("rusty-thing  |  prove del kernel");
     // La seriale USB riparte col chip: si aspetta che il PC la riapra.
@@ -62,6 +61,9 @@ fn main() -> ! {
     rt::spawn("log", 0, Cpu::ProCpu, stack!(3072), || rt::block_on(usb_log::pump()));
     info!("kernel avviato, main e' il task {:?}", Task::current());
 
+    // SAFETY: registri di sola lettura qui, sempre mappati.
+    let cache = unsafe { &*esp32p4::CACHE::PTR };
+    info!("cache L2: dimensione {:#x}, riga {:#x}", cache.l2_cache_cachesize_conf().read().bits(), cache.l2_cache_blocksize_conf().read().bits());
     hardware();
     interrupt(p.FROM_CPU_INTR3);
     direct_interrupt();
@@ -76,13 +78,11 @@ fn main() -> ! {
     info!("fine delle prove");
     #[cfg(feature = "overflow")]
     {
-        info!("ora un task senza fondo: deve andare in panico col suo nome");
+        info!("ora un task senza fondo, che non si ferma mai: deve finire in panico col suo nome");
         rt::spawn("senza fondo", 5, Cpu::AppCpu, stack!(2048), || {
             #[allow(unconditional_recursion)]
             fn dig(n: u32) -> u32 {
                 let here = core::hint::black_box([n; 8]);
-                rt::yield_now();
-                rt::sleep(10);
                 dig(n + 1) + here[3]
             }
             dig(0);

@@ -35,5 +35,14 @@
 | 2026-12-15 | dopo 2a770b1 | chip radio: dal reset al firmware pronto | 627 ms | fw/radio, SDIO 4 bit a 40 MHz, 2 avvii |
 | 2026-12-15 | dopo 2a770b1 | chip radio: accensione della radio Wi-Fi | 290 ms | come sopra |
 | 2026-12-15 | dopo 2a770b1 | ricerca delle reti Wi-Fi | 2,43 s, 4-5 reti | 6 ricerche, valori predefiniti di ESP-IDF (tutti i canali) |
+| 2026-12-15 | dopo bc811cc | latenza massima di un'interruzione, aggancio diretto: flash 40 MHz / flash 80 MHz / programma in PSRAM / e cache 256 KB con righe da 128 | 3260 / 1660 / 475 / 142 ns | fw/kernel, 1000 interruzioni, sistema altrimenti fermo; media 110-115 ns in tutti i casi |
+| 2026-12-15 | dopo bc811cc | latenza di un'interruzione attraverso esp-hal, configurazione finale | media 1260 ns, massimo 2102 ns | come sopra; prima il massimo arrivava a 13 us |
+| 2026-12-15 | dopo bc811cc | cambio di contesto con la guardia hardware della pila | 619 cicli = 1,55 us | come sopra; senza guardia 612 cicli |
+| 2026-12-15 | dopo bc811cc | copia SRAM -> PSRAM dalla CPU: L2 128 KB righe 64 / 256 KB righe 64 / 256 KB righe 128 | 94 / 97 / 168 MB/s | fw/demo con `probe` |
+| 2026-12-15 | dopo bc811cc | lettura e scrittura PSRAM dalla CPU: L2 128 KB righe 64 / 256 KB righe 128 | 97 e 85 / 144 e 128 MB/s | come sopra, parole da 32 bit |
+| 2026-12-15 | dopo bc811cc | quadro della demo disegnato direttamente in PSRAM, parallasse: L2 128 KB righe 64 / 256 KB righe 64 / 256 KB righe 128 | 18454 / 16414 / 12446 us | come sopra; a fasce su due core resta 4,9 ms, perché lavora in RAM interna |
+| 2026-12-15 | dopo bc811cc | carico massimo PPU: 8 layer pieni + 200 sprite | 10,7 ms a quadro | fw/demo con `probe`, due core |
+| 2026-12-15 | dopo bc811cc | interfaccia: schermata Wi-Fi ricomposta per intero (75 fasce) | 4,1 ms | fw/system, due core, fasce in RAM interna e copia DMA |
+| 2026-12-15 | dopo bc811cc | interfaccia ferma: lavoro del core 0 in 10 s | circa 5,5 ms, cioè lo 0,06% | come sopra, righe di log comprese; nessun quadro ricomposto |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

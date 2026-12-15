@@ -1,0 +1,69 @@
+//! Ogni scritta dell'interfaccia, in tutte le lingue, in una tabella sola.
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Lang {
+    It,
+    En,
+}
+
+impl Lang {
+    pub const ALL: [Self; 2] = [Self::It, Self::En];
+}
+
+macro_rules! strings {
+    ($($key:ident: $it:literal, $en:literal;)*) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        pub enum Text { $($key),* }
+
+        impl Text {
+            pub const ALL: &[Self] = &[$(Self::$key),*];
+
+            pub const fn get(self, lang: Lang) -> &'static str {
+                match (self, lang) {
+                    $((Self::$key, Lang::It) => $it, (Self::$key, Lang::En) => $en,)*
+                }
+            }
+        }
+    };
+}
+
+strings! {
+    Wifi: "Wi-Fi", "Wi-Fi";
+    Networks: "Reti disponibili", "Available networks";
+    NoNetworks: "Nessuna rete trovata", "No networks found";
+    Scan: "Cerca reti", "Scan";
+    Scanning: "Ricerca…", "Scanning…";
+    NotConnected: "Non connesso", "Not connected";
+    PickOne: "Scegli una rete", "Choose a network";
+    Connecting: "Connessione…", "Connecting…";
+    Connected: "Connesso", "Connected";
+    Failed: "Non riuscita", "Failed";
+    WrongPassword: "Password errata", "Wrong password";
+    NotFound: "Rete non trovata", "Network not found";
+    NoAnswer: "La rete non risponde", "Network not responding";
+    OtherFailure: "Errore di connessione", "Connection error";
+    Disconnect: "Disconnetti", "Disconnect";
+    Forget: "Dimentica", "Forget";
+    Cancel: "Annulla", "Cancel";
+    PasswordFor: "Password di", "Password for";
+    MinLength: "Almeno 8 caratteri", "At least 8 characters";
+    Connect: "Connetti", "Connect";
+    Space: "spazio", "space";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::font::{BODY, REPLACEMENT};
+
+    #[test]
+    fn every_string_exists_and_can_be_drawn() {
+        for lang in Lang::ALL {
+            for t in Text::ALL {
+                let s = t.get(lang);
+                assert!(!s.is_empty());
+                assert!(s.chars().all(|c| BODY.glyph(c).at != BODY.glyph(REPLACEMENT).at), "{s:?}");
+            }
+        }
+    }
+}

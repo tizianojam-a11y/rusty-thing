@@ -1,0 +1,256 @@
+//! Rusty-thing: il sistema che gira sulla scheda.
+//!
+//! Quattro task, che dormono finché non c'è qualcosa da fare:
+//! - "schermo" (core 0) e "aiuto" (core 1) ricompongono solo le fasce cambiate, al ritmo del pannello;
+//! - "touch" legge il dito quando il chip lo chiama;
+//! - "rete" (core 1) tiene il Wi-Fi: con lo schermo si parlano per comandi e stato, senza aspettarsi.
+
+#![no_std]
+#![no_main]
+
+use core::cell::Cell;
+use critical_section::Mutex;
+use esp_backtrace as _;
+use esp_hal::{
+    gpio::{Level, Output, OutputConfig},
+    main,
+    sdmmc::{Config, SdHostController, SlotConfig},
+    system::{Cpu, CpuControl},
+};
+use log::info;
+use rusty_bsp::{backlight::Backlight, gt911::Gt911, panel, usb_log};
+use rusty_gfx::{self as gfx, Lane, LaneMemory};
+use rusty_hal::{Display, Touch, TouchState};
+use rusty_hosted::wifi::Security;
+use rusty_net::{
+    ip,
+    service::{self, Command, Credentials, Phase, Storage},
+};
+use rusty_rt::{self as rt, Stack, Task};
+use rusty_time::DateTime;
+use rusty_ui::{
+    Buffers, Painter,
+    strings::Lang,
+    theme::DARK,
+    wifi::{Action, Failure, MAX_NETWORKS, Network, Status, WifiScreen},
+};
+use static_cell::ConstStaticCell;
+
+esp_bootloader_esp_idf::esp_app_desc!();
+
+const BRIGHTNESS: u8 = 80;
+/// Passo del pannello: 59,06 quadri al secondo.
+const FRAME_US: u64 = 16_934;
+
+/// Priorità dei task: ciò che si vede e si tocca prima di tutto, il log per ultimo.
+const PRIO_SCREEN: u8 = 20;
+const PRIO_TOUCH: u8 = 21;
+const PRIO_NET: u8 = 10;
+const PRIO_LOG: u8 = 2;
+
+static MEM0: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new());
+static MEM1: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new());
+static BOOT1: ConstStaticCell<esp_hal::system::Stack<4096>> = ConstStaticCell::new(esp_hal::system::Stack::new());
+static HELPER: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new());
+static TOUCH: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
+static NET: ConstStaticCell<Stack<{ 12 * 1024 }>> = ConstStaticCell::new(Stack::new());
+static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
+static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
+static SCREEN: ConstStaticCell<WifiScreen> = ConstStaticCell::new(WifiScreen::new(Lang::It));
+
+/// L'ultimo stato delle dita, e quando il chip l'ha segnalato.
+static FINGERS: Mutex<Cell<(TouchState, u64)>> =
+    Mutex::new(Cell::new((TouchState { points: [rusty_hal::TouchPoint { id: 0, x: 0, y: 0 }; rusty_hal::MAX_TOUCHES], count: 0 }, 0)));
+
+/// Legge le dita quando il chip lo chiede, e sveglia lo schermo se qualcosa è cambiato.
+fn touch_task(mut touch: Gt911, screen: Task) -> ! {
+    let mut last = TouchState::default();
+    loop {
+        // La scadenza è una rete di sicurezza: un avviso perso non deve lasciare un tasto premuto.
+        let patience = if last.count > 0 { 50_000 } else { 1_000_000 };
+        rt::block_on_until(touch.ready(), rt::now() + patience);
+        let at = rt::now();
+        let state = touch.read().unwrap_or_default();
+        if state != last {
+            last = state;
+            critical_section::with(|cs| FINGERS.borrow(cs).set((state, at)));
+            screen.unpark();
+        }
+    }
+}
+
+struct Wifi<'a>(&'a WifiScreen);
+
+impl gfx::Picture for Wifi<'_> {
+    fn paint(&self, rows: &mut [u16], width: usize, y: usize) {
+        self.0.paint(&mut Painter::new(rows, width, y as i32, &DARK));
+    }
+}
+
+/// Porta nella schermata ciò che la rete ha pubblicato.
+fn refresh(screen: &mut WifiScreen) {
+    service::view(|v| {
+        let online = matches!(v.phase, Phase::Online { .. });
+        let empty = Network { name: &[], signal: 0, secured: false, connected: false };
+        let mut list = [empty; MAX_NETWORKS];
+        for (to, n) in list.iter_mut().zip(&v.networks) {
+            *to = Network { name: n.name(), signal: n.signal, secured: n.security != Security::Open, connected: online && n.name() == v.joined() };
+        }
+        screen.set_networks(&list[..v.networks.len().min(MAX_NETWORKS)]);
+        screen.set_status(match v.phase {
+            Phase::Joining => Status::Connecting,
+            Phase::Online { address } => Status::Connected { ip: address },
+            Phase::Starting => Status::Scanning,
+            _ if v.scanning => Status::Scanning,
+            Phase::Idle => Status::Idle,
+            Phase::Failed(why) => Status::Failed {
+                reason: match why {
+                    service::Failure::WrongPassword => Failure::WrongPassword,
+                    service::Failure::NotFound => Failure::NotFound,
+                    service::Failure::NoAddress => Failure::NoAnswer,
+                    service::Failure::Refused => Failure::Other,
+                },
+            },
+        });
+    });
+}
+
+/// Passa alla rete ciò che l'utente ha chiesto.
+fn obey(action: Action) {
+    let command = match action {
+        Action::Rescan => Some(Command::Scan),
+        Action::Connect { name, password } => Credentials::new(name, password).map(Command::Join),
+        Action::Disconnect | Action::Forget { .. } => Some(Command::Leave),
+    };
+    if !command.is_some_and(service::command) {
+        log::warn!("comando alla rete non accettato");
+    }
+}
+
+#[main]
+fn main() -> ! {
+    let p = rusty_bsp::init();
+    usb_log::init(p.USB_DEVICE, p.GPIO25, p.GPIO24);
+    info!("rusty-thing");
+    let mut light = Backlight::new(p.RMT, p.RMT_CH0, p.GPIO23);
+    let (mut panel, _psram) = panel::init(p.MIPI_DSI, p.VDMA_CH0, p.PSRAM, p.GPIO0);
+    let touch = Gt911::new(p.I2C0, p.GPIO7, p.GPIO8, p.GPIO21, p.GPIO22);
+    let mut lane = Lane::new(MEM0.take(), p.DMA_AXI_CH0).expect("DMA del core 0");
+    let other = Lane::new(MEM1.take(), p.DMA_AXI_CH1).expect("DMA del core 1");
+
+    rt::start(PRIO_SCREEN);
+    let mut cpu = CpuControl::new(p.CPU_CTRL);
+    let _core1 = cpu.start_app_core(BOOT1.take(), || rt::run_second_core()).expect("secondo core");
+    rt::spawn("log", PRIO_LOG, Cpu::ProCpu, LOG.take(), || rt::block_on(usb_log::pump()));
+    let helper = rt::spawn("aiuto", PRIO_SCREEN, Cpu::AppCpu, HELPER.take(), || gfx::worker(other));
+    service::notify(Task::current());
+    let storage = STORAGE.take();
+    // Il driver del controller si crea dentro il task: le sue interruzioni sono del core che lo usa.
+    rt::spawn("rete", PRIO_NET, Cpu::AppCpu, NET.take(), move || {
+        let host = SdHostController::new(p.SDHOST, Config::default()).expect("controller SDIO");
+        let slot = host
+            .slot::<1>(SlotConfig::default())
+            .expect("slot 1")
+            .with_clk(p.GPIO18)
+            .with_cmd(p.GPIO19)
+            .with_data0(p.GPIO14)
+            .with_data1(p.GPIO15)
+            .with_data2(p.GPIO16)
+            .with_data3(p.GPIO17)
+            .into_async();
+        service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage)
+    });
+    service::command(Command::Scan);
+    match touch {
+        Ok(touch) => {
+            let screen = Task::current();
+            rt::spawn("touch", PRIO_TOUCH, Cpu::ProCpu, TOUCH.take(), move || touch_task(touch, screen));
+        }
+        Err(e) => log::error!("touch assente: {e:?}"),
+    }
+
+    let (width, _) = panel.size();
+    let screen = SCREEN.take();
+    let mut buffers = Buffers::<{ panel::BUFFERS }>::new();
+    let mut seen = None;
+    let mut report = Report::default();
+    let mut answered = 0;
+    loop {
+        let revision = service::view(|v| v.revision);
+        if seen.replace(revision) != Some(revision) {
+            refresh(screen);
+        }
+        let (fingers, at) = critical_section::with(|cs| FINGERS.borrow(cs).get());
+        if let Some(action) = screen.handle(&fingers, rt::now()) {
+            obey(action);
+        }
+        let bands = buffers.plan(screen.take_dirty(), panel.back_index());
+        if !bands.is_empty() {
+            let t = rt::now();
+            gfx::compose(&Wifi(screen), panel.back_buffer(), width, bands.iter(), &mut lane, Some(helper));
+            let painted = rt::now();
+            if panel.present().is_err() {
+                log::error!("il DMA del display non avanza");
+            }
+            report.frame(bands.len(), painted - t, rt::now() - painted, (at > answered).then(|| rt::now() - at));
+            answered = at;
+            if rt::block_on_until(panel.shown(), rt::now() + 100_000).is_none() {
+                log::error!("il DMA del display non avanza");
+            }
+            // La luce si accende quando il primo quadro è già a schermo.
+            light.set(BRIGHTNESS);
+        } else if screen.animating() {
+            rt::sleep(FRAME_US);
+        } else {
+            // Niente da fare finché il dito o la rete non svegliano questo task; ogni tanto due conti.
+            rt::park_until(report.next());
+        }
+        report.print();
+    }
+}
+
+/// Quanto costa lo schermo: una riga sul log ogni dieci secondi.
+#[derive(Default)]
+struct Report {
+    next: u64,
+    frames: u32,
+    bands: usize,
+    paint: u64,
+    worst: u64,
+    show: u64,
+    reply: u64,
+}
+
+impl Report {
+    const EVERY: u64 = 10_000_000;
+
+    fn next(&self) -> u64 {
+        self.next
+    }
+
+    /// `reply`: dal dito al quadro consegnato al pannello, se questo quadro risponde a un tocco.
+    fn frame(&mut self, bands: usize, paint: u64, show: u64, reply: Option<u64>) {
+        self.frames += 1;
+        self.bands += bands;
+        self.paint += paint;
+        self.worst = self.worst.max(paint);
+        self.show = self.show.max(show);
+        self.reply = self.reply.max(reply.unwrap_or(0));
+    }
+
+    fn print(&mut self) {
+        if rt::now() < self.next {
+            return;
+        }
+        info!(
+            "schermo: {} quadri, {} fasce, composizione {} us in tutto e {} al massimo, consegna {} us al massimo, risposta al dito {} us al massimo",
+            self.frames, self.bands, self.paint, self.worst, self.show, self.reply
+        );
+        rt::usage(|u| info!("  {:>8} core {}: {:>9} us, pila libera {:?}", u.name, u.core, u.micros, u.stack_free));
+        if let Some(now) = ip::clock() {
+            let t = DateTime::central_europe(now);
+            info!("  ora da internet: {:02}/{:02}/{} {:02}:{:02}:{:02}", t.day, t.month, t.year, t.hour, t.minute, t.second);
+        }
+        *self = Self { next: rt::now() + Self::EVERY, ..Self::default() };
+    }
+}

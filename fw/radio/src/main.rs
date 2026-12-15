@@ -5,7 +5,6 @@
 
 use esp_backtrace as _;
 use esp_hal::{
-    clock::CpuClock,
     gpio::{Level, Output, OutputConfig},
     main,
     sdmmc::{Config, SdHostController, SlotConfig},
@@ -30,7 +29,7 @@ static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 
 #[main]
 fn main() -> ! {
-    let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+    let p = rusty_bsp::init();
     usb_log::init(p.USB_DEVICE, p.GPIO25, p.GPIO24);
     esp_hal::delay::Delay::new().delay_millis(1500);
     rt::start(10);

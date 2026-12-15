@@ -131,6 +131,13 @@ pub fn view<R>(f: impl FnOnce(&View) -> R) -> R {
     critical_section::with(|cs| f(&VIEW.borrow_ref(cs)))
 }
 
+/// Il task da svegliare a ogni novità di [`view`]: chi disegna.
+pub fn notify(task: rt::Task) {
+    WATCHER.store(task.id() as u32, atomic::Ordering::Release);
+}
+
+static WATCHER: atomic::AtomicU32 = atomic::AtomicU32::new(u32::MAX);
+
 /// `false` se la rete ha ancora troppi comandi da eseguire.
 pub fn command(c: Command) -> bool {
     COMMANDS.try_send(c).is_ok()
@@ -142,6 +149,11 @@ fn publish(f: impl FnOnce(&mut View)) {
         f(v);
         v.revision = v.revision.wrapping_add(1);
     });
+    if let Ok(id) = WATCHER.load(atomic::Ordering::Acquire).try_into()
+        && (id as usize) < rt::MAX_TASKS
+    {
+        rt::Task::from_id(id).unpark();
+    }
 }
 
 /// Memoria del task della rete.

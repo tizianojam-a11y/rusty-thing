@@ -11,6 +11,7 @@ probe = ["rusty-ppu/selftest"]
 [dependencies]
 rusty-bsp = { path = "../bsp" }
 rusty-rt = { path = "../rt" }
+rusty-gfx = { path = "../gfx" }
 rusty-demo = { path = "../../crates/rusty-demo" }
 rusty-hal = { path = "../../crates/rusty-hal" }
 rusty-ppu = { path = "../../crates/rusty-ppu", features = ["esp32p4"] }

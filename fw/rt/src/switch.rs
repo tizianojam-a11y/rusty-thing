@@ -148,13 +148,21 @@ pub unsafe extern "C" fn handler() {
         sw   t5, 20(sp)
     3:
         sw   s0, 140(s1)
+        # La guardia si spegne adesso e si riaccende sulla pila nuova: la scrittura arriva al
+        # registro dopo qualche ciclo, molto prima che la pila cambi.
+        csrr s2, mhartid
+        slli s2, s2, 7
+        li   t0, {sp_min}
+        add  s2, s2, t0
         mv   a0, s1
         mv   a1, sp
+        sw   zero, 0(s2)
         call {switch}
 
         # a0 = cornice di base del prossimo task: le altre stanno sotto, in ordine noto.
         mv   s1, a0
         mv   sp, a0
+        sw   a1, 0(s2)
         lw   s0, 140(s1)
         andi t0, s0, 1
         beqz t0, 1f
@@ -223,7 +231,7 @@ pub unsafe extern "C" fn handler() {
         la0 = const LD_QACC[0], la1 = const LD_QACC[1], la2 = const LD_QACC[2], la3 = const LD_QACC[3],
         sx = const ST_XACC, lx = const LD_XACC,
         rsar = const RD_SAR, wsar = const WR_SAR, rsarb = const RD_SAR_BYTES, wsarb = const WR_SAR_BYTES,
-        switch = sym crate::switch,
+        switch = sym crate::switch, sp_min = const crate::guard::SP_MIN,
     )
 }
 

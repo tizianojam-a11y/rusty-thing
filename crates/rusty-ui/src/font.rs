@@ -1,0 +1,161 @@
+//! Caratteri e icone: immagini a 4 bit generate da `tools/fontgen`, lettura dei nomi di rete.
+
+/// Un glifo: dove stanno i suoi pixel e come si appoggia alla riga di base.
+pub struct Glyph {
+    /// Primo byte in [`Font::bits`]; due pixel per byte, ogni riga comincia su un byte nuovo.
+    pub at: u16,
+    pub w: u8,
+    pub h: u8,
+    pub dx: i8,
+    pub dy: i8,
+    pub advance: u8,
+}
+
+pub struct Font {
+    /// Altezza delle maiuscole: serve a centrare il testo in un riquadro.
+    pub cap: i32,
+    pub bits: &'static [u8],
+    pub glyphs: &'static [Glyph],
+}
+
+#[rustfmt::skip]
+const fn g(at: u16, w: u8, h: u8, dx: i8, dy: i8, advance: u8) -> Glyph {
+    Glyph { at, w, h, dx, dy, advance }
+}
+
+include!("../assets/glyphs.rs");
+
+/// Ciò che si mostra al posto di un carattere illeggibile o che il font non ha.
+pub const REPLACEMENT: char = '\u{FFFD}';
+pub const ELLIPSIS: char = '…';
+pub const BULLET: char = '•';
+
+/// I caratteri dopo ASCII e Latin-1, nell'ordine di `tools/fontgen`.
+const EXTRA: [char; 13] =
+    ['€', BULLET, '–', '—', '‘', '’', '“', '”', ELLIPSIS, REPLACEMENT, '\u{E000}', '\u{E001}', '\u{E002}'];
+
+/// La forma che non si confonde: `I` con le grazie, `l` con la coda, `0` barrato. Per le password.
+pub fn unambiguous(c: char) -> char {
+    match c {
+        'I' => '\u{E000}',
+        'l' => '\u{E001}',
+        '0' => '\u{E002}',
+        _ => c,
+    }
+}
+
+impl Font {
+    /// Il glifo di `c`, o il segno di sostituzione se manca.
+    pub fn glyph(&self, c: char) -> &Glyph {
+        let i = match c {
+            ' '..='~' => c as usize - 0x20,
+            '\u{A0}'..='\u{FF}' => c as usize - 0xA0 + 95,
+            _ => 191 + EXTRA.iter().position(|&e| e == c).unwrap_or(9),
+        };
+        &self.glyphs[i]
+    }
+
+    pub fn advance(&self, c: char) -> i32 {
+        self.glyph(c).advance as i32
+    }
+
+    pub fn width(&self, text: impl Iterator<Item = char>) -> i32 {
+        text.map(|c| self.advance(c)).sum()
+    }
+
+    /// Quanti caratteri entrano in `max` pixel. `None` se entra tutto; altrimenti il numero lascia
+    /// lo spazio per i puntini.
+    pub fn fit(&self, text: impl Iterator<Item = char>, max: i32) -> Option<usize> {
+        let room = max - self.advance(ELLIPSIS);
+        let (mut w, mut kept) = (0, 0);
+        for (i, c) in text.enumerate() {
+            w += self.advance(c);
+            if w <= room {
+                kept = i + 1;
+            }
+            if w > max {
+                return Some(kept);
+            }
+        }
+        None
+    }
+}
+
+/// Le icone di [`ICONS`], quadrate, 32 px di lato.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Icon {
+    Lock,
+    Check,
+    Back,
+    Refresh,
+    Wifi,
+    Eye,
+    EyeOff,
+    Shift,
+    ShiftOn,
+    Caps,
+    Backspace,
+}
+
+pub const ICON: i32 = 32;
+
+impl Icon {
+    pub fn glyph(self) -> &'static Glyph {
+        &ICONS.glyphs[self as usize]
+    }
+}
+
+/// I caratteri di un nome che arriva dalla radio: può non essere UTF-8 e può contenere caratteri
+/// di controllo. Tutto ciò che non si può mostrare diventa [`REPLACEMENT`].
+pub fn lossy(bytes: &[u8]) -> impl Iterator<Item = char> + Clone {
+    bytes.utf8_chunks().flat_map(|c| {
+        let bad = (!c.invalid().is_empty()).then_some(REPLACEMENT);
+        c.valid().chars().map(|c| if c.is_control() { REPLACEMENT } else { c }).chain(bad)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::string::String;
+
+    #[test]
+    fn tables_match_the_generator() {
+        for f in [&SMALL, &BODY, &TITLE] {
+            assert_eq!(f.glyphs.len(), 191 + EXTRA.len());
+            // Caratteri diversi, immagini diverse; lo spazio non ha immagine.
+            assert_eq!(f.glyph(' ').w, 0);
+            assert!(f.glyph('è').h > f.glyph('e').h);
+            assert_eq!(f.glyph('漢').at, f.glyph(REPLACEMENT).at);
+            assert_ne!(f.glyph(unambiguous('0')).at, f.glyph('0').at);
+            assert!(f.glyph('€').w > 0 && f.glyph('’').w > 0);
+        }
+        assert_eq!(ICONS.glyphs.len(), Icon::Backspace as usize + 1);
+        for f in [&SMALL, &BODY, &TITLE, &ICONS] {
+            assert!(f.glyphs.iter().all(|g| g.at as usize + (g.w as usize).div_ceil(2) * g.h as usize <= f.bits.len()));
+        }
+    }
+
+    #[test]
+    fn names_never_break() {
+        let read = |b: &[u8]| lossy(b).collect::<String>();
+        assert_eq!(read("Città".as_bytes()), "Città");
+        assert_eq!(read(b"a\xFF\xFEb\x00\x1B"), "a\u{FFFD}\u{FFFD}b\u{FFFD}\u{FFFD}");
+        // Sequenza troncata a metà, come un nome tagliato a 32 byte.
+        assert_eq!(read(b"x\xE2\x82"), "x\u{FFFD}");
+    }
+
+    #[test]
+    fn ellipsis_fits_in_the_room_given() {
+        let text = "una rete dal nome davvero lungo";
+        let full = BODY.width(text.chars());
+        assert_eq!(BODY.fit(text.chars(), full), None);
+        for max in 0..full {
+            let kept = BODY.fit(text.chars(), max).expect("non può entrare tutto");
+            let w = |n: usize| BODY.width(text.chars().take(n)) + BODY.advance(ELLIPSIS);
+            assert!(kept == 0 || w(kept) <= max);
+            assert!(w(kept + 1) > max, "{max}: ne entrava un altro");
+        }
+    }
+}

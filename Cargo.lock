@@ -387,11 +387,19 @@ dependencies = [
  "rusty-demo",
  "rusty-hal",
  "rusty-ppu",
+ "rusty-ui",
 ]
 
 [[package]]
 name = "rusty-time"
 version = "0.0.1"
+
+[[package]]
+name = "rusty-ui"
+version = "0.0.1"
+dependencies = [
+ "rusty-hal",
+]
 
 [[package]]
 name = "sdl2"

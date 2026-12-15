@@ -14,6 +14,7 @@
 
 #![no_std]
 
+mod guard;
 pub mod switch;
 pub mod timer;
 
@@ -34,7 +35,7 @@ use rusty_kernel::{
     sched::{CORES, Scheduler, State, TaskId},
     time::{Micros, TimerQueue},
 };
-use static_cell::{ConstStaticCell, StaticCell};
+use static_cell::ConstStaticCell;
 
 /// Quanti task possono esistere, in tutto.
 pub const MAX_TASKS: usize = 24;
@@ -42,8 +43,6 @@ pub const MAX_TASKS: usize = 24;
 const CANARY: u32 = 0xC0DE_F10D;
 /// Riempie le pile nuove: dove si legge ancora, nessuno è mai arrivato.
 const PAINT: u32 = 0x5AFE_57AC;
-/// Byte sotto il puntatore di pila che devono restare liberi a ogni cambio.
-const MARGIN: usize = 64;
 /// Turno tra task di pari priorità: 2 ms.
 const SLICE: u64 = 2_000 * timer::TICKS_PER_US;
 
@@ -75,11 +74,13 @@ struct Info {
     sp: *mut u32,
     /// Fondo della pila; nullo se la pila non è nostra (`main`, avvio del core 1).
     bottom: *mut u32,
+    /// Il puntatore di pila non deve scendere sotto questo indirizzo; 0 = non si controlla.
+    limit: usize,
     ticks: u64,
     switches: u32,
 }
 
-const EMPTY: Info = Info { name: "", sp: core::ptr::null_mut(), bottom: core::ptr::null_mut(), ticks: 0, switches: 0 };
+const EMPTY: Info = Info { name: "", sp: core::ptr::null_mut(), bottom: core::ptr::null_mut(), limit: 0, ticks: 0, switches: 0 };
 
 struct Kernel {
     sched: Scheduler<MAX_TASKS>,
@@ -151,12 +152,19 @@ pub fn now() -> Micros {
     timer::ticks() / timer::TICKS_PER_US
 }
 
+/// Chi deve girare: la sua cornice, e il limite della sua pila per la guardia.
+#[repr(C)]
+struct Next {
+    frame: *mut u32,
+    limit: usize,
+}
+
 /// Il cuore del cambio: riceve la cornice del task interrotto e il punto più basso della sua pila,
-/// restituisce la cornice di chi deve girare. La chiama [`switch::handler`], a interruzioni spente.
+/// restituisce chi deve girare. La chiama [`switch::handler`], a interruzioni e guardia spente.
 #[esp_hal::ram]
-extern "C" fn switch(frame: *mut u32, lowest: *mut u32) -> *mut u32 {
+extern "C" fn switch(frame: *mut u32, lowest: *mut u32) -> Next {
     let core = core();
-    with(|k| {
+    let next = with(|k| {
         let now = timer::ticks();
         let spent = now - core::mem::replace(&mut k.since[core], now);
         let old = match k.sched.current(core) {
@@ -165,9 +173,11 @@ extern "C" fn switch(frame: *mut u32, lowest: *mut u32) -> *mut u32 {
         };
         old.sp = frame;
         old.ticks += spent;
+        // La guardia vede ogni sforamento, ma a interruzioni spente la sua chiamata aspetta: qui si
+        // prende chi è arrivato al cambio prima. La parola in fondo è una seconda difesa.
         // SAFETY: `bottom` non nullo è la prima parola di una pila statica.
-        if !old.bottom.is_null() && ((lowest as usize) < old.bottom as usize + MARGIN || unsafe { old.bottom.read() } != CANARY) {
-            overflow(old.name);
+        if (lowest as usize) < old.limit || (!old.bottom.is_null() && unsafe { old.bottom.read() } != CANARY) {
+            return None;
         }
         if k.alarm[core] <= now {
             k.sched.expire(core, now);
@@ -183,34 +193,26 @@ extern "C" fn switch(frame: *mut u32, lowest: *mut u32) -> *mut u32 {
             None => &mut k.idle[core],
         };
         new.switches += (new.sp != frame) as u32;
-        new.sp
-    })
+        Some(Next { frame: new.sp, limit: new.limit })
+    });
+    match next {
+        Some(next) => next,
+        // SAFETY: è la fine: nessuno rimpiange la pila che si lascia.
+        None => unsafe { guard::rescue() },
+    }
 }
 
-/// Ferma tutto col nome del colpevole. Scrivere il messaggio chiede un paio di KB di pila, e quella
-/// del task è finita: senza cambiarla si sporcherebbe la memoria dei vicini mentre l'altro core la
-/// usa ancora (successo davvero, col task del log).
-#[cold]
-#[inline(never)]
-fn overflow(name: &'static str) -> ! {
-    static EMERGENCY: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
-    extern "C" fn report(name: &&'static str) -> ! {
-        panic!("la pila del task '{name}' è finita");
-    }
-    static NAME: StaticCell<&'static str> = StaticCell::new();
-    // Il kernel non girerà più su questo core, ma l'altro può aspettarlo tenendo il lock del log.
-    KERNEL.locked.store(false, Ordering::Release);
-    let Some(stack) = EMERGENCY.try_take() else {
-        // Anche l'altro core ha finito una pila: il messaggio lo scrive lui.
-        loop {
-            core::hint::spin_loop();
-        }
-    };
-    let top = (&raw mut *stack).wrapping_add(1);
-    let name: &&str = NAME.init(name);
-    // SAFETY: `top` è la cima, allineata a 16, di una pila statica usata solo qui; da `report` non
-    // si torna, quindi nessuno rimpiange la pila vecchia. Le interruzioni sono spente.
-    unsafe { core::arch::asm!("mv sp, {}", "call {}", in(reg) top, sym report, in("a0") name, options(noreturn)) }
+/// Ferma tutto col nome del colpevole. Gira sulla pila di emergenza: quella del task è finita, e
+/// scrivere il messaggio lì sporcherebbe la memoria dei vicini mentre l'altro core la usa ancora
+/// (successo davvero, col task del log).
+extern "C" fn report_overflow(sp: usize) -> ! {
+    let core = core();
+    let Info { name, limit, .. } = with(|k| match k.sched.current(core) {
+        Some(id) => k.tasks[id as usize],
+        None => k.idle[core],
+    });
+    let beyond = (limit - guard::MARGIN).saturating_sub(sp);
+    panic!("la pila del task '{name}' è finita (istruzione {:#x}, {beyond} byte oltre il fondo)", guard::culprit(core));
 }
 
 /// Avvia il kernel: chi chiama diventa il task "main", con priorità `prio`, sul core 0.
@@ -225,10 +227,11 @@ pub fn start(prio: u8) {
     let (frame, bottom) = prepare(IDLE.take(), || idle());
     switch::forget_vectors();
     with(|k| {
-        k.idle[0].sp = frame;
-        k.idle[0].bottom = bottom;
+        k.idle[0] = Info { sp: frame, bottom, limit: limit(bottom), ..k.idle[0] };
         let id = k.sched.adopt(prio, 0, timer::ticks()).expect("primo task");
-        k.tasks[id as usize].name = "main";
+        // La pila di `main` la dispone il linker: sotto `_stack_end` ci sono le variabili statiche.
+        let main = limit((&raw const _stack_end_cpu0).cast_mut());
+        k.tasks[id as usize] = Info { name: "main", limit: main, ..EMPTY };
         k.since[0] = timer::ticks();
     });
     // SAFETY: gestore grezzo, scritto per questo; il core 1 parte solo dopo.
@@ -250,6 +253,16 @@ pub fn run_second_core() -> ! {
     unsafe { hook::set_context_switch_handler(Cpu::AppCpu, switch::handler) };
     join(1);
     idle()
+}
+
+unsafe extern "C" {
+    /// Fondo della pila di `main`, dal linker di esp-hal 1.3.0.
+    static _stack_end_cpu0: u32;
+}
+
+/// Il limite di guardia di una pila che finisce a `bottom`.
+fn limit(bottom: *mut u32) -> usize {
+    bottom as usize + guard::MARGIN
 }
 
 fn idle() -> ! {
@@ -297,7 +310,7 @@ pub fn spawn<const BYTES: usize>(
     let (sp, bottom) = prepare(stack, f);
     let id = with(|k| {
         let id = k.sched.add(prio, core as usize).expect("troppi task");
-        k.tasks[id as usize] = Info { name, sp, bottom, ..EMPTY };
+        k.tasks[id as usize] = Info { name, sp, bottom, limit: limit(bottom), ..EMPTY };
         id
     });
     request(core as usize);
@@ -318,6 +331,7 @@ fn request(core: usize) {
 /// Il core che chiama ha installato il gestore e il timer.
 fn join(core: usize) {
     timer::init();
+    guard::init(core);
     JOINED[core].store(true, Ordering::Release);
     // Serve ai task creati prima per questo core.
     request(core);

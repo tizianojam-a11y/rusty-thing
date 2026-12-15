@@ -13,16 +13,17 @@
 
 extern crate alloc;
 
-mod duo;
 #[cfg(feature = "probe")]
 mod probe;
 
-use core::cell::Cell;
+use core::{
+    cell::Cell,
+    sync::atomic::{AtomicU32, Ordering},
+};
 use critical_section::Mutex;
-use duo::{Lane, LaneMemory};
 use esp_backtrace as _;
 use esp_hal::{
-    clock::CpuClock,
+    dma::Mem2MemEngine,
     main,
     system::{Cpu, CpuControl},
     time::Instant,
@@ -30,7 +31,9 @@ use esp_hal::{
 use log::info;
 use rusty_bsp::{backlight::Backlight, diag, gt911::Gt911, panel, usb_log};
 use rusty_demo::{Demo, SceneKind};
+use rusty_gfx::{self as gfx, Lane, LaneMemory};
 use rusty_hal::{Display, Touch, TouchState};
+use rusty_ppu::Scene;
 use rusty_rt::{self as rt, Stack};
 use static_cell::ConstStaticCell;
 
@@ -73,6 +76,37 @@ fn touch_task(mut touch: Gt911) {
     }
 }
 
+/// Una scena della PPU, e gli sprite che non ci sono stati.
+struct Frame<'a> {
+    scene: &'a Scene<'a>,
+    dropped: AtomicU32,
+}
+
+impl gfx::Picture for Frame<'_> {
+    fn paint(&self, rows: &mut [u16], width: usize, y: usize) {
+        let stats = rusty_ppu::render_band(self.scene, rows, width, y);
+        if stats.sprites_dropped > 0 {
+            self.dropped.fetch_add(stats.sprites_dropped, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Compone la scena intera in `fb`. Restituisce gli sprite scartati.
+fn render<E: Mem2MemEngine>(scene: &Scene, fb: &mut [u16], width: usize, lane: &mut Lane<E>, helper: Option<rt::Task>) -> u32 {
+    let frame = Frame { scene, dropped: AtomicU32::new(0) };
+    let bands = fb.len() / (width * gfx::BAND);
+    gfx::compose(&frame, fb, width, 0..bands, lane, helper);
+    frame.dropped.into_inner()
+}
+
+/// Accende le istruzioni vettoriali usate dalla PPU. Ogni core la chiama prima di comporre.
+fn enable_vectors() {
+    let rev = esp_hal::efuse::chip_revision();
+    assert!(rev >= esp_hal::efuse::ChipRevision::from_combined(300), "la PPU vettoriale vuole un ESP32-P4 v3.0 o successivo");
+    // SAFETY: revisione del chip appena verificata.
+    unsafe { rusty_ppu::pie::enable() };
+}
+
 /// Media in microsecondi della composizione di `n` frame.
 fn bench(demo: &mut Demo, kind: SceneKind, n: u32, mut draw: impl FnMut(&Demo)) -> u32 {
     let mut us = 0;
@@ -87,12 +121,12 @@ fn bench(demo: &mut Demo, kind: SceneKind, n: u32, mut draw: impl FnMut(&Demo)) 
 
 #[main]
 fn main() -> ! {
-    let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+    let p = rusty_bsp::init();
     usb_log::init(p.USB_DEVICE, p.GPIO25, p.GPIO24);
     esp_alloc::heap_allocator!(size: 208 * 1024);
     info!("rusty-thing  |  ESP32-P4 a {} MHz  |  PPU sul pannello", esp_hal::clock::cpu_clock().as_mhz());
 
-    duo::enable_vectors();
+    enable_vectors();
     let mut light = Backlight::new(p.RMT, p.RMT_CH0, p.GPIO23);
     let (mut panel, _psram) = panel::init(p.MIPI_DSI, p.VDMA_CH0, p.PSRAM, p.GPIO0);
     let touch = match Gt911::new(p.I2C0, p.GPIO7, p.GPIO8, p.GPIO21, p.GPIO22) {
@@ -120,7 +154,10 @@ fn main() -> ! {
     let mut cpu = CpuControl::new(p.CPU_CTRL);
     let _core1 = cpu.start_app_core(BOOT1.take(), || rt::run_second_core()).expect("secondo core già avviato");
     rt::spawn("log", PRIO_LOG, Cpu::ProCpu, LOG.take(), || rt::block_on(usb_log::pump()));
-    let helper = Some(rt::spawn("ppu", PRIO_FRAME, Cpu::AppCpu, WORKER.take(), move || duo::worker(lane1)));
+    let helper = Some(rt::spawn("ppu", PRIO_FRAME, Cpu::AppCpu, WORKER.take(), move || {
+        enable_vectors();
+        gfx::worker(lane1)
+    }));
 
     let (w, h) = panel.size();
     let mut demo = Demo::new(w, h);
@@ -137,15 +174,15 @@ fn main() -> ! {
             rusty_ppu::render(&d.scene(), panel.back_buffer(), w, h);
         });
         let one = bench(&mut demo, kind, 10, |d| {
-            duo::render(&d.scene(), panel.back_buffer(), w, &mut lane0, None);
+            render(&d.scene(), panel.back_buffer(), w, &mut lane0, None);
         });
         let two = bench(&mut demo, kind, 10, |d| {
-            duo::render(&d.scene(), panel.back_buffer(), w, &mut lane0, helper);
+            render(&d.scene(), panel.back_buffer(), w, &mut lane0, helper);
         });
         // Ciò che il DMA ha scritto deve essere identico a ciò che scrive la CPU.
         demo.update(kind, 7, None);
         let scene = demo.scene();
-        duo::render(&scene, panel.back_buffer(), w, &mut lane0, helper);
+        render(&scene, panel.back_buffer(), w, &mut lane0, helper);
         let mut wrong = 0;
         for (y, row) in panel.back_buffer().chunks_exact(w).enumerate() {
             let want = &mut lane0.scratch()[..w];
@@ -170,7 +207,7 @@ fn main() -> ! {
         }
         let t = Instant::now();
         for _ in 0..10 {
-            duo::render(&scene, panel.back_buffer(), w, &mut lane0, helper);
+            render(&scene, panel.back_buffer(), w, &mut lane0, helper);
         }
         info!("carico massimo, 8 layer pieni + 200 sprite: {} us a quadro", t.elapsed().as_micros() / 10);
     }
@@ -213,7 +250,7 @@ fn main() -> ! {
         demo.update(kind, frame, state.primary());
         cost[1] += t.elapsed().as_micros();
         let t = Instant::now();
-        dropped += duo::render(&demo.scene(), panel.back_buffer(), w, &mut lane0, helper);
+        dropped += render(&demo.scene(), panel.back_buffer(), w, &mut lane0, helper);
         let us = t.elapsed().as_micros();
         ppu_us += us;
         ppu_max = ppu_max.max(us);

@@ -3,15 +3,20 @@
 //!
 //!     cargo run --release -p rusty-sim              finestra interattiva
 //!     cargo run --release -p rusty-sim -- --bench   benchmark senza finestra, PNG in target/sim
+//!     cargo run --release -p rusty-sim -- --ui      finestra, partendo dall'interfaccia
+//!     cargo run --release -p rusty-sim -- --ui --bench   immagini e misure dell'interfaccia
 //!
-//! In finestra: [1] parallasse, [2] Mode 7, mouse premuto = touch, [Esc] esce.
+//! In finestra: [1] parallasse, [2] Mode 7, [3] Wi-Fi, [4] widget, [L] lingua del Wi-Fi,
+//! mouse premuto = touch, [Esc] esce.
 
 mod panel;
+mod ui;
 
 use minifb::Key;
 use panel::{SimPanel, rgb565_to_rgb888};
 use rusty_demo::{Demo, SceneKind};
 use rusty_hal::{Display, SCREEN_H, SCREEN_W, Touch};
+use rusty_ui::{strings::Lang, theme::DARK};
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
@@ -19,23 +24,26 @@ use std::time::{Duration, Instant};
 
 struct Args {
     bench: bool,
+    /// Interfaccia al posto delle scene della PPU.
+    ui: bool,
     /// Numero di frame: durata del benchmark, o uscita automatica dalla finestra (per i test).
     frames: Option<u32>,
     out: PathBuf,
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut args = Args { bench: false, frames: None, out: PathBuf::from("target/sim") };
+    let mut args = Args { bench: false, ui: false, frames: None, out: PathBuf::from("target/sim") };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--bench" => args.bench = true,
+            "--ui" => args.ui = true,
             "--frames" => {
                 let v = it.next().ok_or("--frames vuole un numero")?;
                 args.frames = Some(v.parse().map_err(|_| format!("--frames: '{v}' non è un numero"))?);
             }
             "--out" => args.out = PathBuf::from(it.next().ok_or("--out vuole una cartella")?),
-            other => return Err(format!("argomento sconosciuto: {other}\nuso: rusty-sim [--bench] [--frames N] [--out CARTELLA]")),
+            other => return Err(format!("argomento sconosciuto: {other}\nuso: rusty-sim [--ui] [--bench] [--frames N] [--out CARTELLA]")),
         }
     }
     Ok(args)
@@ -49,47 +57,78 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let result = if args.bench { run_bench(&args) } else { run_window(&args) };
+    let result = match (args.bench, args.ui) {
+        (true, true) => ui::run_headless(&args.out),
+        (true, false) => run_bench(&args),
+        _ => run_window(&args),
+    };
     if let Err(e) = result {
         eprintln!("rusty-sim: {e}");
         std::process::exit(1);
     }
 }
 
-/// Finestra interattiva: il ciclo vero del sistema, input → PPU → present a 60 Hz.
+/// Cosa mostra la finestra.
+#[derive(Clone, Copy, PartialEq)]
+enum View {
+    Ppu(SceneKind),
+    Wifi,
+    Widgets,
+}
+
+/// Finestra interattiva: il ciclo vero del sistema, input → disegno → present a 60 Hz.
 fn run_window(args: &Args) -> Result<(), String> {
     let mut panel = SimPanel::open("rusty-sim", SCREEN_W, SCREEN_H).map_err(|e| format!("finestra: {e}"))?;
     let (w, h) = panel.size();
     let mut demo = Demo::new(w, h);
-    let mut kind = SceneKind::Parallax;
+    let mut wifi = ui::WifiDemo::new(Lang::It);
+    let mut gallery = ui::Gallery::new();
+    let mut view = if args.ui { View::Wifi } else { View::Ppu(SceneKind::Parallax) };
+    let start = Instant::now();
     let mut frame = 0u32;
-    let mut ppu_time = Duration::ZERO;
-    let mut dropped = 0u32;
+    let mut draw_time = Duration::ZERO;
+    // Sprite scartati dalla PPU, o fasce ricomposte dall'interfaccia.
+    let mut count = 0;
 
     while panel.is_open() {
-        if panel.key_pressed(Key::Key1) {
-            kind = SceneKind::Parallax;
+        let views = [
+            (Key::Key1, View::Ppu(SceneKind::Parallax)),
+            (Key::Key2, View::Ppu(SceneKind::Mode7)),
+            (Key::Key3, View::Wifi),
+            (Key::Key4, View::Widgets),
+        ];
+        for (key, to) in views {
+            if panel.key_pressed(key) && view != to {
+                view = to;
+                wifi.invalidate();
+                gallery.invalidate();
+            }
         }
-        if panel.key_pressed(Key::Key2) {
-            kind = SceneKind::Mode7;
+        if panel.key_pressed(Key::L) {
+            wifi.toggle_lang();
         }
         let touch = panel.read().unwrap_or_default();
 
         let t0 = Instant::now();
-        let stats = demo.render(kind, frame, touch.primary(), panel.back_buffer());
-        ppu_time += t0.elapsed();
-        dropped += stats.sprites_dropped;
+        let fb = panel.back_buffer();
+        count += match view {
+            View::Ppu(kind) => demo.render(kind, frame, touch.primary(), fb).sprites_dropped,
+            View::Wifi => wifi.frame(&touch, start.elapsed().as_micros() as u64, fb) as u32,
+            View::Widgets => gallery.frame(&touch, fb, &DARK) as u32,
+        };
+        draw_time += t0.elapsed();
         panel.present().map_err(|e| format!("present: {e}"))?;
 
         frame += 1;
         if frame % 30 == 0 {
-            let ms = ppu_time.as_secs_f64() * 1000.0 / 30.0;
-            panel.set_title(&format!(
-                "rusty-sim | {} | PPU {ms:.2} ms/frame | sprite scartati {dropped} | [1] parallasse  [2] Mode 7  [Esc] esci",
-                kind.name()
-            ));
-            ppu_time = Duration::ZERO;
-            dropped = 0;
+            let ms = draw_time.as_secs_f64() * 1000.0 / 30.0;
+            let what = match view {
+                View::Ppu(kind) => format!("{} | PPU {ms:.2} ms/frame | sprite scartati {count}", kind.name()),
+                View::Wifi | View::Widgets => format!("interfaccia | {ms:.3} ms/frame | {count} fasce in 30 frame"),
+            };
+            panel.set_title(&format!("rusty-sim | {what} | [1] parallasse  [2] Mode 7  [3] Wi-Fi  [4] widget  [L] lingua  [Esc] esci"));
+            draw_time = Duration::ZERO;
+            count = 0;
         }
         if args.frames.is_some_and(|n| frame >= n) {
             break;

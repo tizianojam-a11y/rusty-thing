@@ -24,8 +24,25 @@ Data: 2026-12-15. Stato: accettata.
 - Ogni task costa la sua pila, di cui circa 1,2 KB per interruzioni e cambio di contesto.
 
 ## Limiti noti
-- **Obiettivo "latenza sotto 1 us" raggiunto in media, non nel caso peggiore**: i massimi vanno da 3 a 13 us. La causa non è accertata.
-- La pila finita si scopre al primo cambio di contesto, cioè dopo: fino a circa 550 byte sotto la pila possono essere già stati sporcati.
-  Il panico col nome del task esce comunque, da una pila di emergenza. La protezione vera è la PMP, ancora da fare.
+- I gestori che passano da esp-hal hanno 1,26 us di latenza media e 2,1 di massimo: il tempo è del suo smistatore. Con l'aggancio
+  diretto 0,11 e 0,14 us. Non ancora misurata mentre il display e la radio usano il DMA.
+- La pila d'avvio del core 1, su cui gira solo il suo riposo, non è sorvegliata.
 - Non si salvano i registri PIE `UA_STATE`, `CFG` e `FFT_BIT_WIDTH`: vanno aggiunti prima di usarli (audio, FFT).
-- Mancano: tracciatore di eventi, PMP, chiamate di sistema, allocatore a regioni.
+- Mancano: tracciatore di eventi, chiamate di sistema, isolamento tra programmi (vedi sotto), allocatore a regioni.
+
+## Aggiornamento, stesso giorno: i due debiti chiusi
+
+**I ritardi fino a 13 us venivano dalla flash.** Il codice girava da lì, a 40 MHz: ogni riga di cache mancata fermava il core circa 3 us.
+Prova: raddoppiando la frequenza della flash il massimo si dimezza (3,26 -> 1,66 us). Rimedi, in ordine di effetto:
+- il programma si copia in PSRAM all'avvio e gira da lì (`ESP_HAL_CONFIG_CODE_IN_PSRAM`, già in esp-hal). In più, scrivere la flash non
+  fermerà il sistema: servirà alle impostazioni;
+- la cache L2 passa da 128 a 256 KB, con memoria che era già riservata e nessuno usava, e le sue righe da 64 a 128 byte
+  (`fw/bsp/src/cache.rs`): copia verso la PSRAM da 94 a 168 MB/s, disegno diretto da 18,5 a 12,4 ms;
+- la flash va a 80 MHz. Un buffer di DMA in PSRAM deve ora essere allineato a 128 byte.
+
+**La pila finita si scopre subito.** `fw/rt/src/guard.rs`: un comparatore del chip (ASSIST_DEBUG) confronta il puntatore di pila col
+fondo a ogni ciclo. Il panico dice il task e l'istruzione, e nella prova nessun byte oltre il fondo era stato toccato. Costa circa 8
+cicli a cambio di contesto e nulla al resto. Si accorge anche di chi scavalca il fondo con un salto solo.
+- I punti di controllo sui dati rallentano ogni accesso alla memoria di 1-3 cicli (misurato): scartati.
+- La PMP, che qui era indicata come la soluzione, nel livello macchina vale solo bloccata fino al riavvio: non può seguire i task. Servirà
+  per i programmi in livello utente.

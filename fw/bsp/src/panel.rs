@@ -13,16 +13,18 @@ use esp_hal::{
 };
 use rusty_hal::Display;
 
-use crate::jd9165;
+use crate::{cache, jd9165};
 
 pub const W: usize = jd9165::WIDTH;
 pub const H: usize = jd9165::HEIGHT;
 /// RGB565: due byte per pixel. 1.228.800 byte, multiplo dei 64 della riga di cache.
 pub const FB_BYTES: usize = W * H * 2;
 /// Uno a schermo, uno in attesa del vsync, uno in cui disegnare: la PPU non aspetta mai.
-const BUFFERS: usize = 3;
+pub const BUFFERS: usize = 3;
 
 pub struct Panel {
+    /// Primo framebuffer: gli altri lo seguono.
+    first: usize,
     dpi: DsiDpi<'static>,
 }
 
@@ -41,13 +43,15 @@ pub fn init(
     let psram = Psram::new(psram, PsramConfig::default());
     let (ptr, len) = psram.raw_parts();
     assert!(len >= FB_BYTES * BUFFERS, "PSRAM assente o troppo piccola");
-    assert!(ptr as usize % 64 == 0, "il framebuffer deve essere allineato a 64 byte");
+    const { assert!(FB_BYTES % cache::LINE_BYTES == 0) };
+    assert!(ptr as usize % cache::LINE_BYTES == 0, "il framebuffer deve essere allineato alla riga di cache");
     // SAFETY: `raw_parts` dà l'intervallo di PSRAM mappato, che nessun altro usa: il singleton
     // PSRAM è stato consumato qui sopra, quindi questa funzione gira una volta sola. La memoria
     // resta mappata per tutto il programma e u8 accetta qualsiasi contenuto.
     let all: &'static mut [u8] = unsafe { core::slice::from_raw_parts_mut(ptr, len) };
     let (fbs, rest) = all.split_at_mut(FB_BYTES * BUFFERS);
     fbs.fill(0);
+    let first = fbs.as_ptr() as usize;
     let (a, fbs) = fbs.split_at_mut(FB_BYTES);
     let (b, c) = fbs.split_at_mut(FB_BYTES);
 
@@ -98,10 +102,15 @@ pub fn init(
         )
         .expect("configurazione DPI rifiutata");
     dpi.wait_for_vsync();
-    (Panel { dpi }, rest)
+    (Panel { first, dpi }, rest)
 }
 
 impl Panel {
+    /// Quale dei [`BUFFERS`] buffer è quello che restituirà [`back_buffer`](Display::back_buffer).
+    pub fn back_index(&mut self) -> usize {
+        (self.dpi.framebuffer_mut().as_ptr() as usize - self.first) / FB_BYTES
+    }
+
     /// Aspetta che l'ultimo [`present`](Display::present) sia arrivato a schermo: dopo, il prossimo
     /// non aspetta. La sveglia arriva dall'interruzione di fine quadro, al più dopo due quadri.
     pub async fn shown(&mut self) {

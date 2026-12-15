@@ -17,6 +17,10 @@ Documento funzionale: il doc condiviso "Rusty-thing — Documento Funzionale".
 - `fw/rt`                il kernel sul P4: cambio di contesto, timer, avvio dei due core
 - `fw/kernel`            prove e misure del kernel sulla scheda (`--features overflow`: prova della pila finita)
 - `crates/rusty-time`    data, ora legale, ora da internet
+- `crates/rusty-ui`      l'interfaccia a tocco: caratteri, tastiera, schermata Wi-Fi
+- `tools/fontgen`        prepara i caratteri per rusty-ui
+- `fw/system`            **il sistema**: schermo, touch e rete insieme
+- `fw/gfx`               composizione dei quadri a fasce, su due core
 - `fw/net`               la rete: collegamento SDIO col C6 e Wi-Fi
 - `fw/radio`             prove del Wi-Fi sulla scheda
 - `fw/demo`              la PPU sul pannello vero, su due core, con touch (`--features probe` per le misure)

@@ -23,7 +23,7 @@ const REG_POINTS: [u8; 2] = [0x81, 0x4F];
 pub struct Gt911 {
     i2c: I2c<'static, Blocking>,
     _reset: Output<'static>,
-    _int: Flex<'static>,
+    int: Flex<'static>,
     last: TouchState,
     /// Massimo grezzo visto su x e y: serve a capire la scala vera del sensore.
     pub raw_max: (u16, u16),
@@ -52,16 +52,23 @@ impl Gt911 {
         reset.set_high();
         delay.delay_millis(60);
         int.set_output_enable(false);
+        int.set_input_enable(true);
         delay.delay_millis(60);
 
         let i2c = I2c::new(i2c, Config::default().with_frequency(Rate::from_khz(400)))
             .expect("configurazione I2C rifiutata")
             .with_sda(sda)
             .with_scl(scl);
-        let mut s = Self { i2c, _reset: reset, _int: int, last: TouchState::default(), raw_max: (0, 0) };
+        let mut s = Self { i2c, _reset: reset, int, last: TouchState::default(), raw_max: (0, 0) };
         let id = s.id()?;
         log::info!("touch: GT{}", core::str::from_utf8(&id[..3]).unwrap_or("?"));
         Ok(s)
+    }
+
+    /// Aspetta che il chip abbia dati nuovi: abbassa INT a ogni lettura pronta, 100 volte al secondo
+    /// finché c'è un dito e una volta quando si alza l'ultimo.
+    pub async fn ready(&mut self) {
+        self.int.wait_for_falling_edge().await;
     }
 
     pub fn id(&mut self) -> Result<[u8; 4], Error> {

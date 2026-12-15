@@ -4,9 +4,19 @@
 #![no_std]
 
 pub mod backlight;
+pub mod cache;
 pub mod diag;
 pub mod gt911;
 pub mod jd9165;
 pub mod panel;
 pub mod stack;
 pub mod usb_log;
+
+use esp_hal::{clock::CpuClock, peripherals::Peripherals};
+
+/// Prima riga di ogni firmware: CPU al massimo e cache intera.
+pub fn init() -> Peripherals {
+    let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+    cache::enlarge();
+    p
+}

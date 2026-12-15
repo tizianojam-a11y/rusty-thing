@@ -1,0 +1,14 @@
+[package]
+name = "fontgen"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Genera i caratteri e le icone di crates/rusty-ui. Si lancia a mano sul PC: il firmware usa i file già generati."
+
+# Fuori dal workspace principale: le sue dipendenze servono solo qui.
+[workspace]
+
+[dependencies]
+ab_glyph = "0.2.33"
+# Contiene Inter 4.001 variabile (licenza OFL 1.1). Versione fissa: il generatore usa numeri di glifo.
+damascene-fonts-inter = "=0.1.0"
