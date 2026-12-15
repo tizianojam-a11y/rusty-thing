@@ -1,5 +1,20 @@
 # Log delle sessioni
 
+## 2026-12-15 (la microSD, in sola lettura)
+- Nuovo `fw/sd`: legge la microSD a 18,3 MB/s, e non contiene nessuna funzione che scriva. Pagina **Memoria e SD** con i volumi, quanto sono
+  pieni e Rimuovi. Prova lunga con schermo, camera, microSD e Wi-Fi insieme: 4,2 GB senza un errore, nessun riavvio, dalla sola USB del PC.
+- **Difetto in esp-hal**, anche nel ramo `main`: oltre 16 KB ogni trasferimento falliva, perché il processore leggeva dalla cache una copia vecchia dei
+  descrittori del DMA. Corretto in `vendor/esp-hal`; nessuna segnalazione pubblicata, decide l'utente. Toccava anche le letture lunghe della radio.
+- La microSD affamava il Wi-Fi (da 3,3 a 0,4 Mbit/s): ora si va a turni, `fw/net/src/turns.rs`, regole in `docs/adr/0013`.
+- Lezione: gli "avvisi persi" della radio con la SD attiva erano un falso allarme. La prima spiegazione, data senza misurare, era sbagliata e
+  il contatore era stato messo a tacere in blocco. Misurando: la linea è a riposo, i dati arrivano mentre la radio fa la fila (7-12 ms).
+- **Wi-Fi dopo un riavvio brusco**: il primo ingresso passa pochissimi dati, anche col programma di prima. Ora all'avvio la scheda esce con ordine e
+  rientra: di solito va meglio, ma un avvio su tre resta fermo, e i primi 5 secondi lo sono sempre. Causa non trovata (C7).
+- 👤 La microSD dell'utente è **NTFS**: si riconosce e non si legge. Serve una scheda in exFAT o FAT32. Inserire e togliere la scheda a pagina aperta
+  non è ancora stato provato con le mani.
+- Idee dell'utente segnate nel piano: lettore di schede USB (B5), webcam USB (F), debug e aggiornamenti senza cavo (D6).
+- Prossimo: la scrittura in `rusty-fs`, sul PC con schede finte e riletta da altre librerie; sulla scheda vera solo con l'ok dell'utente.
+
 ## 2026-12-15 (la camera dal vivo nelle impostazioni)
 - Pagina **Camera** con anteprima a 30 quadri al secondo e cursori per luce, contrasto, colore, calore, specchio. Driver scritti da zero
   (MIPI-CSI, ISP, riduzione e copia in hardware): la CPU non tocca un pixel. Accesa solo a pagina aperta, e l'immagine non esce dalla scheda. `docs/adr/0012`.

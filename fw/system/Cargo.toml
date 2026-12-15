@@ -14,6 +14,8 @@ speed-test = ["rusty-net/speed-test"]
 touch-test = []
 # Un dito finto apre la camera, muove i cursori, la chiude e la riapre. Nel log solo numeri.
 camera-test = []
+# Legge la microSD senza sosta, a pezzi di varie misure, e ne dice la velocità. Sola lettura.
+sd-test = []
 # Due task si svegliano di continuo, uno per core, e dicono chi fa tardare le interruzioni.
 latency-test = ["rusty-rt/latency"]
 # Scrive nel log ogni pacchetto scambiato col dispositivo Bluetooth.
@@ -26,6 +28,8 @@ rusty-bsp = { path = "../bsp" }
 rusty-rt = { path = "../rt" }
 rusty-gfx = { path = "../gfx" }
 rusty-net = { path = "../net" }
+rusty-sd = { path = "../sd" }
+rusty-fs = { path = "../../crates/rusty-fs" }
 rusty-hosted = { path = "../../crates/rusty-hosted" }
 rusty-hal = { path = "../../crates/rusty-hal" }
 rusty-time = { path = "../../crates/rusty-time" }
@@ -42,3 +46,7 @@ debug = true
 lto = "fat"
 codegen-units = 1
 opt-level = 3
+
+# Trasferimenti SDIO e microSD oltre 16 KB: vedi vendor/README.md.
+[patch.crates-io]
+esp-hal = { path = "../../vendor/esp-hal" }

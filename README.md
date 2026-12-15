@@ -24,6 +24,8 @@ Documento funzionale: il doc condiviso "Rusty-thing — Documento Funzionale".
 - `fw/system`            **il sistema**: schermo, touch e rete insieme
 - `fw/gfx`               composizione dei quadri a fasce, su due core
 - `fw/net`               la rete: collegamento SDIO col C6 e Wi-Fi
+- `fw/sd`                la microSD, per ora in sola lettura
+- `vendor/esp-hal`       la libreria del chip con tre correzioni nostre (`vendor/README.md`)
 - `fw/radio`             prove del Wi-Fi sulla scheda
 - `fw/demo`              la PPU sul pannello vero, su due core, con touch (`--features probe` per le misure)
 - `fw/audio`             prova audio: suona due note e ascolta dal microfono

@@ -1,6 +1,6 @@
 # ADR 0013: microSD, che cosa si legge e che cosa no
 
-Data: 2026-12-15. Stato: deciso con l'utente ("exFAT... non è l'anello per dominarli?"). Il codice **non esiste ancora** (piano, B1-B2, S7).
+Data: 2026-12-15. Stato: deciso con l'utente ("exFAT... non è l'anello per dominarli?"). La **lettura** è fatta (`rusty-fs`, `fw/sd`); la scrittura no.
 
 ## Decisione
 
@@ -23,3 +23,14 @@ La **tabella delle partizioni** è un'altra cosa rispetto al formato: si leggono
 
 ## Conseguenza
 `rusty-fs` sta fra i crate portabili: gira e si prova sul PC, e vede la scheda solo come blocchi da 512 byte.
+
+## Come convivono microSD e radio
+Il controller SDIO è uno, con due prese: la microSD e il chip del Wi-Fi. Chi legge un file lungo lo riprende appena lo lascia, e la
+radio non passava più. Regole, in `fw/net/src/turns.rs` e `fw/sd`:
+- la microSD legge a pezzi da 64 KB (4 ms), da 256 KB se la radio tace da almeno un decimo di secondo;
+- fra un pezzo e l'altro passa prima la radio, al massimo per il doppio del tempo appena usato: alla microSD resta almeno un terzo.
+
+## Limiti
+- Le schede vecchissime (SD 1.x, fino a 2 GB) non si riconoscono: la libreria `sdio` pretende un comando che non hanno.
+- Non si conosce un piedino che dica se la scheda è inserita: a pagina aperta lo si chiede una volta al secondo, altrimenti mai.
+- Una lettura fallita fa riconoscere la scheda da capo e si ripete una volta, solo se è la stessa scheda (costruttore e numero di serie).

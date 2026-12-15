@@ -61,10 +61,11 @@ Le regole che A3-A6 devono rispettare, e come si verificano, sono in `docs/adr/0
 
 | Passo | Che cosa | Moduli | Chiuso quando |
 | --- | --- | --- | --- |
-| ⬜ B1 | microSD a 4 bit con DMA. Il controller è lo stesso del chip radio: prima si verifica che convivano | nuovo `fw/sd`, `fw/net` | lettura e scrittura misurate, con il Wi-Fi a piena velocità |
+| 🔶 B1 | **La lettura c'è**: 4 bit con DMA, 18,3 MB/s, e convive col Wi-Fi, che sta sullo stesso controller. Manca la scrittura, e un Wi-Fi a piena velocità con cui confrontarla | `fw/sd`, `fw/net::turns` | lettura e scrittura misurate, con il Wi-Fi a piena velocità |
 | 🔶 B2 | La lettura c'è e passa le prove sul PC; manca la scrittura, e la scheda vera. File system: **exFAT** e FAT32/FAT16 in lettura e scrittura, schede GPT, MBR o senza tabella; NTFS no ([ADR 0013](adr/0013-microsd-che-cosa-si-legge.md)). Togliere la scheda senza danni | nuovo `rusty-fs` | una cartella scritta dalla scheda si legge sul PC, e viceversa |
 | ⬜ B3 | Installare le app copiando una cartella | `rusty-loader` `rusty-ui` | un'app copiata dal PC compare fra le icone |
 | ⬜ B4 | Sfogliare i file, con le immagini | `rusty-ui` | si apre una foto dalla microSD |
+| ⬜ B5 | **Lettore di schede USB** (idea dell'utente, 2026-12-15): collegata a un PC, la scheda mostra la sua microSD come un disco. Serve il driver USB da dispositivo, che non c'è, e prima si verifica a quale presa arrivano i fili. Mentre il PC la usa, il sistema non la tocca: due padroni insieme la rovinano | nuovo `fw/usb`, `apps/` | il PC apre un file, e "espelli" restituisce la microSD al sistema |
 
 ### C. Sistema completo
 
@@ -88,13 +89,16 @@ Le regole che A3-A6 devono rispettare, e come si verificano, sono in `docs/adr/0
 | ⬜ D3 | Aggiornamento in due copie, con ritorno indietro | nuovo `fw/ota` |
 | ⬜ D4 | Build server sul PC, app ricaricata al volo, log e immagine dello schermo di ritorno | nuovo `tools/build-server` |
 | ⬜ D5 | App "AI coder" | nuovo `apps/coder` |
+| ⬜ D6 | **Senza cavo** (idea dell'utente, 2026-12-15): messaggi di debug e programmi nuovi via Wi-Fi, così la scheda sta su un alimentatore. Solo da un PC abbinato: altrimenti chiunque in rete potrebbe cambiarle il programma. Si appoggia a D3 e D4 | `fw/ota` `tools/build-server` |
 
 ### E. Audio · F. Console e media · G. Maturazione
 
 Solo i titoli: i passi si scrivono quando la tappa si avvicina, sui numeri di quel momento.
 
 - **E**: uscita I2S con DMA, mixer a 32 canali vettoriale, volume nelle impostazioni, tracker, microfono. Moduli: `rusty-audio`, `fw/bsp`.
-- **F**: Paratrooper RT; camera ✅ ([ADR 0012](adr/0012-la-camera-senza-cpu.md)); JPEG del chip; video 480p; H.264. Moduli: `apps/*`, `rusty-media`.
+- **F**: Paratrooper RT; camera ✅ ([ADR 0012](adr/0012-la-camera-senza-cpu.md)); JPEG del chip; video 480p; H.264; **webcam USB** (idea dell'utente, 2026-12-15), un'app che
+  fa vedere la camera al PC. Usa il driver USB di B5 e il JPEG del chip. Va contro la regola "l'immagine resta sulla scheda" (ADR 0012): parte solo
+  se la si apre, e si vede che è accesa. Moduli: `apps/*`, `rusty-media`.
 - **G**: firme, orologio a batteria, consumi e batteria, core a basso consumo, una settimana senza riavvii. **Nessun eFuse** sulla
   scheda di sviluppo.
 
@@ -116,9 +120,9 @@ Solo i titoli: i passi si scrivono quando la tappa si avvicina, sui numeri di qu
 | App | `apps/settings` (le altre suite sono schede vuote) | `apps/coder` (D), giochi e lettori (F) |
 | Interfaccia | `rusty-ui` | - |
 | Motori | `rusty-ppu` `fw/gfx` | `rusty-audio` (E), `rusty-media` (F) |
-| Servizi | `rusty-settings` `rusty-time` `fw/net` `rusty-hosted` | `rusty-input` (A), `rusty-fs` (B), `rusty-hid` (C), `rusty-web` `fw/ota` (D) |
+| Servizi | `rusty-settings` `rusty-time` `fw/net` `rusty-hosted` `rusty-fs` | `rusty-input` (A), `rusty-hid` (C), `rusty-web` `fw/ota` (D) |
 | Nucleo | `rusty-kernel` `fw/rt` `rusty-bundle` | `rusty-mem` `rusty-abi` `rusty-loader` (A) |
-| Scheda | `rusty-hal` `fw/bsp` | `fw/sd` (B), codifica e decodifica video (F) |
+| Scheda | `rusty-hal` `fw/bsp` `fw/sd` | driver USB (B), codifica e decodifica video (F) |
 | Sul PC | `sim` `tools/*` | `rusty-sdk` (A), `tools/build-server` (D) |
 
 Regola: `crates/` non tocca l'hardware e si prova sul PC; `fw/` è solo ciò che tocca la scheda. Un modulo nuovo nasce quando serve al

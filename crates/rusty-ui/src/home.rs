@@ -51,7 +51,7 @@ pub static SYSTEM: [Item; 6] = {
         [File { path: name, bytes: card.len() as u32 }, File { path: "icon.bin", bytes: ICON_BYTES as u32 }]
     }
     [
-        suite!("settings.suite", ["wifi.app", "bluetooth.app", "screen.app", "language.app", "system.app", "camera.app"]),
+        suite!("settings.suite", ["wifi.app", "bluetooth.app", "screen.app", "language.app", "system.app", "camera.app", "storage.app"]),
         suite!("sandbox.suite", ["projects.app", "try.app", "publish.app"]),
         suite!("house.suite", ["lights.app", "climate.app", "sensors.app"]),
         suite!("youtube.suite", ["search.app", "watch.app"]),
@@ -126,6 +126,7 @@ fn page(main: Main) -> Option<Page> {
         Main::System("language") => Some(Page::Language),
         Main::System("system") => Some(Page::System),
         Main::System("camera") => Some(Page::Camera),
+        Main::System("storage") => Some(Page::Storage),
         _ => None,
     }
 }
@@ -301,6 +302,11 @@ impl HomeScreen {
     /// Dove mettere l'immagine della camera, se la sua pagina è quella a schermo.
     pub fn preview(&self) -> Option<Rect> {
         matches!(self.view, View::Running(_)).then(|| self.settings.preview()).flatten()
+    }
+
+    /// La pagina della memoria è quella a schermo.
+    pub fn shows_storage(&self) -> bool {
+        matches!(self.view, View::Running(_)) && self.settings.shows_storage()
     }
 
     /// Qualcosa cambia da solo: `handle` va chiamata a ogni quadro anche se il touch tace.

@@ -85,5 +85,11 @@
 | 2026-12-15 | dopo ea32b55 | camera: accensione la prima volta / riaperta; prima immagine giusta | 34,4 ms / 0,13 ms; 470 ms | la prima volta si scrive la tabella del sensore, 226 registri |
 | 2026-12-15 | dopo ea32b55 | camera al buio: luce media a 30 quadri al secondo / lasciandola scendere a 17 | 18-29 / 37-44 su 255 | stessa stanza, guadagno analogico al massimo in tutti e due |
 | 2026-12-15 | dopo ea32b55 | riduzioni PPA mai finite, senza e con il rimedio DIG-734 | 14 su 160 / **0 su 160**, e 0 nelle 3200 successive | turni alterni da 10 quadri, schermo in movimento |
+| 2026-12-15 | dopo 7e2b47a | microSD, lettura dei primi 16 MB a pezzi da 4 / 16 / 64 / 128 KB / 1 MB, da sola | 7,9 / 9,8 / 15,2 / 16,7 / **18,3 MB/s** | fw/system `sd-test`, 4 linee a 40 MHz (il filo ne porta 19,5), scheda da 7600 MB, dati sempre identici, 0 errori |
+| 2026-12-15 | dopo 7e2b47a | microSD, riconoscimento: all'avvio / di nuovo | 57 / 7,4 ms | come sopra |
+| 2026-12-15 | dopo 7e2b47a | microSD e Wi-Fi insieme: scheda->PC con la SD ferma / a tutta velocità | 8,9-10,8 / 6,5-10,1 Mbit/s; PC->scheda 3,1-4,2 in tutti e due i casi | `speed-test,sd-test`, ingressi alterni; la SD intanto legge a 14,8-16,4 MB/s. Prima dei turni il Wi-Fi scendeva da 3,3 a 0,4 |
+| 2026-12-15 | dopo 7e2b47a | prova lunga: schermo, camera, microSD e Wi-Fi insieme per 7 minuti e mezzo | 0 errori su 4,2 GB letti, 0 quadri persi su oltre 7000, 0 riavvii | `sd-test,camera-test`, letture da 1 MB a 12,5-13,2 MB/s; Wi-Fi collegato ma quasi fermo; camera a 16,6 quadri al secondo perché la stanza era buia |
+| 2026-12-15 | dopo 7e2b47a | microSD, una lettura fallita: senza rimedio / riconoscendola da capo | non riparte più / riparte in 13 ms, dati identici | 6 errori provocati chiedendo blocchi oltre la fine; l'errore stesso tiene il controller 420 ms |
+| 2026-12-15 | dopo 7e2b47a | primo ingresso in rete dopo un riavvio brusco, scheda->PC nei primi 20 s: senza / con l'uscita ordinata | fermo o sotto 3,5 Mbit/s, con un solo 6,7 / da 2,5 a 18,7, ma un avvio su tre fermo | `speed-test`, 3 avvii ciascuno: indica, non dimostra. Nei primi 5 s è fermo sempre |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

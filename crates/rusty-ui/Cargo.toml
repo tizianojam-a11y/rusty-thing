@@ -6,6 +6,7 @@ description = "Interfaccia a tocco di Rusty-thing: disegno a fasce, caratteri, w
 
 [dependencies]
 rusty-camera = { path = "../rusty-camera" }
+rusty-fs = { path = "../rusty-fs" }
 rusty-hal = { path = "../rusty-hal" }
 rusty-bundle = { path = "../rusty-bundle" }
 rusty-time = { path = "../rusty-time" }

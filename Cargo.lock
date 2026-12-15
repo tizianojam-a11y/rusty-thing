@@ -761,6 +761,7 @@ dependencies = [
  "minifb",
  "png",
  "rusty-demo",
+ "rusty-fs",
  "rusty-hal",
  "rusty-ppu",
  "rusty-time",
@@ -777,6 +778,7 @@ version = "0.0.1"
 dependencies = [
  "rusty-bundle",
  "rusty-camera",
+ "rusty-fs",
  "rusty-hal",
  "rusty-time",
 ]

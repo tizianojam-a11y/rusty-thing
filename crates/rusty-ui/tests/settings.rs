@@ -1,10 +1,12 @@
 //! Le pagine delle impostazioni usate come farà la scheda.
 
+use rusty_fs::Format;
 use rusty_hal::{SCREEN_H, SCREEN_W, TouchPoint, TouchState};
 use rusty_ui::{
     BAND, Buffers, Painter,
     bluetooth::{Device, Link},
     settings::{Action, MIN_BRIGHTNESS, NEVER, Page, SCREEN_OFF, SettingsScreen},
+    storage::{self, Health, Label},
     strings::{Lang, Text},
     theme::DARK,
     wifi::{self, Network, Status},
@@ -18,12 +20,22 @@ fn finger(x: i32, y: i32) -> TouchState {
 }
 
 const NOBODY: TouchState = TouchState { points: [TouchPoint { id: 0, x: 0, y: 0 }; rusty_hal::MAX_TOUCHES], count: 0 };
-const PAGES: [Page; 7] = [Page::Menu, Page::Wifi, Page::Bluetooth, Page::Screen, Page::Language, Page::System, Page::Camera];
+const PAGES: [Page; 8] = [Page::Menu, Page::Wifi, Page::Bluetooth, Page::Screen, Page::Language, Page::System, Page::Camera, Page::Storage];
 const BACK: (i32, i32) = (48, 48);
 const LIGHT_Y: i32 = 144;
 const ITALIAN: (i32, i32) = (500, 144);
 const ENGLISH: (i32, i32) = (500, 256);
 const RESTART: (i32, i32) = (760, 544);
+const REMOVE: (i32, i32) = (880, 144);
+
+/// Una microSD con un volume per ogni stato di salute dato.
+fn card(volumes: &[Health]) -> storage::State {
+    let mut card = storage::Card { size: 7600 << 20, volumes: [None; storage::SHOWN], more: 0 };
+    for (to, &health) in card.volumes.iter_mut().zip(volumes) {
+        *to = Some(storage::Volume { name: Label::new(if health == Health::Broken { "" } else { "🚀 dell'estate" }.chars()), format: Format::ExFat, size: 7 << 30, health });
+    }
+    storage::State::In(card)
+}
 
 /// Una voce del menu, contando per righe.
 const fn tile(i: i32) -> (i32, i32) {
@@ -113,8 +125,8 @@ fn back_returns_where_one_came_from() {
     let mut r = Rig::new();
     r.open(Page::Menu);
     let menu = r.pixels();
-    // Nell'ordine del menu: Schermo, Wi-Fi, Bluetooth, Lingua, Sistema, Camera.
-    for (i, page) in [Page::Screen, Page::Wifi, Page::Bluetooth, Page::Language, Page::System, Page::Camera].into_iter().enumerate() {
+    // Nell'ordine del menu: Schermo, Wi-Fi, Bluetooth, Lingua, Sistema, Camera, Memoria.
+    for (i, page) in [Page::Screen, Page::Wifi, Page::Bluetooth, Page::Language, Page::System, Page::Camera, Page::Storage].into_iter().enumerate() {
         let search = |on| (page == Page::Bluetooth).then(|| format!("SearchBluetooth({on})"));
         assert_eq!(r.tap(tile(i as i32)), search(true));
         let inside = r.pixels();
@@ -128,7 +140,7 @@ fn back_returns_where_one_came_from() {
         r.open(Page::Menu);
     }
     // Ciò che è da costruire si vede, ma non si preme.
-    for i in 6..14 {
+    for i in 7..14 {
         assert_eq!(r.tap(tile(i)), None);
         assert!(menu == r.pixels(), "voce {i}");
     }
@@ -226,6 +238,40 @@ fn the_camera_page_moves_only_what_changes() {
 }
 
 #[test]
+fn a_card_is_removed_with_one_tap_and_can_be_used_again() {
+    let mut r = Rig::new();
+    r.open(Page::Storage);
+    assert!(r.s.shows_storage());
+    // Senza scheda il pulsante non c'è.
+    for state in [storage::State::Looking, storage::State::Missing, storage::State::Faulty] {
+        r.s.set_storage(state);
+        assert_eq!(r.tap(REMOVE), None);
+    }
+    r.s.set_storage(card(&[Health::Good { free: Some(1 << 30) }, Health::Unreadable, Health::Broken]));
+    let full = r.pixels();
+    assert_eq!(r.tap(REMOVE).as_deref(), Some("Storage(Remove)"));
+    r.s.set_storage(storage::State::Out);
+    assert!(full != r.pixels());
+    assert_eq!(r.tap(REMOVE).as_deref(), Some("Storage(Use)"));
+    // Il dito è già giù mentre il pulsante cambia mestiere: non deve premere quello nuovo.
+    r.step(finger(REMOVE.0, REMOVE.1));
+    r.s.set_storage(card(&[]));
+    assert_eq!(r.step(NOBODY), None);
+    // La stessa notizia non costa niente, e altrove costa al massimo la sua voce del menu.
+    r.s.take_dirty();
+    r.s.set_storage(card(&[]));
+    assert!(r.s.take_dirty().is_empty() && !r.s.animating());
+    r.open(Page::Screen);
+    r.s.take_dirty();
+    r.s.set_storage(storage::State::Missing);
+    assert!(r.s.take_dirty().is_empty() && !r.s.shows_storage());
+    r.open(Page::Menu);
+    r.s.take_dirty();
+    r.s.set_storage(storage::State::Out);
+    assert!((1..=9).contains(&r.s.take_dirty().len()));
+}
+
+#[test]
 fn news_costs_one_row_on_the_system_page_and_nothing_elsewhere() {
     let mut r = Rig::new();
     for page in [Page::Screen, Page::Language] {
@@ -304,6 +350,12 @@ fn dirty_bands_never_miss_a_pixel_across_pages() {
                     r.s.bluetooth.set_devices(&list, rng.below(8) == 0);
                 }
                 8 => r.s.bluetooth.set_link([Link::Off, Link::Waiting, Link::Connecting, Link::Connected, Link::Failed(Text::PadSilent)][rng.below(5) as usize], rng.below(9)),
+                20 => r.s.set_storage(match rng.below(6) {
+                    0 => storage::State::Missing,
+                    1 => storage::State::Out,
+                    2 => storage::State::Looking,
+                    _ => card(&[Health::Good { free: Some(rng.below(7 << 30)) }, Health::Broken, Health::Unreadable, Health::Good { free: None }][..rng.below(5) as usize]),
+                }),
                 9..20 => {
                     let mut v = || rng.below(65536) as u16;
                     r.s.bluetooth.set_pad(rusty_hal::Pad { left: (v() as i16, v() as i16), right: (v() as i16, 0), triggers: (v() % 1024, 1023), buttons: v() as u32 });
@@ -311,10 +363,10 @@ fn dirty_bands_never_miss_a_pixel_across_pages() {
                 _ => {}
             }
             if rng.below(40) == 0 {
-                r.open(PAGES[rng.below(6) as usize]);
+                r.open(PAGES[rng.below(PAGES.len() as u64) as usize]);
             }
             r.s.set_minutes(step / 9 * 400);
-            let spots = [(500, 300), BACK, tile(0), tile(1), tile(2), tile(3), tile(4), tile(6), (500, LIGHT_Y), ITALIAN, ENGLISH, (600, 120), off_after(1), off_after(4), RESTART];
+            let spots = [(500, 300), BACK, tile(0), tile(1), tile(2), tile(3), tile(4), tile(6), tile(7), REMOVE, (500, LIGHT_Y), ITALIAN, ENGLISH, (600, 120), off_after(1), off_after(4), RESTART];
             at = match at {
                 Some(_) if rng.below(4) == 0 => None,
                 Some((x, y)) => Some(((x + rng.below(41) as i32 - 20).clamp(0, 1023), y)),

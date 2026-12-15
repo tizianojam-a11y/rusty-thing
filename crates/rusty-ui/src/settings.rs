@@ -10,6 +10,7 @@ use crate::{
     camera::{self, CameraPage},
     font::{BODY, SMALL, TITLE, lossy},
     input::{Gesture, Pointer},
+    storage::{self, StoragePage},
     strings::{Lang, Text},
     theme::Color,
     widgets::{Button, Line, Slider, Style},
@@ -36,6 +37,7 @@ pub enum Action<'a> {
     Language(Lang),
     /// Arriva a ogni passo del dito.
     Camera(Look),
+    Storage(storage::Action),
     /// Già confermato.
     Restart,
 }
@@ -57,6 +59,7 @@ pub enum Page {
     Language,
     System,
     Camera,
+    Storage,
 }
 
 /// Com'è fatta la scheda: lo dice chi la conosce.
@@ -90,7 +93,7 @@ const MENU: [Entry; 14] = [
     (Icon::Globe, Text::Language, Ok(Page::Language)),
     (Icon::Chip, Text::System, Ok(Page::System)),
     (Icon::Camera, Text::Camera, Ok(Page::Camera)),
-    (Icon::Card, Text::Storage, Err(Text::NeedsDriver)),
+    (Icon::Card, Text::Storage, Ok(Page::Storage)),
     (Icon::Clock, Text::Clock, Err(Text::ToBuild)),
     (Icon::Gamepad, Text::Controls, Err(Text::ToBuild)),
     (Icon::Speaker, Text::Sound, Err(Text::NeedsSpeaker)),
@@ -145,6 +148,7 @@ pub struct SettingsScreen {
     pub wifi: WifiScreen,
     pub bluetooth: BluetoothScreen,
     camera: CameraPage,
+    storage: StoragePage,
     back: Button,
     /// Parte da zero: la luminosità è [`MIN_BRIGHTNESS`] più questo.
     light: Slider,
@@ -185,6 +189,7 @@ impl SettingsScreen {
             wifi: WifiScreen::new(lang),
             bluetooth: BluetoothScreen::new(lang),
             camera: CameraPage::new(),
+            storage: StoragePage::new(),
             back: Button::new(BACK),
             light: Slider::new(light, 0, (100 - MIN_BRIGHTNESS) as i32),
             screen_off: 120,
@@ -228,6 +233,22 @@ impl SettingsScreen {
     /// Dove mettere l'immagine della camera, se la pagina è aperta: fuori di lì va tenuta spenta.
     pub fn preview(&self) -> Option<Rect> {
         (self.view == Page::Camera).then_some(camera::PREVIEW)
+    }
+
+    /// Che cosa c'è nella microSD.
+    pub fn set_storage(&mut self, state: storage::State) {
+        let mut dirty = Bands::NONE;
+        self.storage.set_state(state, &mut dirty);
+        match self.view {
+            Page::Storage => self.dirty.add(dirty),
+            Page::Menu if !dirty.is_empty() => self.dirty.mark(place(Page::Storage)),
+            _ => {}
+        }
+    }
+
+    /// La pagina della memoria è aperta: solo allora vale la pena di controllare se la scheda c'è.
+    pub fn shows_storage(&self) -> bool {
+        self.view == Page::Storage
     }
 
     pub fn set_info(&mut self, info: Info) {
@@ -396,6 +417,7 @@ impl SettingsScreen {
                 }
             }
             Page::Camera => return self.camera.touch(g, &mut self.dirty).map(Action::Camera),
+            Page::Storage => return self.storage.touch(g, &mut self.dirty).map(Action::Storage),
             Page::Language => {
                 for (b, lang) in self.languages.iter_mut().zip(Lang::ALL) {
                     if b.touch(g, &mut self.dirty) && lang != self.lang {
@@ -434,6 +456,7 @@ impl SettingsScreen {
             Page::Language => Text::Language,
             Page::System => Text::System,
             Page::Camera => Text::Camera,
+            Page::Storage => Text::Storage,
         };
         p.fill(Rect::new(0, 0, W, SCREEN_H as i32), Color::Screen);
         self.back.paint_icon(p, Icon::Back, Color::Text, Color::Screen);
@@ -442,6 +465,7 @@ impl SettingsScreen {
             Page::Menu => self.paint_menu(p),
             Page::Screen => self.paint_screen(p),
             Page::Camera => self.camera.paint(p, self.lang),
+            Page::Storage => self.storage.paint(p, self.lang),
             Page::Language => {
                 for (b, lang) in self.languages.iter().zip(Lang::ALL) {
                     b.paint(p, lang.name(), (lang == self.lang).then_some(Icon::Check), Style::Normal, true, Color::Screen);
@@ -487,6 +511,10 @@ impl SettingsScreen {
                 }
                 Ok(Page::Language) => self.lang.name(),
                 Ok(Page::Camera) => Text::Ready.get(self.lang),
+                Ok(Page::Storage) => {
+                    self.storage.summary(&mut line, self.lang);
+                    line.as_str()
+                }
                 Ok(_) => self.info.version,
             };
             p.label(&SMALL, value, Align::Right, shown.chars(), Color::Dim, face);

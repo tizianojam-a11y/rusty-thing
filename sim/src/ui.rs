@@ -271,6 +271,32 @@ impl Script {
     }
 }
 
+/// La pagina della memoria, con una scheda inventata che ha un volume di ogni tipo.
+fn storage_pages(s: &mut Script, out: &Path) -> Result<(), String> {
+    use rusty_fs::Format;
+    use rusty_ui::storage::{Card, Health, Label, State, Volume};
+    let volume = |name: &str, format, gb: u64, health| Some(Volume { name: Label::new(name.chars()), format, size: gb << 30, health });
+    let one = Card { size: 59 << 30, volumes: [volume("RUSTY", Format::ExFat, 59, Health::Good { free: Some(38_200 << 20) }), None, None, None], more: 0 };
+    let many = [
+        volume("FOTO ESTATE", Format::ExFat, 32, Health::Good { free: Some(4_900 << 20) }),
+        volume("BOOT", Format::Fat32, 1, Health::Good { free: Some(812 << 20) }),
+        volume("", Format::Ntfs, 20, Health::Unreadable),
+        volume("", Format::ExFat, 6, Health::Broken),
+    ];
+    s.page(settings::Page::Storage);
+    for (name, state) in [
+        ("storage-missing", State::Missing),
+        ("storage", State::In(one)),
+        ("storage-many", State::In(Card { volumes: many, ..one })),
+        ("storage-out", State::Out),
+    ] {
+        s.demo.screen.settings.set_storage(state);
+        s.step(None);
+        s.save(out, name)?;
+    }
+    Ok(())
+}
+
 /// Una riga dell'elenco, contando dall'alto.
 const fn row(i: i32) -> (i32, i32) {
     (600, 88 + 72 * i + 36)
@@ -363,6 +389,7 @@ pub fn run_headless(out: &Path) -> Result<(), String> {
     s.step(Some((900, 152)));
     s.save(out, "camera")?;
     s.step(None);
+    storage_pages(&mut s, out)?;
     s.page(settings::Page::Screen);
     for x in (340..800).rev().step_by(20) {
         s.step(Some((x, 144)));

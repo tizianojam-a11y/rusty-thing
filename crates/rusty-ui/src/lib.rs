@@ -49,6 +49,7 @@ mod orbit;
 mod paint;
 pub mod settings;
 pub mod splash;
+pub mod storage;
 pub mod strings;
 mod tear;
 pub mod theme;

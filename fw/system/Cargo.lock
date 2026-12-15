@@ -555,8 +555,6 @@ dependencies = [
 [[package]]
 name = "esp-hal"
 version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4674fd3b84d1c4bc941ce78d18961aca1121f80de7b339de87929b40541f88f"
 dependencies = [
  "bitfield",
  "bytemuck",
@@ -1220,6 +1218,10 @@ name = "rusty-camera"
 version = "0.0.1"
 
 [[package]]
+name = "rusty-fs"
+version = "0.0.1"
+
+[[package]]
 name = "rusty-gfx"
 version = "0.0.1"
 dependencies = [
@@ -1279,6 +1281,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-sd"
+version = "0.0.1"
+dependencies = [
+ "aligned",
+ "block-device-driver",
+ "embedded-hal-async",
+ "esp-hal",
+ "rusty-fs",
+ "rusty-rt",
+ "sdio",
+]
+
+[[package]]
 name = "rusty-settings"
 version = "0.0.1"
 
@@ -1293,11 +1308,13 @@ dependencies = [
  "log",
  "rusty-bsp",
  "rusty-camera",
+ "rusty-fs",
  "rusty-gfx",
  "rusty-hal",
  "rusty-hosted",
  "rusty-net",
  "rusty-rt",
+ "rusty-sd",
  "rusty-settings",
  "rusty-time",
  "rusty-ui",
@@ -1314,6 +1331,7 @@ version = "0.0.1"
 dependencies = [
  "rusty-bundle",
  "rusty-camera",
+ "rusty-fs",
  "rusty-hal",
  "rusty-time",
 ]

@@ -11,6 +11,7 @@
 
 mod camera;
 mod memory;
+mod storage;
 
 use core::{cell::Cell, mem::MaybeUninit};
 use critical_section::Mutex;
@@ -45,6 +46,7 @@ use rusty_net::{
     service::{self, Command, Credentials, Phase, Storage},
 };
 use rusty_rt::{self as rt, Stack, Task};
+use rusty_sd::Sd;
 use rusty_time::DateTime;
 use rusty_ui::{
     Buffers, Painter,
@@ -58,7 +60,7 @@ use rusty_ui::{
     theme::DARK,
     wifi::{Action, Failure, MAX_NETWORKS, Network, Status},
 };
-use static_cell::ConstStaticCell;
+use static_cell::{ConstStaticCell, StaticCell};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -73,6 +75,7 @@ const PRIO_TOUCH: u8 = 21;
 /// Da un quadro all'altro ha 12 ms per ridare un buffer al sensore, e ne usa pochi milionesimi.
 const PRIO_CAMERA: u8 = 22;
 const PRIO_NET: u8 = 10;
+const PRIO_STORE: u8 = 4;
 const PRIO_MEMORY: u8 = 3;
 const PRIO_LOG: u8 = 2;
 
@@ -84,6 +87,7 @@ static TOUCH: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static CAMERA: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
 static NET: ConstStaticCell<Stack<{ 12 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static MEMORY: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
+static STORE: ConstStaticCell<Stack<{ 12 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::new(Lang::It, 80));
@@ -234,6 +238,13 @@ fn robot(screen: Task) -> ! {
     let before = memory::current().look;
     rt::sleep(9_000_000);
     tap(236, 300);
+    // Con la prova della microSD la camera resta accesa e nessuno tocca niente: è la prova lunga.
+    if cfg!(feature = "sd-test") {
+        tap(760, 266);
+        loop {
+            rt::park();
+        }
+    }
     for turn in 0..2 {
         info!("robot: apre la camera, {turn}");
         tap(760, 266);
@@ -375,6 +386,7 @@ fn unpack(id: u64) -> Address {
 fn obey(action: settings::Action) {
     let action = match action {
         settings::Action::Brightness(b) => return memory::change(|s| s.brightness = b),
+        settings::Action::Storage(action) => return storage::obey(action),
         settings::Action::Camera(look) => return memory::change(|s| s.look = look.to_bytes()),
         settings::Action::ScreenOff(s) => return memory::change(|all| all.screen_off = s),
         // Prima si saluta la rete: il punto d'accesso non deve credere che ci siamo ancora.
@@ -430,9 +442,23 @@ fn main() -> ! {
     let helper = rt::spawn("aiuto", PRIO_SCREEN, Cpu::AppCpu, HELPER.take(), || gfx::worker(other));
     service::notify(Task::current());
     let storage = STORAGE.take();
+    let space = psram.split_off_mut(..storage::SPACE).expect("PSRAM finita");
+    let screen = Task::current();
     // Il driver del controller si crea dentro il task: le sue interruzioni sono del core che lo usa.
     rt::spawn("rete", PRIO_NET, Cpu::AppCpu, NET.take(), move || {
-        let host = SdHostController::new(p.SDHOST, Config::default()).expect("controller SDIO");
+        static HOST: StaticCell<SdHostController> = StaticCell::new();
+        let host: &'static SdHostController = HOST.init(SdHostController::new(p.SDHOST, Config::default()).expect("controller SDIO"));
+        // La microSD è sull'altro slot dello stesso controller. Si prepara qui, prima che la radio parli.
+        let card = host
+            .slot::<0>(SlotConfig::default())
+            .expect("slot 0")
+            .with_clk(p.GPIO43)
+            .with_cmd(p.GPIO44)
+            .with_data0(p.GPIO39)
+            .with_data1(p.GPIO40)
+            .with_data2(p.GPIO41)
+            .with_data3(p.GPIO42)
+            .into_async();
         let slot = host
             .slot::<1>(SlotConfig::default())
             .expect("slot 1")
@@ -443,6 +469,8 @@ fn main() -> ! {
             .with_data2(p.GPIO16)
             .with_data3(p.GPIO17)
             .into_async();
+        let card = Sd::new(card, rusty_net::turns::give_way);
+        rt::spawn("archivio", PRIO_STORE, Cpu::ProCpu, STORE.take(), move || storage::run(card, screen, space));
         service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage, memory::remember, memory::remember_gamepad)
     });
     if let Some(journal) = journal {
@@ -481,6 +509,29 @@ fn main() -> ! {
         rt::spawn("robot", PRIO_TOUCH, Cpu::AppCpu, ROBOT.take(), move || robot(screen));
     }
 
+    // Ogni 25 secondi esce dalla rete con ordine e rientra: gli ingressi non riescono tutti uguali.
+    #[cfg(feature = "speed-test")]
+    if let Some(n) = settings.network {
+        static AGAIN: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
+        rt::spawn("rientro", PRIO_LOG, Cpu::ProCpu, AGAIN.take(), move || {
+            for turn in 0u32.. {
+                while !service::view(|v| matches!(v.phase, Phase::Online { .. })) {
+                    rt::sleep(100_000);
+                }
+                info!("rientro: ingresso {turn} pronto");
+                // Un ingresso con la microSD ferma e uno con la microSD al massimo, per confrontarli.
+                #[cfg(feature = "sd-test")]
+                storage::PAUSED.store(turn % 2 == 0, core::sync::atomic::Ordering::Relaxed);
+                rt::sleep(25_000_000);
+                if let Some(known) = Credentials::new(n.name.get(), n.password.get()) {
+                    service::command(Command::Rejoin(known));
+                }
+                rt::sleep(500_000);
+            }
+            unreachable!()
+        });
+    }
+
     let (width, _) = panel.size();
     let screen = SCREEN.take();
     let left_out = screen.set_items(&SYSTEM);
@@ -500,6 +551,7 @@ fn main() -> ! {
     });
     let mut buffers = Buffers::<{ panel::BUFFERS }>::new();
     let mut seen = None;
+    let mut stored = 0;
     let mut heard = service::nearby_revision();
     let mut report = Report::default();
     let mut answered = 0;
@@ -553,6 +605,7 @@ fn main() -> ! {
             // Al buio non si disegna niente: ciò che cambia resta segnato per quando si riaccende.
             light.set(0);
             camera::want(None);
+            storage::watch(false);
             if before != Light::Off {
                 info!("schermo: spento");
             }
@@ -574,6 +627,11 @@ fn main() -> ! {
         // L'immagine della camera non passa dal compositore: va sopra alle fasce, in ogni quadro mostrato.
         let window = screen.preview();
         camera::want(window.map(|_| screen.settings.look()));
+        storage::watch(screen.shows_storage());
+        let revision = storage::revision();
+        if core::mem::replace(&mut stored, revision) != revision {
+            screen.settings.set_storage(storage::state());
+        }
         let state = camera::state();
         screen.settings.set_camera(state);
         let window = window.filter(|_| matches!(state, State::Live { .. }));

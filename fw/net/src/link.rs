@@ -13,9 +13,9 @@ use core::{
 use esp_hal::{
     Async,
     gpio::Output,
-    peripherals::GPIO,
     sdmmc::Slot,
 };
+use crate::turns::{self, calling};
 use rusty_hosted::frame::{self, Chip, Frames, MAX_FRAME};
 use rusty_rt as rt;
 use sdio::{
@@ -47,6 +47,8 @@ const CALLS: u32 = 1 << 23 | 0xFF;
 /// Quanto si dorme al massimo senza controllare, se anche la linea del chip mentisse.
 /// Un controllo costa 40 us.
 const PATIENCE: u64 = 200_000;
+/// Leggere i registri del chip dura meno di così, se il controller è libero.
+const QUEUE: u64 = 2_000;
 
 const TOKEN_MASK: u32 = 0xFFF;
 const LENGTH_MASK: u32 = 0xF_FFFF;
@@ -116,11 +118,6 @@ pub struct Traffic {
     pub slowdowns: u32,
 }
 
-/// Il chip tiene bassa la linea D1 finché il suo avviso non viene letto. Sulla nostra scheda è il GPIO15.
-fn calling() -> bool {
-    GPIO::regs().in_().read().bits() & 1 << 15 == 0
-}
-
 /// Il filo: ciò che serve per spedire. Sta a parte perché si possa rispondere a una cornice mentre
 /// la si sta ancora leggendo dal buffer.
 pub struct Wire<'d> {
@@ -142,8 +139,8 @@ pub struct Link<'d> {
     received: u32,
     /// L'ultima lettura non ha trovato né dati né avvisi: si può dormire.
     quiet: bool,
-    /// L'ultima attesa è finita per [`PATIENCE`].
-    overslept: bool,
+    /// L'ultima attesa è finita per [`PATIENCE`]: quando, e se il chip stava già chiamando.
+    overslept: Option<(u64, bool)>,
     /// Si è già riletto tutto perché la linea era bassa, e non c'era niente.
     called: bool,
 }
@@ -153,7 +150,7 @@ impl<'d> Link<'d> {
     pub fn new(slot: Slot<'d, 1, Async>, buffers: &'static mut Buffers) -> Self {
         let card = SdioCard::new_uninit(slot, Pause);
         let wire = Wire { card, chip: Chip::default(), sent: 0, free: 0, slow: false, traffic: Traffic::default() };
-        Self { wire, buffers, received: 0, quiet: false, overslept: false, called: false }
+        Self { wire, buffers, received: 0, quiet: false, overslept: None, called: false }
     }
 
     /// Riavvia il chip radio e apre il collegamento, anche dopo un guasto. `reset` alto = acceso.
@@ -230,6 +227,8 @@ impl<'d> Link<'d> {
             Poll::Ready(t) => Poll::Ready(Some(t)),
             // Un avviso cancellato insieme a uno nuovo si perde: si rilegge finché non c'è più nulla.
             Poll::Pending if !self.quiet => Poll::Ready(None),
+            // Mentre il controller serve la microSD non sente il chip: lo dice chi la sta leggendo.
+            Poll::Pending if turns::called() => Poll::Ready(None),
             // L'avviso è la linea D1 che scende, e il controller vede solo il momento in cui scende: se
             // succede mentre guarda altrove, la linea resta bassa e nessuno chiama. Quindi prima di dormire
             // la si legge, ad ascolto già acceso, come fa `sdmmc_host_io_int_wait` di ESP-IDF 5.5. Se è
@@ -239,12 +238,17 @@ impl<'d> Link<'d> {
                     self.called = true;
                     Poll::Ready(None)
                 }
-                other => other.map(|_| None),
+                Poll::Pending => {
+                    turns::rest();
+                    Poll::Pending
+                }
+                Poll::Ready(_) => Poll::Ready(None),
             },
         });
         let check = rt::now() + PATIENCE;
         let r = rt::block_on_until(either, deadline.min(check));
-        self.overslept = r.is_none() && check < deadline;
+        turns::begin();
+        self.overslept = (r.is_none() && check < deadline).then(|| (rt::now(), calling()));
         if r.is_none() && check < deadline { Some(None) } else { r }
     }
 
@@ -262,7 +266,12 @@ impl<'d> Link<'d> {
         let len = (length.wrapping_sub(self.received) & LENGTH_MASK) as usize;
         self.quiet = pending & CALLS == 0 && len == 0;
         self.called &= self.quiet;
-        if core::mem::take(&mut self.overslept) && !self.quiet {
+        // Se il chip taceva, e il motore era occupato con la microSD, i dati sono arrivati mentre si faceva la
+        // fila (7-12 ms, misurati): nessun avviso si è perso.
+        if let Some((at, calling)) = self.overslept.take()
+            && !self.quiet
+            && (calling || rt::now() - at < QUEUE)
+        {
             wire.traffic.missed += 1;
             log::warn!("chip radio: avviso perso, {} finora", wire.traffic.missed);
         }

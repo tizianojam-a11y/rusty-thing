@@ -9,6 +9,7 @@
 pub mod ip;
 pub mod link;
 pub mod service;
+pub mod turns;
 #[cfg(feature = "speed-test")]
 mod speed;
 pub mod wifi;

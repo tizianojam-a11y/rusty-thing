@@ -1,0 +1,5 @@
+id = rusty.settings.storage
+name = Memoria e SD
+name.en = Storage and SD
+version = 0.1.0
+main = system:storage

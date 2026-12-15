@@ -246,6 +246,10 @@ struct Service<'d> {
     trusted: bool,
     /// Il chip è dentro una rete.
     associated: bool,
+    /// Dall'ultimo avvio del chip si è già usciti con ordine dalla rete. Se la scheda si era spenta di
+    /// colpo, il router la crede ancora collegata, e il primo ingresso passa pochissimi dati (quasi
+    /// sempre 0 Mbit/s: docs/bench/bench.md). Uscire e rientrare rimette a posto i conti.
+    settled: bool,
     /// È stata chiesta una ricerca: parte appena il chip è libero.
     scan: bool,
     /// Quando entrare di nuovo.
@@ -282,6 +286,7 @@ pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut St
         failures: 0,
         trusted: false,
         associated: false,
+        settled: false,
         scan: false,
         retry: NEVER,
         searching: NEVER,
@@ -295,6 +300,7 @@ pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut St
     loop {
         let Err(mut e) = service.step() else { continue };
         service.down();
+        service.settled = false;
         (service.searching, service.answer, service.leaving) = (NEVER, NEVER, NEVER);
         publish(|v| (v.phase, v.scanning) = (Phase::Starting, false));
         loop {
@@ -497,6 +503,11 @@ impl Service<'_> {
                 self.associated = true;
                 // Se intanto si è chiesto di uscire, l'uscita è già stata comandata.
                 if self.leaving == NEVER && self.wanted.is_some() {
+                    if !mem::replace(&mut self.settled, true) {
+                        self.abandon()?;
+                        self.retry = 0;
+                        return Ok(());
+                    }
                     self.answer = NEVER;
                     self.address = rt::now() + ADDRESS_TIME;
                     self.ip.set_up(true);
@@ -564,6 +575,8 @@ impl Service<'_> {
             #[cfg(feature = "speed-test")]
             log::info!("velocità: pronta su {phase:?}");
             log::info!("wifi: indirizzo ricevuto");
+            #[cfg(feature = "speed-test")]
+            log::info!("wifi: per tools/netspeed.py: {:?}", self.ip.address());
             publish(|v| v.phase = phase);
         }
         Ok(())
