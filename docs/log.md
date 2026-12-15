@@ -1,5 +1,13 @@
 # Log delle sessioni
 
+## 2026-12-15 (scrivere in exFAT, sul PC)
+- `rusty-fs` scrive: file, cartelle, aggiunte in fondo, cancellare, rinominare, e la **formattazione veloce**. Nessun `unsafe`. Diecimila operazioni a caso
+  confrontate con un modello, un ispettore indipendente, `exfat-fs` come secondo lettore, e la corrente tolta dopo ogni blocco. `docs/adr/0013`.
+- `fw/sd` sa scrivere, ma **sulla scheda vera non è ancora stato provato**: la prova `sd-format-test` la cancella, e aspetta la conferma dell'utente.
+- Audit chiesto dall'utente: 173 righe `unsafe` su circa 27.000, quasi tutte sull'hardware. Debiti nuovi nel piano: il sistema non si rialza da un errore
+  (C8), e le prove sulla scheda si lanciano a mano (C9).
+- Prossimo: formattare la microSD e provarla, rileggerla su Windows, poi C8.
+
 ## 2026-12-15 (la microSD, in sola lettura)
 - Nuovo `fw/sd`: legge la microSD a 18,3 MB/s, e non contiene nessuna funzione che scriva. Pagina **Memoria e SD** con i volumi, quanto sono
   pieni e Rimuovi. Prova lunga con schermo, camera, microSD e Wi-Fi insieme: 4,2 GB senza un errore, nessun riavvio, dalla sola USB del PC.

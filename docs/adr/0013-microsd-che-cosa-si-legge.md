@@ -1,6 +1,6 @@
 # ADR 0013: microSD, che cosa si legge e che cosa no
 
-Data: 2026-12-15. Stato: deciso con l'utente ("exFAT... non è l'anello per dominarli?"). La **lettura** è fatta (`rusty-fs`, `fw/sd`); la scrittura no.
+Data: 2026-12-15. Stato: deciso con l'utente ("exFAT... non è l'anello per dominarli?"). La **lettura** è fatta (`rusty-fs`, `fw/sd`). La scrittura e la formattazione in exFAT sono fatte e provate sul PC; in FAT la scrittura no.
 
 ## Decisione
 
@@ -20,6 +20,15 @@ La **tabella delle partizioni** è un'altra cosa rispetto al formato: si leggono
 3. Nelle impostazioni c'è **Rimuovi**: chiude tutto e dice quando si può sfilare.
 4. Le prove usano immagini di schede create sul PC, e il loro contenuto si controlla con gli strumenti del PC. Sulla scheda vera
    dell'utente si comincia **in sola lettura**.
+
+## Come si scrive in exFAT
+- Ogni modifica va subito sulla scheda, e diventa vera con **una sola scrittura di un blocco**. `tests/write.rs` toglie la corrente dopo
+  ogni blocco, più di 10.000 volte: c'è tutto com'era prima o tutto com'è dopo, e ciò che c'era non si rovina nemmeno continuando a usarla.
+- Un file si prepara (`draft`, `push`) e compare solo quando si salva (`save`). Abbandonarlo non lascia niente.
+- Ciò che può restare dopo una corrente mancata: un po' di spazio occupato da nessuno, o lo stesso file sotto due nomi mentre lo si sposta. Il segno "si
+  sta scrivendo" resta acceso, e il PC propone di controllare la scheda. Lo spegne `sync`.
+- Non si fa: spostare una cartella dentro un'altra, scrivere su schede aperte dalla copia dell'avvio, toccare file protetti.
+- La formattazione è veloce: scrive solo le tabelle. Prima toglie l'avvio vecchio e per ultimo scrive quello nuovo: a metà la scheda risulta da formattare.
 
 ## Conseguenza
 `rusty-fs` sta fra i crate portabili: gira e si prova sul PC, e vede la scheda solo come blocchi da 512 byte.

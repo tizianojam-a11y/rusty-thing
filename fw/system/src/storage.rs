@@ -1,15 +1,15 @@
-//! Il task della microSD: riconosce la scheda e racconta che cosa c'è. Non ci scrive.
+//! Il task della microSD: riconosce la scheda e racconta che cosa c'è. Ci scrive solo nella prova `sd-format-test`.
 
 use core::{cell::Cell, sync::atomic::{AtomicBool, AtomicU32, Ordering}};
 use critical_section::Mutex;
 use log::{info, warn};
-use rusty_fs::{BLOCK, Disk, Fault, Format, Volume, identify, parts};
+use rusty_fs::{BLOCK, Blank, Disk, Fault, Format, Stamp, Time, Trouble, Volume, identify, parts, renew};
 use rusty_rt as rt;
 use rusty_sd::Sd;
 use rusty_ui::storage::{self, Action, Card, Health, Label, SHOWN, State};
 
 /// Memoria per i conti: più è grande, meno richieste servono. Sta in PSRAM.
-pub const SPACE: usize = if cfg!(feature = "sd-test") { 1 << 20 } else { 64 * 1024 };
+pub const SPACE: usize = if cfg!(any(feature = "sd-test", feature = "sd-format-test")) { 1 << 20 } else { 64 * 1024 };
 
 /// La prova di velocità si ferma finché è vero.
 #[cfg_attr(not(feature = "speed-test"), allow(dead_code))]
@@ -80,6 +80,12 @@ pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8]) -> ! {
     critical_section::with(|cs| TASK.borrow(cs).set(Some(rt::Task::current())));
     if cfg!(feature = "sd-test") {
         measure(&mut card, screen, space);
+    }
+    if cfg!(feature = "sd-format-test") {
+        match renewed(&mut card, space) {
+            Ok(()) => info!("microSD: prova finita bene"),
+            Err(e) => warn!("microSD: prova finita male, {e:?}"),
+        }
     }
     // Una volta all'avvio, perché la scheda sia già pronta per chi la usa.
     let mut inside = look(&mut card, screen, space);
@@ -160,6 +166,96 @@ fn survey(card: &mut Sd, space: &mut [u8]) -> Option<Card> {
         *to = Some(volume);
     }
     Some(found)
+}
+
+/// Cancella la scheda, la rifà in exFAT e ci scrive: un file grande, molti piccoli, uno allungato a pezzetti.
+fn renewed(card: &mut Sd, space: &mut [u8]) -> Result<(), Fault<rusty_sd::Fault>> {
+    const NOW: Stamp = Stamp { time: Time { year: 2026, month: 12, day: 15, hour: 12, minute: 0, second: 0 }, zone: None };
+    const BIG: u64 = 64;
+    // Diversi in ogni mega, e uguali se li si rifà: così si controllano senza tenerli.
+    let fill = |to: &mut [u8], seed: u32| {
+        let mut x = seed.wrapping_mul(0x9E37_79B9) | 1;
+        for w in to.as_chunks_mut::<4>().0 {
+            (x ^= x << 13, x ^= x >> 17, x ^= x << 5);
+            *w = x.to_le_bytes();
+        }
+    };
+    rt::sleep(3_000_000);
+    card.open()?;
+    let t = rt::now();
+    let want = Blank { label: "RUSTY", serial: t as u32, cluster: 0 };
+    let part = renew(card, want, space).map_err(|e| match e {
+        Trouble::Disk(e) => Fault::Disk(e),
+        Trouble::Size => Fault::Refused,
+    })?;
+    info!("microSD: formattata in {} ms", (rt::now() - t) / 1000);
+
+    let mut v = Volume::open(&mut *card, part)?;
+    let root = v.root();
+    let mut file = v.draft(BIG << 20)?;
+    let (mut spent, mut longest) = (0, 0);
+    for i in 0..BIG {
+        fill(space, i as u32);
+        let t = rt::now();
+        v.push(&mut file, space)?;
+        let took = rt::now() - t;
+        (spent, longest) = (spent + took, longest.max(took));
+    }
+    v.save(file, &root, "grande.bin", NOW)?;
+    info!("microSD: scritti {BIG} MB a {} KB/s, un MB al massimo in {longest} us", BIG * 1_024_000_000 / spent);
+
+    let t = rt::now();
+    v.make_dir(&root, "tanti", NOW)?;
+    let many = v.find(root, "tanti")?.dir().ok_or(Fault::Broken)?;
+    let mut name = *b"file 000.txt";
+    for i in 0..200 {
+        for (to, d) in name[5..8].iter_mut().zip([i / 100, i / 10 % 10, i % 10]) {
+            *to = b'0' + d as u8;
+        }
+        v.put(&many, core::str::from_utf8(&name).unwrap_or_default(), &name, NOW)?;
+    }
+    info!("microSD: 200 file piccoli in {} ms", (rt::now() - t) / 1000);
+    let t = rt::now();
+    for _ in 0..100 {
+        v.append(&root, "diario è lungo.txt", b"una riga di diario, scritta dalla rusty thing\r\n", NOW)?;
+    }
+    info!("microSD: 100 righe aggiunte in {} ms", (rt::now() - t) / 1000);
+    v.remove(&many, "file 007.txt")?;
+    v.rename(&many, "file 008.txt", &root, "spostato.txt")?;
+    v.sync()?;
+
+    // Si riapre da capo: conta ciò che c'è sulla scheda, non ciò che ci si ricorda.
+    let mut v = Volume::open(v.into_disk(), part)?;
+    let root = v.root();
+    let mut file = v.find(root, "GRANDE.BIN")?.file().ok_or(Fault::Broken)?;
+    let mut wrong = 0;
+    let mut spent = 0;
+    let mut piece = [0; 4096];
+    for i in 0..BIG {
+        let t = rt::now();
+        v.read(&mut file, i << 20, space)?;
+        spent += rt::now() - t;
+        let mut x = (i as u32).wrapping_mul(0x9E37_79B9) | 1;
+        for part in space.chunks(piece.len()) {
+            for w in piece.as_chunks_mut::<4>().0 {
+                (x ^= x << 13, x ^= x >> 17, x ^= x << 5);
+                *w = x.to_le_bytes();
+            }
+            wrong += (piece != *part) as u32;
+        }
+    }
+    info!("microSD: riletti {BIG} MB a {} KB/s, pezzi diversi {wrong}", BIG * 1_024_000_000 / spent);
+    let many = v.find(root, "tanti")?.dir().ok_or(Fault::Broken)?;
+    let (mut dir, mut count) = (many, 0);
+    while let Some(e) = v.next(&mut dir)? {
+        let mut f = e.file().ok_or(Fault::Broken)?;
+        let n = v.read(&mut f, 0, &mut piece)?;
+        wrong += !piece[..n].iter().map(|&b| b as char).eq(e.name.chars()) as u32;
+        count += 1;
+    }
+    let diary = v.find(root, "diario è lungo.txt")?.file().ok_or(Fault::Broken)?.size();
+    info!("microSD: file piccoli {count} su 198, diario {diary} byte, sbagliati {wrong}, ripetizioni {}", v.into_disk().recovered());
+    if wrong > 0 || count != 198 { Err(Fault::Broken) } else { Ok(()) }
 }
 
 /// Legge i primi 16 MB a pezzi di varie misure, e controlla che tornino sempre uguali.

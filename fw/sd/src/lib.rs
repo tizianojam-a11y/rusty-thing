@@ -1,9 +1,7 @@
-//! La microSD: 4 linee a 40 MHz, lette dal DMA dritto nella memoria di chi chiede, anche in PSRAM.
+//! La microSD: 4 linee a 40 MHz, col DMA dritto nella memoria di chi chiede, anche in PSRAM.
 //!
-//! Per ora **solo lettura**: qui dentro non c'è modo di scrivere su una scheda.
-//!
-//! Il controller è lo stesso del chip radio, che sta sull'altro slot: ogni lettura lo tiene occupato, e
-//! intanto la radio aspetta. Perciò le letture lunghe si fanno a pezzi, e fra uno e l'altro si dà la
+//! Il controller è lo stesso del chip radio, che sta sull'altro slot: ogni richiesta lo tiene occupato, e
+//! intanto la radio aspetta. Perciò quelle lunghe si fanno a pezzi, e fra uno e l'altro si dà la
 //! precedenza a chi sta sull'altro slot.
 
 #![no_std]
@@ -11,7 +9,7 @@
 use aligned::{A4, Aligned};
 use block_device_driver::BlockDevice as _;
 use esp_hal::{Async, sdmmc::Slot};
-use rusty_fs::{BLOCK, Disk};
+use rusty_fs::{BLOCK, Disk, DiskMut};
 use rusty_rt as rt;
 use sdio::{BlockDevice, MmcError, sd};
 
@@ -33,6 +31,12 @@ impl embedded_hal_async::delay::DelayNs for Pause {
     async fn delay_ns(&mut self, ns: u32) {
         rt::sleep((ns as u64).div_ceil(1000));
     }
+}
+
+/// Ciò che si chiede alla scheda. Anche una scrittura si può ripetere: mette le stesse cose nello stesso posto.
+enum What<'a> {
+    Read(&'a mut [Blocks]),
+    Write(&'a [Blocks]),
 }
 
 pub struct Sd {
@@ -73,8 +77,8 @@ impl Sd {
     /// Una richiesta, e se va male una seconda dopo aver riconosciuto la scheda da capo: un disturbo sul
     /// filo la lascia in uno stato da cui non esce da sola. Mai con una scheda diversa: i suoi blocchi
     /// non sono quelli chiesti.
-    fn insist(&mut self, at: u64, to: &mut [Blocks]) -> Result<(), Fault> {
-        let Err(e) = self.ask(at, to) else { return Ok(()) };
+    fn insist(&mut self, at: u64, mut what: What) -> Result<(), Fault> {
+        let Err(e) = self.ask(at, &mut what) else { return Ok(()) };
         let (who, blocks) = (self.who(), self.blocks);
         self.open()?;
         if (self.who(), self.blocks) != (who, blocks) {
@@ -82,7 +86,13 @@ impl Sd {
             return Err(e);
         }
         self.recovered += 1;
-        self.ask(at, to)
+        self.ask(at, &mut what)
+    }
+
+    /// Se `len` byte da `at` sono blocchi interi e stanno sulla scheda.
+    fn check(&self, at: u64, len: usize) -> Result<(), Fault> {
+        let end = at.checked_add((len / BLOCK) as u64);
+        if len.is_multiple_of(BLOCK) && end.is_some_and(|end| end <= self.blocks) { Ok(()) } else { Err(MmcError::BlockSize) }
     }
 
     /// Quante volte si è dovuta riconoscere da capo.
@@ -93,7 +103,7 @@ impl Sd {
     /// Se la scheda di prima è ancora lì. Costa la lettura di un blocco.
     pub fn is_there(&mut self) -> bool {
         let mut one = Aligned([0; BLOCK]);
-        self.ask(0, core::slice::from_mut(&mut one)).is_ok()
+        self.ask(0, &mut What::Read(core::slice::from_mut(&mut one))).is_ok()
     }
 
     /// Frequenza del filo, in Hz.
@@ -101,9 +111,13 @@ impl Sd {
         self.card.freq()
     }
 
-    fn ask(&mut self, at: u64, to: &mut [Blocks]) -> Result<(), Fault> {
+    fn ask(&mut self, at: u64, what: &mut What) -> Result<(), Fault> {
         let t = rt::now();
-        let r = patient(self.card.read(at as u32, to));
+        let r = match what {
+            What::Read(to) => patient(self.card.read(at as u32, to)),
+            // Torna quando la scheda ha finito di scrivere, non quando ha ricevuto.
+            What::Write(from) => patient(self.card.write(at as u32, from)),
+        };
         self.slice = if (self.give_way)(rt::now() - t) { LONG_SLICE } else { SLICE };
         r
     }
@@ -121,10 +135,7 @@ impl Disk for Sd {
     }
 
     fn read(&mut self, at: u64, to: &mut [u8]) -> Result<(), Fault> {
-        let count = to.len() / BLOCK;
-        if !to.len().is_multiple_of(BLOCK) || at.checked_add(count as u64).is_none_or(|end| end > self.blocks) {
-            return Err(MmcError::BlockSize);
-        }
+        self.check(at, to.len())?;
         // SAFETY: `Aligned<A4, [u8; 512]>` sono gli stessi 512 byte con un allineamento di 4, e ogni
         // contenuto va bene. `align_to_mut` divide da sé ciò che non è allineato.
         let (head, whole, _) = unsafe { to.align_to_mut::<Blocks>() };
@@ -132,7 +143,7 @@ impl Disk for Sd {
             let (mut at, mut rest) = (at, whole);
             while !rest.is_empty() {
                 let (piece, more) = rest.split_at_mut(self.slice.min(rest.len()));
-                self.insist(at, piece)?;
+                self.insist(at, What::Read(piece))?;
                 (at, rest) = (at + piece.len() as u64, more);
             }
             return Ok(());
@@ -140,8 +151,31 @@ impl Disk for Sd {
         // Memoria non allineata a 4 byte: un blocco per volta, passando da qui.
         let mut one = Aligned([0; BLOCK]);
         for (i, to) in to.chunks_exact_mut(BLOCK).enumerate() {
-            self.insist(at + i as u64, core::slice::from_mut(&mut one))?;
+            self.insist(at + i as u64, What::Read(core::slice::from_mut(&mut one)))?;
             to.copy_from_slice(&one[..]);
+        }
+        Ok(())
+    }
+}
+
+impl DiskMut for Sd {
+    fn write(&mut self, at: u64, from: &[u8]) -> Result<(), Fault> {
+        self.check(at, from.len())?;
+        // SAFETY: come in `read`.
+        let (head, whole, _) = unsafe { from.align_to::<Blocks>() };
+        if head.is_empty() {
+            let (mut at, mut rest) = (at, whole);
+            while !rest.is_empty() {
+                let (piece, more) = rest.split_at(self.slice.min(rest.len()));
+                self.insist(at, What::Write(piece))?;
+                (at, rest) = (at + piece.len() as u64, more);
+            }
+            return Ok(());
+        }
+        let mut one = Aligned([0; BLOCK]);
+        for (i, from) in from.chunks_exact(BLOCK).enumerate() {
+            one.copy_from_slice(from);
+            self.insist(at + i as u64, What::Write(core::slice::from_ref(&one)))?;
         }
         Ok(())
     }

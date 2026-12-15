@@ -1,7 +1,7 @@
 //! Le cartelle: exFAT e FAT le scrivono in due modi diversi, qui diventano uguali.
 
 use crate::{
-    Disk, Fault, Format,
+    BLOCK, Disk, Fault, Format,
     boot::Layout,
     u16_at, u32_at, u64_at,
     volume::{File, Stream, Volume},
@@ -13,8 +13,8 @@ type Got<D, T> = Result<T, Fault<<D as Disk>::Error>>;
 /// Un nome, come sta sulla scheda: UTF-16, al massimo 255 unità.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Name {
-    units: [u16; 255],
-    len: u8,
+    pub(crate) units: [u16; 255],
+    pub(crate) len: u8,
 }
 
 impl Name {
@@ -80,6 +80,13 @@ impl Time {
         let part = |at: u32, bits: u32| (v >> at & ((1 << bits) - 1)) as u8;
         Self { year: 1980 + part(25, 7) as u16, month: part(21, 4), day: part(16, 5), hour: part(11, 5), minute: part(5, 6), second: part(0, 5) * 2 }
     }
+
+    /// Il contrario. Prima del 1980 e dopo il 2107 non si può scrivere: si usa l'estremo.
+    pub(crate) fn pack(&self) -> u32 {
+        let part = |v: u8, low: u8, high: u8, at: u32| (v.clamp(low, high) as u32) << at;
+        let year = self.year.clamp(1980, 2107) as u32 - 1980;
+        year << 25 | part(self.month, 1, 12, 21) | part(self.day, 1, 31, 16) | part(self.hour, 0, 23, 11) | part(self.minute, 0, 59, 5) | part(self.second / 2, 0, 29, 0)
+    }
 }
 
 /// Un file o una cartella.
@@ -91,6 +98,7 @@ pub struct Entry {
     pub hidden: bool,
     folder: bool,
     file: File,
+    spot: Option<Spot>,
 }
 
 impl Entry {
@@ -107,16 +115,40 @@ impl Entry {
     }
 
     pub fn dir(&self) -> Option<Dir> {
-        self.folder.then_some(Dir { stream: self.file.stream, at: 0, broken: 0 })
+        self.folder.then_some(Dir { stream: self.file.stream, at: 0, broken: 0, spot: self.spot })
     }
 }
 
 /// Una cartella che si sta leggendo.
 #[derive(Clone, Copy, Debug)]
 pub struct Dir {
-    stream: Stream,
+    pub(crate) stream: Stream,
     at: u64,
     broken: u32,
+    /// Dov'è scritta la cartella stessa: serve se cresce. `None` per la principale, che non è scritta da nessuna parte.
+    pub(crate) spot: Option<Spot>,
+}
+
+/// Righe in un blocco.
+const ROWS: usize = BLOCK / 32;
+/// Le righe di un file: la testa, dov'è, e fino a 17 pezzi di nome.
+pub(crate) const SET: usize = 19;
+
+/// Dove sta sulla scheda un gruppo di righe: al massimo tre blocchi, non per forza vicini.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Spot {
+    pub blocks: [u64; 3],
+    /// Quale riga del primo blocco.
+    pub row: u8,
+    pub rows: u8,
+}
+
+impl Spot {
+    /// Il blocco e il byte della riga `i`.
+    pub fn of(&self, i: usize) -> (u64, usize) {
+        let i = self.row as usize + i;
+        (self.blocks[(i / ROWS).min(2)], i % ROWS * 32)
+    }
 }
 
 impl Dir {
@@ -124,7 +156,7 @@ impl Dir {
         let size = if map.format == Format::ExFat { EXFAT_MOST } else { FAT_MOST };
         let mut stream = Stream::new(map.root, false, size);
         stream.fixed = map.fixed_root;
-        Self { stream, at: 0, broken: 0 }
+        Self { stream, at: 0, broken: 0, spot: None }
     }
 
     /// Le voci saltate finora perché non tornavano: chi mostra la cartella lo deve dire.
@@ -134,30 +166,32 @@ impl Dir {
 }
 
 /// Le cartelle più grandi ammesse. Sono anche ciò che ferma un giro in tondo su una scheda rovinata.
-const EXFAT_MOST: u64 = 256 << 20;
+pub(crate) const EXFAT_MOST: u64 = 256 << 20;
 const FAT_MOST: u64 = 65_536 * 32;
 
-const FOLDER: u16 = 1 << 4;
+pub(crate) const FOLDER: u16 = 1 << 4;
 const HIDDEN: u16 = 1 << 1 | 1 << 2;
 
 pub(crate) fn next<D: Disk>(v: &mut Volume<D>, dir: &mut Dir) -> Got<D, Option<Entry>> {
     if v.map.format == Format::ExFat { next_exfat(v, dir) } else { next_fat(v, dir) }
 }
 
-fn step<D: Disk>(v: &mut Volume<D>, dir: &mut Dir) -> Got<D, Option<[u8; 32]>> {
+/// La riga seguente, e il blocco in cui sta.
+fn step<D: Disk>(v: &mut Volume<D>, dir: &mut Dir) -> Got<D, Option<(u64, [u8; 32])>> {
     let raw = v.raw(&mut dir.stream, dir.at)?;
     dir.at += 32;
     // Zero vuol dire che da qui in poi non c'è mai stato niente.
-    Ok(raw.filter(|r| r[0] != 0))
+    Ok(raw.filter(|(_, r)| r[0] != 0))
 }
 
 fn next_exfat<D: Disk>(v: &mut Volume<D>, dir: &mut Dir) -> Got<D, Option<Entry>> {
-    while let Some(head) = step(v, dir)? {
+    while let Some((block, head)) = step(v, dir)? {
         if head[0] != 0x85 {
             continue;
         }
         let back = dir.at;
-        match whole(v, dir, &head)? {
+        let spot = Spot { blocks: [block; 3], row: ((back / 32 - 1) % ROWS as u64) as u8, rows: head[1].saturating_add(1) };
+        match whole(v, dir, &head, spot)? {
             Some(entry) => return Ok(Some(entry)),
             None => {
                 // Si riprende subito dopo: la voce seguente può essere sana.
@@ -171,17 +205,17 @@ fn next_exfat<D: Disk>(v: &mut Volume<D>, dir: &mut Dir) -> Got<D, Option<Entry>
 }
 
 /// Un gruppo di voci exFAT che parlano dello stesso file. `None` se qualcosa non torna.
-fn whole<D: Disk>(v: &mut Volume<D>, dir: &mut Dir, head: &[u8; 32]) -> Got<D, Option<Entry>> {
+fn whole<D: Disk>(v: &mut Volume<D>, dir: &mut Dir, head: &[u8; 32], mut spot: Spot) -> Got<D, Option<Entry>> {
     let more = head[1];
     if !(2..=18).contains(&more) {
         return Ok(None);
     }
-    let add = |sum: u16, bytes: &[u8]| bytes.iter().fold(sum, |s, &b| s.rotate_right(1).wrapping_add(b as u16));
     // La somma non conta sé stessa.
     let mut sum = add(add(0, &head[..2]), &head[4..]);
     let (mut name, mut length, mut stream, mut valid) = (Name::EMPTY, 0, None, 0);
     for i in 0..more {
-        let Some(r) = step(v, dir)? else { return Ok(None) };
+        let Some((block, r)) = step(v, dir)? else { return Ok(None) };
+        spot.blocks[(spot.row as usize + 1 + i as usize) / ROWS..].fill(block);
         sum = add(sum, &r);
         match (i, r[0]) {
             (0, 0xC0) => {
@@ -208,7 +242,12 @@ fn whole<D: Disk>(v: &mut Volume<D>, dir: &mut Dir, head: &[u8; 32]) -> Got<D, O
         return Ok(None);
     }
     let changed = Time::unpack(u32_at(head, 12));
-    Ok(Some(Entry { name, changed, hidden: attributes & HIDDEN != 0, folder, file: File { stream, valid } }))
+    Ok(Some(Entry { name, changed, hidden: attributes & HIDDEN != 0, folder, file: File { stream, valid }, spot: Some(spot) }))
+}
+
+/// La somma di controllo di exFAT, un pezzo alla volta.
+pub(crate) fn add(sum: u16, bytes: &[u8]) -> u16 {
+    bytes.iter().fold(sum, |s, &b| s.rotate_right(1).wrapping_add(b as u16))
 }
 
 /// Se ciò che una voce dice di occupare può esistere.
@@ -224,7 +263,7 @@ fn fits<D: Disk>(v: &Volume<D>, s: &Stream) -> bool {
 fn next_fat<D: Disk>(v: &mut Volume<D>, dir: &mut Dir) -> Got<D, Option<Entry>> {
     // Il nome lungo arriva prima, a pezzi da 13 e dall'ultimo al primo.
     let mut long = Long::NONE;
-    while let Some(r) = step(v, dir)? {
+    while let Some((_, r)) = step(v, dir)? {
         let attributes = r[11] as u16;
         if r[0] == 0xE5 {
             long = Long::NONE;
@@ -246,7 +285,7 @@ fn next_fat<D: Disk>(v: &mut Volume<D>, dir: &mut Dir) -> Got<D, Option<Entry>> 
             }
             let name = long.finish(&r).unwrap_or_else(|| short(&r));
             let changed = Time::unpack(u32_at(&r, 22));
-            return Ok(Some(Entry { name, changed, hidden: attributes & HIDDEN != 0, folder, file: File { stream, valid: size } }));
+            return Ok(Some(Entry { name, changed, hidden: attributes & HIDDEN != 0, folder, file: File { stream, valid: size }, spot: None }));
         }
     }
     dir.at = u64::MAX - 32;
@@ -315,12 +354,20 @@ fn short(r: &[u8; 32]) -> Name {
     name
 }
 
-/// Ciò che la cartella principale dice del volume: l'etichetta, e per exFAT la mappa dei cluster occupati.
-pub(crate) fn about<D: Disk>(v: &mut Volume<D>) -> Got<D, (Name, Option<Stream>)> {
+/// Ciò che la cartella principale dice del volume. Le due tabelle ci sono solo su exFAT.
+pub(crate) struct About {
+    pub label: Name,
+    /// Quali cluster sono occupati.
+    pub bitmap: Option<Stream>,
+    /// Come si passa alle maiuscole.
+    pub upcase: Option<Stream>,
+}
+
+pub(crate) fn about<D: Disk>(v: &mut Volume<D>) -> Got<D, About> {
     let mut dir = v.root();
-    let (mut label, mut bitmap) = (Name::EMPTY, None);
+    let (mut label, mut bitmap, mut upcase) = (Name::EMPTY, None, None);
     let exfat = v.map.format == Format::ExFat;
-    while let Some(r) = step(v, &mut dir)? {
+    while let Some((_, r)) = step(v, &mut dir)? {
         match (exfat, r[0]) {
             (true, 0x83) => {
                 for i in 0..r[1].min(11) as usize {
@@ -334,6 +381,10 @@ pub(crate) fn about<D: Disk>(v: &mut Volume<D>) -> Got<D, (Name, Option<Stream>)
                 }
                 bitmap = Some(s);
             }
+            (true, 0x82) if upcase.is_none() => {
+                let s = Stream::new(u32_at(&r, 20), false, u64_at(&r, 24));
+                upcase = Some(s).filter(|s| fits(v, s) && (1..=0x2_0000).contains(&s.size));
+            }
             // L'etichetta: otto più tre, ma senza punto.
             (false, 0xE5) => {}
             (false, _) if r[11] & 0x3F == 8 => {
@@ -344,9 +395,9 @@ pub(crate) fn about<D: Disk>(v: &mut Volume<D>) -> Got<D, (Name, Option<Stream>)
             _ => {}
         }
         // Su exFAT stanno prima dei file: non serve leggere una cartella da migliaia di voci.
-        if bitmap.is_some() && !label.is_empty() || exfat && r[0] == 0x85 && bitmap.is_some() {
+        if bitmap.is_some() && !label.is_empty() && upcase.is_some() || exfat && r[0] == 0x85 && bitmap.is_some() {
             break;
         }
     }
-    Ok((label, bitmap))
+    Ok(About { label, bitmap, upcase })
 }

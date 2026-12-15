@@ -16,6 +16,8 @@ touch-test = []
 camera-test = []
 # Legge la microSD senza sosta, a pezzi di varie misure, e ne dice la velocità. Sola lettura.
 sd-test = []
+# **Cancella la microSD inserita**: la formatta, ci scrive dei file e li rilegge. Va una volta sola per accensione.
+sd-format-test = []
 # Due task si svegliano di continuo, uno per core, e dicono chi fa tardare le interruzioni.
 latency-test = ["rusty-rt/latency"]
 # Scrive nel log ogni pacchetto scambiato col dispositivo Bluetooth.

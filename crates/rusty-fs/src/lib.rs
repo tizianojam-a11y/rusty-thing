@@ -15,13 +15,18 @@
 
 mod boot;
 mod dir;
+mod format;
+mod space;
 mod table;
 mod volume;
+mod write;
 
 pub use boot::{Format, identify};
 pub use dir::{Dir, Entry, Name, Time};
+pub use format::{Blank, Trouble, format, renew};
 pub use table::{Part, Parts, parts};
 pub use volume::{File, Volume};
+pub use write::{Draft, Stamp};
 
 pub const BLOCK: usize = 512;
 
@@ -34,6 +39,20 @@ pub trait Disk {
 
     /// Legge da `at` tanti blocchi quanti ne stanno in `to`, che ne contiene un numero intero.
     fn read(&mut self, at: u64, to: &mut [u8]) -> Result<(), Self::Error>;
+}
+
+/// Una scheda su cui si può anche scrivere. Chi la implementa lo decide: senza, il compilatore non lascia
+/// passare nessuna scrittura.
+pub trait DiskMut: Disk {
+    /// Scrive da `at` i blocchi di `from`, un numero intero. Al ritorno sono sulla scheda: la sicurezza di chi
+    /// toglie la corrente dipende dall'ordine delle scritture.
+    fn write(&mut self, at: u64, from: &[u8]) -> Result<(), Self::Error>;
+}
+
+impl<D: DiskMut> DiskMut for &mut D {
+    fn write(&mut self, at: u64, from: &[u8]) -> Result<(), D::Error> {
+        (**self).write(at, from)
+    }
 }
 
 impl<D: Disk> Disk for &mut D {
@@ -57,6 +76,16 @@ pub enum Fault<E> {
     /// Un formato che non si legge.
     Unknown(Format),
     NotFound,
+    /// Qui si legge soltanto: non è exFAT, o la scheda non è abbastanza sana per scriverci.
+    ReadOnly,
+    /// Non c'è più posto.
+    Full,
+    /// C'è già qualcosa con questo nome.
+    Exists,
+    /// Un nome che Windows non accetterebbe.
+    BadName,
+    /// Non si fa: una cartella piena da cancellare, un file protetto, una cartella spostata in un'altra.
+    Refused,
 }
 
 impl<E> From<E> for Fault<E> {
