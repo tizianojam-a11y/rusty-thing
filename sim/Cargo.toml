@@ -2,8 +2,10 @@
 name = "rusty-sim"
 version = "0.0.1"
 edition = "2024"
-description = "Simulatore su PC: esegue la PPU sull'host e scrive frame PNG. Prossimo passo: finestra SDL."
+description = "Simulatore su PC: finestra 1024x600 al posto del pannello, mouse al posto del touch, stessa PPU della scheda."
 
 [dependencies]
 rusty-ppu = { path = "../crates/rusty-ppu", features = ["std"] }
+rusty-hal = { path = "../crates/rusty-hal" }
+minifb = { version = "0.29", default-features = false }
 png = "0.17"

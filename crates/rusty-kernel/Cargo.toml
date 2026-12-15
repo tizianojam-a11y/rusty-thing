@@ -1,0 +1,11 @@
+[package]
+name = "rusty-kernel"
+version = "0.0.1"
+edition = "2024"
+description = "Il kernel di Rusty-thing: executor async a priorità, canali tipizzati, coda dei timer. no_std, nessuna allocazione."
+
+[dependencies]
+critical-section = "1.2"
+
+[dev-dependencies]
+critical-section = { version = "1.2", features = ["std"] }

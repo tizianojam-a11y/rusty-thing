@@ -1,8 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/rusty-ppu", "sim"]
+members = ["crates/rusty-hal", "crates/rusty-kernel", "crates/rusty-ppu", "sim"]
 exclude = ["fw/hello"]
-default-members = ["crates/rusty-ppu", "sim"]
 
 [profile.release]
 debug = true

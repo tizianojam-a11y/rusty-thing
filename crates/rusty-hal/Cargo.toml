@@ -1,0 +1,7 @@
+[package]
+name = "rusty-hal"
+version = "0.0.1"
+edition = "2024"
+description = "HAL di Rusty-thing: i tratti (Display, Touch, ...) che motori e servizi usano. Il simulatore e la scheda li implementano."
+
+[dependencies]

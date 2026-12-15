@@ -22,7 +22,7 @@ Da annotare in docs/log.md: chip revision, dimensione flash (attesa 16 MB), PSRA
     .\tools\dump.ps1
     .\tools\partitions.ps1
 
-factory.bin è il backup per tornare indietro: `esptool --chip esp32p4 write_flash 0 factory\factory.bin`.
+factory.bin è il backup per tornare indietro: `python -m esptool --chip esp32p4 write-flash 0 factory\factory.bin`.
 
 ## 4. Fotografare il firmware di fabbrica
 Accendi, prova touch, SD, Ethernet, speaker se collegato. Foto di ogni schermata in docs/factory-photos/.
