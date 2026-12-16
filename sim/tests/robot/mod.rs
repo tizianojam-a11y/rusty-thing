@@ -38,6 +38,10 @@ pub struct Stage {
     pub handed: Option<(String, Vec<u8>)>,
 }
 
+fn filming() -> Option<std::ffi::OsString> {
+    std::env::var_os("FILM")
+}
+
 #[derive(Clone)]
 pub struct Robot(pub Arc<Mutex<Stage>>);
 
@@ -99,6 +103,7 @@ impl Robot {
         assert!(STAGE.set(robot.clone()).is_ok());
         let board = Box::new(robot.clone());
         let app = thread::spawn(move || pc::run(main, english, board));
+        robot.film();
         while !robot.0.lock().unwrap().ready {
             assert!(!app.is_finished(), "la preparazione non è riuscita");
             thread::sleep(Duration::from_millis(20));
@@ -108,10 +113,52 @@ impl Robot {
         (robot, app)
     }
 
+    /// Con `FILM=cartella` gira un video di ciò che si vede, con un tondo dov'è il dito: trenta quadri al secondo, a `ffmpeg`.
+    fn film(&self) {
+        let Some(dir) = filming() else { return };
+        let name = std::env::current_exe().unwrap().file_stem().unwrap().to_string_lossy().split('-').next().unwrap().to_owned();
+        let mut tape = std::process::Command::new("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb565le", "-s", "1024x600", "-r", "30", "-i", "-", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p"])
+            .arg(PathBuf::from(dir).join(name + ".mp4"))
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("serve ffmpeg");
+        let (robot, mut to) = (self.clone(), tape.stdin.take().unwrap());
+        thread::spawn(move || {
+            let mut next = Instant::now();
+            let mut last = (0, 0, 0);
+            loop {
+                let (mut frame, finger, ready) = {
+                    let s = robot.0.lock().unwrap();
+                    (s.frame.clone(), s.finger, s.ready)
+                };
+                // Il tondo resta un attimo: un tocco dura due quadri.
+                last = finger.map_or((last.0, last.1, last.2 - 1), |(x, y)| (x, y, 5));
+                if last.2 > 0 {
+                    for (dx, dy) in (-18..=18).flat_map(|dy| (-18..=18).map(move |dx| (dx, dy))).filter(|(x, y)| x * x + y * y <= 324) {
+                        let (x, y) = (last.0 + dx, last.1 + dy);
+                        if (0..1024).contains(&x) && (0..600).contains(&y) {
+                            let p = &mut frame[(y * 1024 + x) as usize];
+                            *p = if dx * dx + dy * dy > 225 { 0xFFFF } else { (*p >> 1 & 0x7BEF) + 0x7BEF };
+                        }
+                    }
+                }
+                let bytes: Vec<u8> = frame.iter().flat_map(|p| p.to_le_bytes()).collect();
+                if ready && std::io::Write::write_all(&mut to, &bytes).is_err() {
+                    return;
+                }
+                next += Duration::from_micros(33_333);
+                thread::sleep(next.saturating_duration_since(Instant::now()));
+            }
+        });
+    }
+
     /// Aspetta che lo schermo stia fermo.
     pub fn still(&self) {
         let start = Instant::now();
-        while self.0.lock().unwrap().shown.elapsed() < Duration::from_millis(400) {
+        // Chi guarda un video ha bisogno di vedere che cosa è successo.
+        let calm = if filming().is_some() { 750 } else { 400 };
+        while self.0.lock().unwrap().shown.elapsed() < Duration::from_millis(calm) {
             assert!(start.elapsed() < Duration::from_secs(20), "lo schermo non si ferma mai");
             thread::sleep(Duration::from_millis(20));
         }
@@ -180,6 +227,9 @@ impl Robot {
 
     /// Nessun quadro in due secondi e mezzo, anche se l'app guarda la scheda.
     pub fn assert_idle(&self, what: &str) {
+        if filming().is_some() {
+            return;
+        }
         let frames = || self.0.lock().unwrap().frames;
         let before = frames();
         thread::sleep(Duration::from_millis(2500));
