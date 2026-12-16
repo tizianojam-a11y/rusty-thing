@@ -1,5 +1,5 @@
 id = rusty.sandbox
 name = Sandbox
 # Finché c'è questa voce la suite non è pronta.
-needs = Mancano caricatore e build server
-needs.en = Needs the loader and build server
+needs = Manca il build server
+needs.en = Needs the build server

@@ -100,5 +100,12 @@
 | 2026-12-15 | dopo 23da19b | ciclo senza uscita, e lock mai lasciato: dal guasto al riavvio | 10,5 s tutti e due | `hang-test`, `lock-test`: 8 s di pazienza più il giro della guardia |
 | 2026-12-15 | dopo 23da19b | blocco che ferma anche la guardia: dal guasto al riavvio | 12,5 s | `mute-test`, watchdog del chip a 12 s |
 | 2026-12-15 | dopo 23da19b | quanto costa la guardia | 8 us al secondo su un core | task `guardia`, 144 s di firmware normale |
+| 2026-12-16 | dopo 6a2a730 | chiamata di sistema, andata e ritorno con tutti i controlli | 173 cicli, 0,43 us | `fw/kernel`, due core, interruzioni accese |
+| 2026-12-16 | dopo 6a2a730 | entrare in un'app e uscirne, senza caricarla | 8.350 cicli, 21 us | `fw/kernel`: permessi, tabella delle interruzioni e cache dei due core |
+| 2026-12-16 | dopo 6a2a730 | chiudere un'app che gira a vuoto o dorme per sempre | 4 us | `fw/kernel`, dall'altro core |
+| 2026-12-16 | dopo 6a2a730 | aprire un'app dalla schermata iniziale, 2 MB di memoria / 8 MB | 11,5 / 42 ms | `fw/system`, quasi tutto per azzerare la memoria |
+| 2026-12-16 | dopo 6a2a730 | apri, disegna, chiudi, cento volte | 100 su 100, memoria libera identica | `app-test`, app `quick` |
+| 2026-12-16 | dopo 6a2a730 | scena parallasse dentro un'app / dentro al sistema | 4.961 / 4.940 us a quadro, **0,4% in più** | due core, 600 quadri; `fw/demo` per il confronto |
+| 2026-12-16 | dopo 6a2a730 | scena Mode 7 dentro un'app / dentro al sistema | 5.480 / 5.410 us a quadro, **1,3% in più** | come sopra; nel sistema intanto girano anche radio e touch |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

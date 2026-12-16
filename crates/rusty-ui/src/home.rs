@@ -27,7 +27,7 @@ use crate::{
     widgets::{Button, Line, SLOP, Style},
 };
 use core::fmt::Write;
-use rusty_bundle::{File, ICON_BYTES, ICON_SIDE, Item, Main, Manifest, Package, Suite, SuiteManifest};
+use rusty_bundle::{File, ICON_BYTES, ICON_SIDE, Item, Main, Manifest, Package, Quota, Suite, SuiteManifest};
 use rusty_hal::{SCREEN_H, SCREEN_W, TouchState};
 use rusty_time::DateTime;
 
@@ -110,10 +110,23 @@ impl App {
         Some(Self { package, manifest: Manifest::parse(package.manifest).ok()? })
     }
 
-    /// Che cosa parte, se si può. I programmi della cartella aspettano il caricatore (piano, tappa A).
+    /// La pagina del sistema che apre, se è una di quelle.
     fn page(&self) -> Option<Page> {
         page(self.manifest.main)
     }
+
+    /// Che cosa parte, se si può.
+    fn target(&self, programs: &[&str]) -> Option<Target> {
+        let id = self.manifest.id;
+        self.page().map(Target::Page).or_else(|| programs.contains(&id).then_some(Target::Program { id, quota: self.manifest.quota }))
+    }
+}
+
+/// Ciò che parte toccando un'app.
+#[derive(Clone, Copy)]
+enum Target {
+    Page(Page),
+    Program { id: &'static str, quota: Quota },
 }
 
 /// La pagina del sistema con questo nome.
@@ -161,9 +174,9 @@ impl Shown {
     }
 
     /// Si può usare: ciò che non lo è si vede spento.
-    fn ready(&self) -> bool {
+    fn ready(&self, programs: &[&str]) -> bool {
         match self {
-            Self::App(a) => a.page().is_some(),
+            Self::App(a) => a.target(programs).is_some(),
             Self::Suite(_, m) => m.needs.is_none(),
         }
     }
@@ -199,7 +212,11 @@ pub struct HomeScreen {
     power: i32,
     thumb: Option<Thumb>,
     /// L'app da aprire, appena finito coi gesti di questo passo.
-    opening: Option<(At, Page)>,
+    opening: Option<(At, Target)>,
+    /// Gli `id` delle app di cui c'è il programma.
+    programs: &'static [&'static str],
+    /// L'app che si è appena chiusa per un errore: si dice finché non si tocca qualcosa.
+    fell: Option<&'static str>,
     back: Button,
     start: Button,
     /// `None` finché la rete non ha detto l'ora.
@@ -225,6 +242,8 @@ impl HomeScreen {
             power: 256,
             thumb: None,
             opening: None,
+            programs: &[],
+            fell: None,
             back: Button::new(Rect::new(16, 16, 64, 64)),
             start: Button::new(Rect::new(CARD.x + 24, CARD.bottom() - 88, CARD.w - 48, 64)),
             clock: None,
@@ -244,6 +263,20 @@ impl HomeScreen {
         self.show(View::Space);
         self.tears.iter_mut().for_each(|t| t.follow(0, 0));
         items.len() - count
+    }
+
+    /// Gli `id` delle app di cui il sistema ha il programma: le altre si vedono spente.
+    pub fn set_programs(&mut self, programs: &'static [&'static str]) {
+        self.programs = programs;
+        self.invalidate();
+    }
+
+    /// Il programma chiesto con [`Action::Launch`] è finito, bene o male.
+    pub fn returned(&mut self, id: &'static str, fell: bool, touch: &TouchState) {
+        self.fell = fell.then_some(id);
+        self.pointer.ignore(touch);
+        // Sullo schermo c'è ancora roba sua.
+        self.invalidate();
     }
 
     fn load_world(&mut self, i: usize) {
@@ -375,7 +408,10 @@ impl HomeScreen {
             self.tears[tear].follow(orbit.travel(), pulse);
         }
         // Si entra e basta: nessun effetto, il dito vede subito la pagina.
-        let (at, page) = self.opening.take()?;
+        let (at, page) = match self.opening.take()? {
+            (at, Target::Page(page)) => (at, page),
+            (_, Target::Program { id, quota }) => return Some(Action::Launch { id, quota }),
+        };
         self.show(View::Running(at));
         self.settings.open(page, touch);
         (page == Page::Bluetooth).then_some(Action::SearchBluetooth(true))
@@ -395,6 +431,9 @@ impl HomeScreen {
     fn touch_space(&mut self, g: Gesture, now: u64) {
         match g {
             Gesture::Down { x, y } => {
+                if self.fell.take().is_some() {
+                    self.dirty = Bands::ALL;
+                }
                 let side = match x {
                     _ if x < CENTER.x + SLOP => Side::Left,
                     _ if x >= CENTER.right() - SLOP => Side::Right,
@@ -442,19 +481,19 @@ impl HomeScreen {
     /// l'app nel fuoco.
     fn launch(&mut self, at: At) {
         let Some(&it) = self.get(at) else { return };
-        let page = match it {
-            Shown::App(app) => app.page(),
+        let target = match it {
+            Shown::App(app) => app.target(self.programs),
             Shown::Suite(_, m) => match m.main {
-                Some(main) => page(main),
+                Some(main) => page(main).map(Target::Page),
                 None => return self.launch(At::App(self.right.focus())),
             },
         };
-        match page {
-            Some(page) => {
+        match target {
+            Some(target) => {
                 // Tornando, ciò che si è aperto si trova già nel fuoco.
                 self.left.settle();
                 self.right.settle();
-                self.opening = Some((at, page));
+                self.opening = Some((at, target));
             }
             None => self.show(View::Folder(at)),
         }
@@ -463,7 +502,7 @@ impl HomeScreen {
     fn touch_folder(&mut self, g: Gesture, at: At) {
         if self.back.touch(g, &mut self.dirty) {
             self.show(View::Space);
-        } else if self.start.touch(g, &mut self.dirty) && self.get(at).is_some_and(Shown::ready) {
+        } else if self.start.touch(g, &mut self.dirty) && self.get(at).is_some_and(|s| s.ready(self.programs)) {
             self.show(View::Space);
             // La cartella di un mondo che non era quello scelto.
             if let At::World(i) = at
@@ -511,7 +550,7 @@ impl HomeScreen {
                 }
                 let pressed = self.thumb.is_some_and(|t| t.side == side && t.on == Some(i));
                 let power = if side == Side::Right { self.power } else { 256 };
-                paint_body(p, orbit.body(i), power, it, side, pressed, lang);
+                paint_body(p, orbit.body(i), power, it, it.ready(self.programs), side, pressed, lang);
             }
         }
     }
@@ -539,7 +578,7 @@ impl HomeScreen {
             let edge = |o: &Orbit| o.point(0, RADIUS).0 >> 4;
             let (x0, x1) = (edge(&self.left) + tear::REACH + 8, edge(&self.right) - tear::REACH - 8);
             p.fill(Rect::new(x0, PIVOT.1 - 1, x1 - x0, 2), Color::Key);
-            let ink = if app.ready() { Color::AccentPressed } else { Color::Dim };
+            let ink = if app.ready(self.programs) { Color::AccentPressed } else { Color::Dim };
             p.label(&BODY, APP_AT, Align::Center, app.name(lang).chars(), ink, Color::Screen);
         }
         self.paint_state(p, world, app, lang);
@@ -554,7 +593,14 @@ impl HomeScreen {
 
     /// A che punto è ciò che si guarda: dal vivo se funziona, altrimenti che cosa manca.
     fn paint_state(&self, p: &mut Painter, world: Option<&Shown>, app: Option<&Shown>, lang: Lang) {
-        if let Some(Shown::Suite(_, m)) = world
+        if let Some(Shown::App(app)) = app
+            && self.fell == Some(app.manifest.id)
+        {
+            return p.label(&SMALL, STATE_AT, Align::Center, Text::Fell.get(lang).chars(), Color::Error, Color::Screen);
+        }
+        // Ciò che manca alla suite, se manca anche all'app.
+        if !app.is_some_and(|a| a.ready(self.programs))
+            && let Some(Shown::Suite(_, m)) = world
             && let Some(needs) = m.needs_en.filter(|_| lang == Lang::En).or(m.needs)
         {
             return p.label(&SMALL, STATE_AT, Align::Center, needs.chars(), Color::Dim, Color::Screen);
@@ -578,6 +624,10 @@ impl HomeScreen {
                 };
                 p.label(&SMALL, STATE_AT, Align::Center, line.chars(), Color::Dim, Color::Screen);
             }
+            None if app.target(self.programs).is_some() => {
+                let text = Text::Version.get(lang).chars().chain([' ']).chain(app.manifest.version.chars());
+                p.label(&SMALL, STATE_AT, Align::Center, text, Color::Dim, Color::Screen);
+            }
             None => {}
         }
     }
@@ -586,7 +636,7 @@ impl HomeScreen {
         // Che cosa parte, se è pronto, e chi è.
         let (folder, files, inside, id, version, what, ready): (_, _, &[Package], _, _, _, _) = match it {
             Shown::App(a) => {
-                let ready = it.ready();
+                let ready = it.ready(self.programs);
                 let what = match a.manifest.main {
                     _ if !ready => Text::NotYet.get(lang),
                     Main::System(_) => Text::InSystem.get(lang),
@@ -595,8 +645,9 @@ impl HomeScreen {
                 (a.package.folder, a.package.files, &[], a.manifest.id, Some(a.manifest.version), what, ready)
             }
             Shown::Suite(s, m) => {
-                let what = if it.ready() { Text::Suite } else { Text::NotYet };
-                (s.folder, s.files, s.apps, m.id, None, what.get(lang), it.ready())
+                let ready = it.ready(self.programs);
+                let what = if ready { Text::Suite } else { Text::NotYet };
+                (s.folder, s.files, s.apps, m.id, None, what.get(lang), ready)
             }
         };
         p.fill(Rect::new(0, 0, W, SCREEN_H as i32), Color::Screen);
@@ -648,11 +699,12 @@ const ICON: i32 = ICON_SIDE as i32 * 16;
 
 /// Un corpo è un chip, e prende corrente man mano che arriva nel fuoco. Di lato, chi è da costruire è più
 /// spento di chi funziona.
-fn paint_body(p: &mut Painter, body: Body, power: i32, it: &Shown, side: Side, pressed: bool, lang: Lang) {
+#[allow(clippy::too_many_arguments)]
+fn paint_body(p: &mut Painter, body: Body, power: i32, it: &Shown, ready: bool, side: Side, pressed: bool, lang: Lang) {
     let (c, t) = (body.circle, p.theme());
     let ink = |from: u16, to: u16| mix(from, to, (body.focus * power / 256 * 15 / 256) as u16);
     let [screen, key, dim, text, lit] = [Color::Screen, Color::Key, Color::Dim, Color::Text, Color::AccentPressed].map(|i| t.color(i));
-    let rest = if it.ready() { 12 } else { 7 };
+    let rest = if ready { 12 } else { 7 };
     let (face, icon) = (ink(mix(screen, key, rest), 0), ink(mix(screen, dim, rest), lit));
     let face = if pressed { mix(face, text, 3) } else { face };
     let pins = ink(mix(screen, text, rest / 2), mix(screen, text, 12));
@@ -691,6 +743,51 @@ fn paint_chip(p: &mut Painter, (x, y): (i32, i32), icon: &[u8], face: u16, ink: 
 mod tests {
     use super::*;
 
+    fn tap(home: &mut HomeScreen, (x, y): (i32, i32), now: &mut u64) -> Option<(&'static str, Quota)> {
+        let mut down = TouchState { count: 1, ..TouchState::default() };
+        down.points[0] = rusty_hal::TouchPoint { id: 0, x: x as u16, y: y as u16 };
+        let mut asked = None;
+        for touch in [down, down, TouchState::default(), TouchState::default()] {
+            *now += 17_000;
+            if let Some(Action::Launch { id, quota }) = home.handle(&touch, *now) {
+                asked = Some((id, quota));
+            }
+        }
+        // Il tempo di finire di girare.
+        for _ in 0..200 {
+            *now += 17_000;
+            home.handle(&TouchState::default(), *now);
+        }
+        asked
+    }
+
+    #[test]
+    fn a_program_is_asked_for_and_its_fall_is_told_once() {
+        const TRY: &str = "rusty.sandbox.try";
+        let mut home = HomeScreen::new(Lang::It, 80);
+        home.set_items(&SYSTEM);
+        let mut now = 0;
+        let world = home.worlds.iter().position(|w| w.as_ref().is_some_and(|w| w.name(Lang::It) == "Sandbox")).unwrap();
+        home.left.load(SYSTEM.len(), world);
+        home.load_world(world);
+        let app = home.apps.iter().position(|a| matches!(a, Some(Shown::App(a)) if a.manifest.id == TRY)).unwrap();
+        home.right.load(home.apps.iter().flatten().count(), app);
+        let at = home.right.point(0, RADIUS);
+        let at = (at.0 >> 4, at.1 >> 4);
+        // Senza il programma si guarda la cartella.
+        assert_eq!(tap(&mut home, at, &mut now), None);
+        assert!(matches!(home.view(), View::Folder(_)));
+        home.show(View::Space);
+        home.set_programs(&[TRY]);
+        let (id, quota) = tap(&mut home, at, &mut now).expect("non chiede di aprire");
+        assert_eq!((id, home.view()), (TRY, View::Space));
+        assert!(quota.stack >= 16);
+        home.returned(TRY, true, &TouchState::default());
+        assert_eq!((home.fell, home.take_dirty().is_empty()), (Some(TRY), false));
+        tap(&mut home, (W / 2, 300), &mut now);
+        assert_eq!(home.fell, None);
+    }
+
     #[test]
     fn everything_fits() {
         let mut home = HomeScreen::new(Lang::It, 80);
@@ -703,7 +800,7 @@ mod tests {
             for lang in Lang::ALL {
                 assert!(TITLE.width(world.name(lang).chars()) <= WORLD_AT.w);
                 for app in home.apps.iter().flatten() {
-                    assert_eq!(app.ready(), world.ready(), "{}", app.name(lang));
+                    assert_eq!(app.ready(&[]), world.ready(&[]), "{}", app.name(lang));
                     assert!(BODY.width(app.name(lang).chars()) <= APP_AT.w && SMALL.width(app.name(lang).chars()) <= 190);
                 }
                 assert!(SMALL.width(world.name(lang).chars()) <= 190);
@@ -713,6 +810,7 @@ mod tests {
             }
         }
         for lang in Lang::ALL {
+            assert!(SMALL.width(Text::Fell.get(lang).chars()) <= STATE_AT.w);
             for t in [Text::NotYet, Text::InSystem] {
                 assert!(SMALL.width(t.get(lang).chars()) <= CARD.w - 32, "{t:?} {lang:?}");
             }

@@ -103,6 +103,18 @@ static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::new(Lang::It, 80));
 
+/// I programmi delle app del sistema, per `id` della loro scheda. Li compila `build.rs`.
+static PROGRAMS: [(&str, &[u8]); 1] = [("rusty.sandbox.try", include_bytes!(concat!(env!("APPS"), "/scenes")))];
+static PROGRAM_IDS: [&str; PROGRAMS.len()] = {
+    let mut ids = [""; PROGRAMS.len()];
+    let mut i = 0;
+    while i < ids.len() {
+        ids[i] = PROGRAMS[i].0;
+        i += 1;
+    }
+    ids
+};
+
 /// Quanto tiene per sé la pila di `main`, cioè del task dello schermo. Il resto della RAM interna è delle app.
 const MAIN_STACK: usize = 16 * 1024;
 
@@ -124,7 +136,7 @@ fn touch_task(mut touch: Gt911, screen: Task) -> ! {
         if state != last {
             last = state;
             // Durante la prova comanda solo il dito finto: uno vero falserebbe le misure.
-            if cfg!(any(feature = "touch-test", feature = "camera-test")) {
+            if cfg!(any(feature = "touch-test", feature = "camera-test", feature = "app-test")) {
                 continue;
             }
             critical_section::with(|cs| FINGERS.borrow(cs).set((state, at)));
@@ -227,6 +239,49 @@ fn robot(screen: Task) -> ! {
     info!("robot: alla fine luminosità {}, lingua {}, spegnimento {}", after.brightness, after.language, after.screen_off);
     tap(760, 544);
     tap(760, 544);
+    loop {
+        rt::park();
+    }
+}
+
+/// Un dito finto apre un'app dalla schermata iniziale, la lascia andare e la chiude con due dita agli angoli; due volte.
+#[cfg(feature = "app-test")]
+fn robot(screen: Task) -> ! {
+    let mut corners = None;
+    let mut put = |fingers: &[(u16, u16)]| {
+        let mut t = TouchState { count: fingers.len() as u8, ..TouchState::default() };
+        for (p, &(x, y)) in t.points.iter_mut().zip(fingers) {
+            (p.x, p.y) = (x, y);
+        }
+        app::watch_corners(&t, &mut corners);
+        critical_section::with(|cs| FINGERS.borrow(cs).set((t, rt::now())));
+        screen.unpark();
+        rt::sleep(10_000);
+    };
+    // Prima le prove che partono da sole, in `main`.
+    rt::sleep(45_000_000);
+    for turn in 0..2 {
+        let mut tap = |x, y| {
+            (0..5).for_each(|_| put(&[(x, y)]));
+            put(&[]);
+            rt::sleep(700_000);
+        };
+        // Il secondo mondo, solo la prima volta; poi la sua seconda app.
+        if turn == 0 {
+            tap(191, 457);
+            info!("robot: apre dall'orbita");
+            tap(833, 457);
+        } else {
+            info!("robot: riapre, adesso è nel fuoco");
+            tap(788, 300);
+        }
+        rt::sleep(3_000_000);
+        info!("robot: due dita agli angoli");
+        (0..90).for_each(|_| put(&[(20, 20), (1000, 20)]));
+        put(&[]);
+        rt::sleep(1_500_000);
+    }
+    info!("robot: finito");
     loop {
         rt::park();
     }
@@ -412,7 +467,7 @@ fn obey(action: settings::Action) {
         settings::Action::ForgetGamepad => return send(Some(Command::ForgetGamepad)),
         settings::Action::SearchBluetooth(on) => return send(Some(Command::SearchBluetooth(on))),
         // La schermata iniziale se la tiene per sé.
-        settings::Action::Close => return,
+        settings::Action::Close | settings::Action::Launch { .. } => return,
         settings::Action::Wifi(action) => action,
     };
     send(match action {
@@ -603,7 +658,7 @@ fn main() -> ! {
         rt::spawn("sonda", 30, core, STACKS[i].take(), move || latency(i));
     }
 
-    #[cfg(any(feature = "touch-test", feature = "camera-test"))]
+    #[cfg(any(feature = "touch-test", feature = "camera-test", feature = "app-test"))]
     {
         static ROBOT: ConstStaticCell<Stack<6144>> = ConstStaticCell::new(Stack::new());
         let screen = Task::current();
@@ -636,6 +691,7 @@ fn main() -> ! {
     let (width, _) = panel.size();
     let screen = SCREEN.take();
     let left_out = screen.set_items(&SYSTEM);
+    screen.set_programs(&PROGRAM_IDS);
     if left_out > 0 {
         log::error!("{left_out} app con la scheda illeggibile");
     }
@@ -703,12 +759,15 @@ fn main() -> ! {
         info!("prova: {good} aperture buone su 100, in {} ms", (rt::now() - t) / 1000);
         info!("prova: sbaglia il secondo filo, {:?}", go(program!("fall")));
         info!("prova: dice bugie, {:?}", go(program!("rude")));
-        info!("prova: scene, {:?}", go(program!("scenes")));
+        // Le due che non finiscono mai le chiude lui: le scene dopo 21 secondi, quella bloccata dopo uno.
         static KILLER: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
         rt::spawn("boia", PRIO_TOUCH, Cpu::AppCpu, KILLER.take(), || {
+            rt::sleep(21_000_000);
+            rt::user::kill();
             rt::sleep(1_000_000);
             rt::user::kill();
         });
+        info!("prova: scene, {:?}", go(program!("scenes")));
         info!("prova: si blocca, {:?}", go(program!("stuck")));
         info!("prova: dopo, {:?}; liberi {} byte", go(program!("quick")), hall.free());
         report = Report::default();
@@ -750,8 +809,24 @@ fn main() -> ! {
         }
         screen.settings.set_minutes(((rt::now() - born) / 60_000_000) as u32);
         if let Some(action) = screen.handle(&fingers, rt::now()) {
-            if action == settings::Action::Restart {
-                restart = Some(rt::now() + RESTART_US);
+            match action {
+                settings::Action::Restart => restart = Some(rt::now() + RESTART_US),
+                settings::Action::Launch { id, quota } => {
+                    camera::want(None);
+                    storage::watch(false);
+                    let fell = match PROGRAMS.iter().find(|p| p.0 == id) {
+                        Some((_, file)) => {
+                            let (brightness, english) = (screen.settings.brightness(), screen.settings.lang() == Lang::En);
+                            let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness, english };
+                            !matches!(hall.open(id, file, quota, stage, &mut lane, helper), Ok(app::End::Well | app::End::Closed))
+                        }
+                        None => true,
+                    };
+                    screen.returned(id, fell, &critical_section::with(|cs| FINGERS.borrow(cs).get()).0);
+                    report = Report::default();
+                    continue;
+                }
+                _ => {}
             }
             obey(action);
         }

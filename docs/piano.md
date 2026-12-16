@@ -11,7 +11,7 @@ Segni: ✅ fatto · 🔶 in parte · ⬜ da fare · 👤 serve qualcosa dall'ute
 | Fase | Criterio d'uscita | Stato | Che cosa manca |
 | --- | --- | --- | --- |
 | 0 Ricognizione | seriale da codice nostro | ✅ | - |
-| 1 Boot e kernel | cambio di contesto sotto 2 us su due core | ✅ 1,55 us | isolamento delle app (PMP) e memoria per app: passi A3 e A5 |
+| 1 Boot e kernel | cambio di contesto sotto 2 us su due core | ✅ 1,55 us | - |
 | 2 Display, touch, simulatore | 60 quadri/s, touch sotto 20 ms | ✅ 60 quadri/s, massimo 10,7 ms | microSD: tappa B |
 | 3 PPU e audio | Paratrooper a 60 quadri/s, audio senza scatti | 🔶 PPU fatta | audio (👤 cassa) e gioco: tappe E e F |
 | 4 Rete, app, launcher | app da SD, ricarica al volo dal build server | 🔶 Wi-Fi, ora, impostazioni, Bluetooth | Ethernet, TLS, caricatore, launcher: tappe A e D |
@@ -49,11 +49,11 @@ A App e launcher ──> B File ──> C Sistema completo ──> D Sviluppo da
 | --- | --- | --- | --- |
 | 🔶 A1 | **Schermata iniziale**: due orbite sotto i pollici dentro una megafab, mondi a sinistra e app a destra (ADR 0009). Ogni icona è una **cartella**, la pressione lunga ne mostra il contenuto (ADR 0008). Sulla scheda. Oggi funziona il mondo Impostazioni; Sandbox, Home Assistant, YouTube, Giochi e SD si vedono ma sono da costruire | nuovo `rusty-bundle`, `rusty-ui` `fw/system` `apps/` | l'utente approva il disegno; dall'accensione si entra e si esce col dito |
 | ⬜ A2 | **Si guida anche col controller**: levetta sinistra e destra girano le due orbite, A apre, B torna | nuovo `rusty-input`, `rusty-ui` | tutte le impostazioni si usano senza toccare lo schermo |
-| ⬜ A3 | **Memoria a regioni**: ogni app la sua, restituita intera | nuovo `rusty-mem` | un giorno simulato di apri e chiudi senza perdere un byte |
-| ⬜ A4 | **Chiamate di sistema**: elenco, versioni, controllo dei parametri | nuovo `rusty-abi`, `rusty-kernel` | costo di una chiamata misurato |
-| ⬜ A5 | **Isolamento**: l'app vede solo la sua memoria (PMP) | `fw/rt` | un'app che scrive dove non deve muore sola, e il sistema va avanti |
-| ⬜ A6 | **Caricatore**: avvia il programma di una cartella e gli collega i moduli della sua `lib/`, poi quelli in comune della suite. Dalla flash interna finché non c'è la microSD | nuovo `rusty-loader`, `rusty-bundle` | un'app con un modulo suo e uno in comune parte, si chiude e riparte cento volte |
-| ⬜ A7 | **SDK in Rust**, la stessa app sul PC e sulla scheda | nuovo `rusty-sdk`, `sim` | la stessa app dà gli stessi pixel nei due posti |
+| ✅ A3 | **Memoria a regioni**: ogni app la sua, restituita intera | nuovo `rusty-mem` | ✅ un giorno simulato di apri e chiudi senza perdere un byte |
+| ✅ A4 | **Chiamate di sistema**: elenco, versioni, controllo dei parametri | nuovo `rusty-abi`, `rusty-kernel` | ✅ 173 cicli, 0,43 us. Dieci chiamate; quelle per i file arrivano con l'app File |
+| ✅ A5 | **Isolamento**: l'app vede solo la sua memoria (PMP) | `fw/rt` | ✅ un'app che scrive dove non deve muore sola, e il sistema va avanti: 21 sbagli diversi, sui due core |
+| 🔶 A6 | **Caricatore**: avvia il programma di una cartella e gli collega i moduli della sua `lib/`, poi quelli in comune della suite. Dalla flash interna finché non c'è la microSD | nuovo `rusty-loader`, `rusty-bundle` | ✅ 100 aperture su 100 sulla scheda. Manca: i moduli di `lib/`, che il caricatore sa già collegare (provato sul PC) ma il sistema non cerca ancora |
+| 🔶 A7 | **SDK in Rust**, la stessa app sul PC e sulla scheda | nuovo `rusty-sdk`, `sim` | lo stesso programma gira nei due posti. Manca: confrontare i pixel, e aprire le app dalla finestra del simulatore |
 
 Le regole che A3-A6 devono rispettare, e come si verificano, sono in `docs/adr/0011`: **l'app in primo piano ha la macchina**.
 

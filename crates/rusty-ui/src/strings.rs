@@ -85,6 +85,7 @@ strings! {
     CameraMissing: "La camera non risponde", "The camera does not answer";
     CameraNote: "Accesa solo qui. L'immagine resta sulla scheda.", "On only here. The image stays on the board.";
     Ready: "Pronta", "Ready";
+    Fell: "Si è chiusa per un errore", "It stopped after an error";
     ToBuild: "Da costruire", "To be built";
     NeedsDriver: "Manca il driver", "Needs a driver";
     NeedsSpeaker: "Serve la cassa", "Needs a speaker";

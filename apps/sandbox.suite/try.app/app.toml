@@ -2,4 +2,7 @@ id = rusty.sandbox.try
 name = Prova
 name.en = Try
 version = 0.1.0
-main = bin/try
+# Finché il build server non c'è, apre le scene della PPU: `apps/src/scenes`.
+main = bin/scenes
+# La PPU tiene 13 KB di conti sulla pila.
+stack = 24

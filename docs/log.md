@@ -1,5 +1,15 @@
 # Log delle sessioni
 
+## 2026-12-16 (le app)
+- **Il sistema apre app vere**, programmi a parte e non pagine sue. Nella schermata iniziale, Sandbox → Prova apre le scene della PPU; due dita agli angoli in alto la chiudono.
+- Un'app vede solo la sua memoria e lo schermo, per decisione del chip. Se sbaglia, mente o si blocca muore da sola: provato con app scritte apposta. `docs/adr/0014`.
+- Nuovi: `rusty-mem` (memoria a regioni), `rusty-abi` (il patto), `rusty-loader` (carica gli ELF), `rusty-compose` (la composizione a fasce, in comune),
+  `rusty-sdk` (per scrivere app, sul PC e sulla scheda), `apps/src` (i programmi), `fw/system/src/app.rs` (chi le ospita).
+- Un gioco in un'app costa da 0,4 a 1,3% in più che dentro al sistema.
+- Due difetti trovati misurando. La seconda app fermava il core: un'eccezione si chiude solo con `mret`. E la PPU vuole 13 KB di pila, più di quanti ne aveva il secondo filo:
+  il chip l'ha fermata al primo byte fuori.
+- Prossimo: l'app File (Sfoglia). Servono le chiamate per i file, e prima il disegno da approvare.
+
 ## 2026-12-15 (si rialza da solo, e "Formatta" nelle impostazioni)
 - 👤 **Windows apre i file scritti dalla scheda**, accenti compresi, senza proporre riparazioni.
 - Un errore fatale salva il suo messaggio nella RAM a basso consumo (`fw/bsp/src/fate.rs`) e riavvia. Un task "guardia" trova chi gira da 8 secondi senza mai fermarsi e

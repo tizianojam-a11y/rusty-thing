@@ -1,4 +1,5 @@
-//! Le scene della PPU, quelle di `fw/demo`, come app: 120 quadri l'una, poi dice quanto sono costate e finisce.
+//! Le scene della PPU, quelle di `fw/demo`, come app: si danno il cambio finché non la si chiude. Ogni volta dice quanto
+//! sono costate.
 #![no_std]
 
 extern crate alloc;
@@ -17,10 +18,10 @@ impl Picture for Frame<'_> {
 }
 
 pub fn main(mut app: App) {
-    const FRAMES: u32 = 120;
+    const FRAMES: u32 = 600;
     let (w, h) = app.screen.size();
     let mut demo = Box::new(Demo::new(w, h));
-    for kind in SceneKind::ALL {
+    for kind in SceneKind::ALL.into_iter().cycle() {
         let (mut sum, mut worst, start) = (0, 0, now());
         for frame in 0..FRAMES {
             demo.update(kind, frame, input().0.primary());

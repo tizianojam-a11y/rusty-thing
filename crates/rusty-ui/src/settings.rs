@@ -18,6 +18,7 @@ use crate::{
 };
 use core::fmt::Write;
 use rusty_camera::Look;
+use rusty_bundle::Quota;
 use rusty_hal::{SCREEN_H, SCREEN_W, TouchState};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -40,6 +41,8 @@ pub enum Action<'a> {
     Storage(storage::Action),
     /// Già confermato.
     Restart,
+    /// Apre il programma dell'app con questo `id`. Quando è finito va chiamata `HomeScreen::returned`.
+    Launch { id: &'static str, quota: Quota },
 }
 
 /// Sotto, lo schermo sarebbe nero e non si potrebbe più rialzare.

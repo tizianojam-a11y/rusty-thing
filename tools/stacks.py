@@ -45,7 +45,7 @@ for row in tool("objdump", "-d", "--no-show-raw-insn", "--mattr=+zba,+zbb,+zbs,+
             n = regs[args[1]] << int(m[1]) if args[2] == "sp" and args[1] in regs else None
         elif op in ("sub", "add") and args[1] == "sp":
             n = regs.get(args[2]) if op == "add" else -regs[args[2]] if args[2] in regs else None
-        elif names.get(me, "").startswith("rusty_rt::user::"):
+        elif names.get(me, "").startswith(("rusty_rt::user::", "rusty_user_trap")):
             # Qui si passa dalla pila del kernel a quella dell'app, e ritorno.
             n = 0
         elif names.get(me, "").startswith(("rusty_", "<rusty_")):
@@ -141,6 +141,9 @@ for f in entries:
 symbols = {r.split()[2]: int(r.split()[0], 16) for r in tool("nm", "--defined-only")}
 if {"_stack_start_cpu0", "_stack_end_cpu0"} <= symbols.keys() and "main" in where:
     n, size = deepest(where["main"])[0], symbols["_stack_start_cpu0"] - symbols["_stack_end_cpu0"]
+    # Il sistema la accorcia con `rt::spare`: il resto e' delle app.
+    if len(sys.argv) < 2 and (m := re.search(r"const MAIN_STACK: usize = (\d+) \* 1024", open("fw/system/src/main.rs", encoding="utf-8").read())):
+        size = int(m[1]) * 1024
     bad += n + RESERVE > size
     print(f"       main: {n:6} su {size:6}  ne avanzano {size - RESERVE - n}")
 sys.exit(bad > 0)
