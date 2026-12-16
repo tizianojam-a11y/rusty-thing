@@ -1,0 +1,12 @@
+[package]
+name = "rusty-mail"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Posta elettronica senza rete e senza schermo: caselle IMAP, invio SMTP, lettere, accesso con Google e Microsoft."
+
+[dependencies]
+io-imap = { version = "=0.12.0", default-features = false, features = ["client"] }
+io-smtp = { version = "=0.10.0", default-features = false, features = ["client"] }
+mime-rs = "=0.2.1"
+secrecy = { version = "0.10", default-features = false }
