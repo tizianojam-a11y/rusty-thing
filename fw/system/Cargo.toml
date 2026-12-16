@@ -46,6 +46,7 @@ rusty-kernel = { path = "../../crates/rusty-kernel" }
 rusty-gfx = { path = "../gfx" }
 rusty-net = { path = "../net" }
 rusty-sd = { path = "../sd" }
+rusty-files = { path = "../../crates/rusty-files" }
 rusty-fs = { path = "../../crates/rusty-fs" }
 rusty-hosted = { path = "../../crates/rusty-hosted" }
 rusty-hal = { path = "../../crates/rusty-hal" }

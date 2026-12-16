@@ -1,0 +1,181 @@
+//! Le richieste sui file, dal filo dell'app al task della microSD e ritorno: una per volta.
+//!
+//! Il posto è uno solo e passa di mano con [`STATE`]: `FREE` è del task dello schermo, che ospita l'app; `ASKED` del task
+//! della microSD; `DONE` di nuovo del primo. Nessuno aspetta l'altro, tranne alla fine: l'app non si libera della sua memoria
+//! finché la richiesta in corso non ha avuto risposta.
+
+use core::{
+    cell::{Cell, UnsafeCell},
+    sync::atomic::{AtomicU32, Ordering},
+};
+use critical_section::Mutex;
+use rusty_abi::{
+    Error,
+    file::{self, Answer, Request},
+};
+use rusty_files::{Ask, Client, Data, Signal};
+use rusty_fs::{Stamp, Time};
+use rusty_net::ip;
+use rusty_rt::{self as rt, Task};
+use rusty_time::DateTime;
+
+const FREE: u32 = 0;
+const ASKED: u32 = 1;
+const DONE: u32 = 2;
+static STATE: AtomicU32 = AtomicU32::new(FREE);
+/// Dispari: c'è un'app che può usare i file. Cambia a ogni apertura e a ogni chiusura.
+static SESSION: AtomicU32 = AtomicU32::new(0);
+/// Chi serve i file, da svegliare.
+static CLERK: Mutex<Cell<Option<Task>>> = Mutex::new(Cell::new(None));
+
+/// Dopo tanto senza richieste, ciò che si è scritto si mette in ordine.
+const REST_US: u64 = 500_000;
+
+struct Post {
+    ask: Request,
+    fill: bool,
+    path: [u8; file::PATH],
+    to: [u8; file::PATH],
+    answer: Answer,
+}
+
+struct Shared(UnsafeCell<Post>);
+// SAFETY: lo tocca solo chi ha il turno, secondo `STATE`, e il passaggio è Release/Acquire.
+unsafe impl Sync for Shared {}
+
+static POST: Shared = Shared(UnsafeCell::new(Post {
+    ask: Request { op: 0, file: 0, path: rusty_abi::Span { start: 0, len: 0 }, to: rusty_abi::Span { start: 0, len: 0 }, data: rusty_abi::Span { start: 0, len: 0 }, at: 0 },
+    fill: false,
+    path: [0; file::PATH],
+    to: [0; file::PATH],
+    answer: Answer { error: 0, value: 0, size: 0, changed: 0, flags: 0 },
+}));
+
+fn wake() {
+    if let Some(task) = critical_section::with(|cs| CLERK.borrow(cs).get()) {
+        task.unpark();
+    }
+}
+
+/// Si apre un'app che può usare i file.
+pub fn open() {
+    STATE.store(FREE, Ordering::Release);
+    SESSION.fetch_add(1, Ordering::AcqRel);
+    wake();
+}
+
+/// L'app è finita. Quando torna, la sua memoria non la usa più nessuno.
+pub fn close() {
+    SESSION.fetch_add(1, Ordering::AcqRel);
+    wake();
+    while STATE.load(Ordering::Acquire) == ASKED {
+        rt::park_until(rt::now() + 100_000);
+    }
+}
+
+/// Copia la richiesta e la passa a chi serve i file.
+///
+/// # Safety
+/// Lo chiama solo il task dello schermo. I percorsi sono lunghi al massimo [`file::PATH`]. La memoria indicata è dell'app, si
+/// può usare come dice `fill`, e resta sua finché non c'è la risposta: l'app può solo rovinarsela.
+pub unsafe fn begin(ask: &Request, fill: bool) -> Result<(), Error> {
+    if STATE.load(Ordering::Acquire) != FREE {
+        return Err(Error::Busy);
+    }
+    // SAFETY: è il nostro turno.
+    let post = unsafe { &mut *POST.0.get() };
+    for (span, to) in [(ask.path, &mut post.path), (ask.to, &mut post.to)] {
+        let to = &mut to[..span.len as usize];
+        if !to.is_empty() {
+            // SAFETY: lo promette chi chiama.
+            unsafe { (span.start as *const u8).copy_to_nonoverlapping(to.as_mut_ptr(), to.len()) };
+        }
+        if core::str::from_utf8(to).is_err() {
+            return Err(Error::Name);
+        }
+    }
+    (post.ask, post.fill) = (*ask, fill);
+    STATE.store(ASKED, Ordering::Release);
+    wake();
+    Ok(())
+}
+
+/// La risposta, una volta sola. Lo chiama solo il task dello schermo.
+pub fn answer() -> Option<Answer> {
+    if STATE.load(Ordering::Acquire) != DONE {
+        return None;
+    }
+    // SAFETY: è il nostro turno.
+    let answer = unsafe { (*POST.0.get()).answer };
+    STATE.store(FREE, Ordering::Release);
+    Some(answer)
+}
+
+/// Un'app che usa i file, vista dal task della microSD.
+pub struct Session {
+    number: u32,
+    screen: Task,
+}
+
+impl Session {
+    /// Quella aperta adesso, se c'è. `screen` la ospita, e si sveglia a ogni risposta. Lo chiama solo il task della microSD.
+    pub fn open(screen: Task) -> Option<Self> {
+        critical_section::with(|cs| CLERK.borrow(cs).set(Some(Task::current())));
+        let number = SESSION.load(Ordering::Acquire);
+        (number % 2 == 1).then_some(Self { number, screen })
+    }
+}
+
+impl Client for Session {
+    fn wait(&mut self, untidy: bool) -> Signal {
+        let until = if untidy { rt::now() + REST_US } else { u64::MAX };
+        loop {
+            if STATE.load(Ordering::Acquire) == ASKED {
+                return Signal::Ask;
+            }
+            if SESSION.load(Ordering::Acquire) != self.number {
+                return Signal::Over;
+            }
+            if rt::now() >= until {
+                return Signal::Rest;
+            }
+            rt::park_until(until);
+        }
+    }
+
+    fn ask(&mut self) -> Ask<'_> {
+        debug_assert_eq!(STATE.load(Ordering::Acquire), ASKED);
+        // SAFETY: tra `wait` e `reply` è il turno del task della microSD.
+        let post = unsafe { &*POST.0.get() };
+        let text = |b: &'static [u8], len: u32| core::str::from_utf8(&b[..len as usize]).unwrap_or_default();
+        let (at, len) = (post.ask.data.start as usize, post.ask.data.len as usize);
+        // SAFETY: memoria dell'app, controllata prima di `begin` e che non si libera prima della risposta. Qui ci si scrive o
+        // la si copia sulla scheda, senza decidere niente in base a ciò che contiene: se l'app la cambia intanto, rovina solo
+        // ciò che è suo.
+        let data = unsafe {
+            match (len, post.fill) {
+                (0, _) => Data::None,
+                (_, true) => Data::To(core::slice::from_raw_parts_mut(at as *mut u8, len)),
+                (_, false) => Data::From(core::slice::from_raw_parts(at as *const u8, len)),
+            }
+        };
+        Ask { op: post.ask.op, file: post.ask.file, path: text(&post.path, post.ask.path.len), to: text(&post.to, post.ask.to.len), data, at: post.ask.at }
+    }
+
+    fn reply(&mut self, answer: Answer) {
+        // SAFETY: come in `ask`, e i prestiti che ha dato sono finiti.
+        unsafe { (*POST.0.get()).answer = answer };
+        STATE.store(DONE, Ordering::Release);
+        self.screen.unpark();
+    }
+
+    fn now(&self) -> Stamp {
+        // Senza internet l'ora non si sa: meglio una data chiaramente finta che una quasi giusta.
+        let Some(at) = ip::clock() else {
+            return Stamp { time: Time { year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0 }, zone: None };
+        };
+        let (t, utc) = (DateTime::central_europe(at), DateTime::utc(at));
+        let time = Time { year: t.year as u16, month: t.month, day: t.day, hour: t.hour, minute: t.minute, second: t.second };
+        Stamp { time, zone: Some((t.hour as i8 - utc.hour as i8).rem_euclid(24) * 4) }
+    }
+}

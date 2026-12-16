@@ -744,6 +744,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-files"
+version = "0.0.1"
+dependencies = [
+ "rusty-abi",
+ "rusty-files",
+ "rusty-fs",
+]
+
+[[package]]
 name = "rusty-fs"
 version = "0.0.1"
 dependencies = [
@@ -791,6 +800,7 @@ dependencies = [
  "rlsf",
  "rusty-abi",
  "rusty-compose",
+ "rusty-files",
  "rusty-hal",
 ]
 

@@ -68,6 +68,8 @@ pub struct Manifest<'a> {
 pub enum Error {
     /// Questa chiave vuole un numero intero di KB, da 1 a 32768.
     Number(&'static str),
+    /// Questa chiave vuole `yes` o `no`.
+    Choice(&'static str),
     /// La riga, contando da 1, non è `chiave = valore`.
     Line(usize),
     /// Manca questa chiave, o è vuota.
@@ -88,6 +90,7 @@ struct Fields<'a> {
     needs_en: Option<&'a str>,
     stack: Option<&'a str>,
     memory: Option<&'a str>,
+    card: Option<&'a str>,
 }
 
 /// Un numero di KB, o `usual` se la chiave non c'è.
@@ -113,6 +116,7 @@ impl<'a> Fields<'a> {
                 "main" => f.main = value,
                 "stack" => f.stack = value,
                 "memory" => f.memory = value,
+                "card" => f.card = value,
                 "needs" => f.needs = value,
                 "needs.en" => f.needs_en = value,
                 _ => {}
@@ -132,22 +136,32 @@ impl<'a> Manifest<'a> {
             name_en: f.name_en,
             version: f.version.ok_or(Error::Missing("version"))?,
             main,
-            quota: Quota { stack: kilobytes("stack", f.stack, Quota::USUAL.stack)?, memory: kilobytes("memory", f.memory, Quota::USUAL.memory)? },
+            quota: Quota {
+                stack: kilobytes("stack", f.stack, Quota::USUAL.stack)?,
+                memory: kilobytes("memory", f.memory, Quota::USUAL.memory)?,
+                card: match f.card {
+                    None | Some("no") => false,
+                    Some("yes") => true,
+                    Some(_) => return Err(Error::Choice("card")),
+                },
+            },
         })
     }
 }
 
-/// Quanta memoria vuole un programma, in KB. Chi non lo scrive ha [`Quota::USUAL`].
+/// Che cosa vuole un programma dal sistema. Chi non lo scrive ha [`Quota::USUAL`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Quota {
-    /// `stack`: la pila di ognuno dei due fili, nella RAM interna, che è poca: lì ogni funzione tiene i suoi conti.
+    /// `stack`, in KB: la pila di ognuno dei due fili, nella RAM interna, che è poca: lì ogni funzione tiene i suoi conti.
     pub stack: u32,
-    /// `memory`: memoria libera in PSRAM. Si azzera a ogni apertura, 5 ms ogni MB: chiedere ciò che serve.
+    /// `memory`, in KB: memoria libera in PSRAM. Si azzera a ogni apertura, 5 ms ogni MB: chiedere ciò che serve.
     pub memory: u32,
+    /// `card = yes`: leggere e cambiare tutti i file della microSD.
+    pub card: bool,
 }
 
 impl Quota {
-    pub const USUAL: Self = Self { stack: 16, memory: 2 << 10 };
+    pub const USUAL: Self = Self { stack: 16, memory: 2 << 10, card: false };
 }
 
 /// La scheda di una suite.
@@ -239,6 +253,13 @@ mod tests {
         for bad in ["stack = 0", "stack = -1", "stack = tanta", "stack = 99999999999"] {
             assert_eq!(quota(bad), Err(Error::Number("stack")), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_card_must_be_asked_for() {
+        let card = |more: &str| Manifest::parse(&["id = a\nname = b\nversion = 1\nmain = x\n", more].concat()).map(|m| m.quota.card);
+        assert_eq!((card(""), card("card = no"), card("card = yes")), (Ok(false), Ok(false), Ok(true)));
+        assert_eq!(card("card = forse"), Err(Error::Choice("card")));
     }
 
     #[test]

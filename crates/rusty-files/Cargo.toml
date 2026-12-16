@@ -1,0 +1,17 @@
+[package]
+name = "rusty-files"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Rusty-thing: risponde alle richieste sui file che un'app fa al sistema. Uguale sulla scheda e sul PC."
+
+[features]
+# Una scheda finta e chi la serve, per il PC.
+std = []
+
+[dependencies]
+rusty-abi = { path = "../rusty-abi" }
+rusty-fs = { path = "../rusty-fs" }
+
+[dev-dependencies]
+rusty-files = { path = ".", features = ["std"] }

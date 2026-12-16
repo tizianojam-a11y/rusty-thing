@@ -19,10 +19,11 @@ use core::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicBool, Ordering},
 };
+use crate::files;
 use critical_section::Mutex;
 use esp_hal::dma::Mem2MemEngine;
 use log::{info, warn};
-use rusty_abi::{self as abi, Error, FRAMES, Finger, Input, Span, Start, call};
+use rusty_abi::{self as abi, Error, FRAMES, Finger, Input, Span, Start, call, file};
 use rusty_bsp::{
     backlight::Backlight,
     panel::{self, Panel},
@@ -86,6 +87,8 @@ struct Front<'a> {
     stage: Stage<'a>,
     helper: Task,
     sp: usize,
+    /// L'app può usare i file della microSD.
+    card: bool,
     /// Le dita già giù all'apertura non contano finché non si staccano.
     held: bool,
     frames: u32,
@@ -210,6 +213,48 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
         Ok(0)
     }
 
+    fn file(&mut self, at: u32, len: u32) -> Result<u32, Error> {
+        if !self.front.as_ref().ok_or(Error::Busy)?.card {
+            return Err(Error::Denied);
+        }
+        let (bytes, _) = self.read::<{ size_of::<file::Request>() }>(at, len)?;
+        // SAFETY: `Request` è fatta solo di numeri senza buchi, e i byte che mancano sono zero.
+        let ask = unsafe { bytes.as_ptr().cast::<file::Request>().read_unaligned() };
+        let (start, len) = (ask.data.start, ask.data.len);
+        let fill = matches!(ask.op, file::VOLUME | file::NEXT | file::READ);
+        if len > file::MOST || fill && (start | len) % 64 != 0 {
+            return Err(Error::Value);
+        }
+        if len > 0 && !self.memory.holds(start, len, fill) {
+            return Err(Error::Pointer);
+        }
+        for path in [ask.path, ask.to] {
+            if path.len as usize > file::PATH {
+                return Err(Error::Value);
+            }
+            if path.len > 0 && !self.memory.holds(path.start, path.len, false) {
+                return Err(Error::Pointer);
+            }
+        }
+        // SAFETY: memoria dell'app, controllata qui sopra, e resta mappata finché `Hall` non ha aspettato la risposta.
+        unsafe { files::begin(&ask, fill) }?;
+        Ok(0)
+    }
+
+    fn filed(&mut self, at: u32, len: u32) -> Result<u32, Error> {
+        let len = len.min(size_of::<file::Answer>() as u32);
+        if self.front.is_none() {
+            return Err(Error::Busy);
+        }
+        if at % 8 != 0 || !self.memory.holds(at, len, true) {
+            return Err(Error::Pointer);
+        }
+        let answer = files::answer().ok_or(Error::Busy)?;
+        // SAFETY: memoria dell'app, controllata qui sopra; `Answer` è fatta solo di numeri, senza buchi.
+        unsafe { (&raw const answer).cast::<u8>().copy_to_nonoverlapping(at as *mut u8, len as usize) };
+        Ok(0)
+    }
+
     fn answer(&mut self, number: u32, [a, b, c, ..]: [u32; 6]) -> Result<(u32, u32), Error> {
         let one = |r: Result<u32, Error>| r.map(|a| (a, 0));
         match number {
@@ -255,6 +300,8 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
                 self.blits.wait();
                 Ok((0, 0))
             }
+            call::FILE => one(self.file(a, b)),
+            call::FILED => one(self.filed(a, b)),
             call::SHOW => one(self.front.as_mut().ok_or(Error::Busy)?.show()),
             _ => Err(Error::Unknown),
         }
@@ -443,10 +490,13 @@ impl Hall {
             memory: &memory,
             space: &space,
             blits: lane.blits(),
-            front: Some(Front { stage, helper, sp: stack_2 + pile, held, frames: 0 }),
+            front: Some(Front { stage, helper, sp: stack_2 + pile, card: quota.card, held, frames: 0 }),
             screen: Task::current(),
         };
         OPEN.store(true, Ordering::Release);
+        if quota.card {
+            files::open();
+        }
         let ready = rt::now();
         let exit = user::run(&space, entry as usize, fast, card, &mut door);
         let over = rt::now();
@@ -458,6 +508,9 @@ impl Hall {
         while BUSY.load(Ordering::Acquire) {
             user::kill();
             rt::park_until(rt::now() + 1_000);
+        }
+        if quota.card {
+            files::close();
         }
         let shown = door.front.as_ref().map_or(0, |f| f.frames);
         // Aspetta la copia in corso, se c'è.

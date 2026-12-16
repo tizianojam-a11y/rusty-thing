@@ -1225,6 +1225,14 @@ name = "rusty-compose"
 version = "0.0.1"
 
 [[package]]
+name = "rusty-files"
+version = "0.0.1"
+dependencies = [
+ "rusty-abi",
+ "rusty-fs",
+]
+
+[[package]]
 name = "rusty-fs"
 version = "0.0.1"
 
@@ -1304,6 +1312,7 @@ dependencies = [
  "block-device-driver",
  "embedded-hal-async",
  "esp-hal",
+ "rusty-files",
  "rusty-fs",
  "rusty-rt",
  "sdio",
@@ -1328,6 +1337,7 @@ dependencies = [
  "rusty-bsp",
  "rusty-bundle",
  "rusty-camera",
+ "rusty-files",
  "rusty-fs",
  "rusty-gfx",
  "rusty-hal",

@@ -307,8 +307,40 @@ impl<D: DiskMut> Volume<'_, D> {
         self.mark_all(&set.stream(), false)
     }
 
-    /// Cambia nome a un file o a una cartella, o sposta un file in un'altra cartella.
+    /// Cambia nome a un file o a una cartella, o sposta un file in un'altra cartella. Per spostare una cartella serve
+    /// sapere da dove passa la destinazione: [`Volume::relocate`].
     pub fn rename(&mut self, from: &Dir, name: &str, to: &Dir, new: &str) -> Got<D, ()> {
+        self.carry(from, name, to, new, false)
+    }
+
+    /// Sposta o cambia nome a qualsiasi cosa, per percorso dalla cartella principale. Una cartella non può finire dentro
+    /// sé stessa: si guarda ogni passo del percorso nuovo, e se c'è lei dà [`Fault::Refused`].
+    pub fn relocate(&mut self, from: &str, to: &str) -> Got<D, ()> {
+        let cut = |path: &'_ str| path.trim_matches('/').rfind('/').map_or(0, |i| i + 1);
+        let (from, to) = (from.trim_matches('/'), to.trim_matches('/'));
+        let ((from, name), (to, new)) = (from.split_at(cut(from)), to.split_at(cut(to)));
+        let from = self.folder(from, None)?;
+        let moved = self.find(from, name)?;
+        let to = self.folder(to, moved.is_dir().then(|| moved.first()))?;
+        self.carry(&from, name, &to, new, true)
+    }
+
+    /// La cartella con questo percorso. Passare da `not`, il primo cluster di un'altra, è un errore.
+    #[inline(never)]
+    fn folder(&mut self, path: &str, not: Option<u32>) -> Got<D, Dir> {
+        let mut dir = self.root();
+        for step in path.split('/').filter(|s| !s.is_empty()) {
+            let entry = self.find(dir, step)?;
+            if not == Some(entry.first()) {
+                return Err(Fault::Refused);
+            }
+            dir = entry.dir().ok_or(Fault::NotFound)?;
+        }
+        Ok(dir)
+    }
+
+    /// `free`: si sa già che una cartella non finisce dentro sé stessa.
+    fn carry(&mut self, from: &Dir, name: &str, to: &Dir, new: &str, free: bool) -> Got<D, ()> {
         self.wake()?;
         let (mut from, mut to) = (self.fresh(from)?, self.fresh(to)?);
         let same = from.stream.first == to.stream.first;
@@ -316,7 +348,7 @@ impl<D: DiskMut> Volume<'_, D> {
         let name = self.wanted(name)?;
         let spot = self.look(&mut from, &name, 1, &mut set)?.found.ok_or(Fault::NotFound)?;
         // Una cartella spostata dentro sé stessa sparirebbe con tutto ciò che contiene.
-        if !set.plain() || set.is_dir() && !same {
+        if !set.plain() || set.is_dir() && !same && !free {
             return Err(Fault::Refused);
         }
         let new = self.wanted(new)?;

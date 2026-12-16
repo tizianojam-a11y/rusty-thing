@@ -76,13 +76,13 @@ pub struct Time {
 
 impl Time {
     /// I 32 bit che exFAT ha preso da FAT.
-    fn unpack(v: u32) -> Self {
+    pub fn unpack(v: u32) -> Self {
         let part = |at: u32, bits: u32| (v >> at & ((1 << bits) - 1)) as u8;
         Self { year: 1980 + part(25, 7) as u16, month: part(21, 4), day: part(16, 5), hour: part(11, 5), minute: part(5, 6), second: part(0, 5) * 2 }
     }
 
     /// Il contrario. Prima del 1980 e dopo il 2107 non si può scrivere: si usa l'estremo.
-    pub(crate) fn pack(&self) -> u32 {
+    pub fn pack(&self) -> u32 {
         let part = |v: u8, low: u8, high: u8, at: u32| (v.clamp(low, high) as u32) << at;
         let year = self.year.clamp(1980, 2107) as u32 - 1980;
         year << 25 | part(self.month, 1, 12, 21) | part(self.day, 1, 31, 16) | part(self.hour, 0, 23, 11) | part(self.minute, 0, 59, 5) | part(self.second / 2, 0, 29, 0)
@@ -112,6 +112,11 @@ impl Entry {
 
     pub fn file(&self) -> Option<File> {
         (!self.folder).then_some(self.file)
+    }
+
+    /// Il primo cluster: due cartelle sono la stessa quando è lo stesso.
+    pub(crate) fn first(&self) -> u32 {
+        self.file.stream.first
     }
 
     pub fn dir(&self) -> Option<Dir> {

@@ -1,10 +1,12 @@
 //! Il task della microSD: riconosce la scheda, racconta che cosa c'è, e la formatta quando l'utente l'ha confermato.
 
+use crate::files;
 use core::{cell::Cell, sync::atomic::{AtomicBool, AtomicU32, Ordering}};
 use critical_section::Mutex;
 use log::{info, warn};
 use static_cell::ConstStaticCell;
 use rusty_fs::{BLOCK, Blank, Desk, Disk, Fault, Format, Stamp, Time, Trouble, Volume, identify, parts, renew};
+use rusty_files::{Client, Shelf, Signal, Stop};
 use rusty_rt as rt;
 use rusty_sd::Sd;
 use rusty_ui::storage::{self, Action, Card, Health, Label, SHOWN, State};
@@ -85,6 +87,8 @@ fn tell(state: State, screen: rt::Task) {
 
 /// I blocchi di lavoro del volume aperto: fuori dalla pila, e ne basta una.
 static DESK: ConstStaticCell<Desk> = ConstStaticCell::new(Desk::new());
+/// I file che l'app in primo piano ha aperto.
+static SHELF: ConstStaticCell<Shelf> = ConstStaticCell::new(Shelf::new());
 
 pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8]) -> ! {
     let desk = DESK.take();
@@ -100,7 +104,20 @@ pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8]) -> ! {
     }
     // Una volta all'avvio, perché la scheda sia già pronta per chi la usa.
     let mut inside = look(&mut card, screen, space, desk);
+    let shelf = SHELF.take();
+    // Cresce a ogni scheda riconosciuta per un'app: così chi la usa si accorge che è un'altra.
+    let mut id = 1;
     loop {
+        if let Some(mut app) = files::Session::open(screen) {
+            wish(|w| w.out = false);
+            let known = inside && matches!(state(), State::In(_));
+            if attend(&mut card, known, &mut id, desk, shelf, space, &mut app) {
+                // I conti di prima non valgono più: si rifanno quando qualcuno apre la pagina.
+                inside = false;
+                tell(State::Looking, screen);
+            }
+            continue;
+        }
         let Wish { watched, out, erase } = wanted();
         if erase {
             wish(|w| w.erase = false);
@@ -128,6 +145,35 @@ pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8]) -> ! {
             inside = look(&mut card, screen, space, desk);
         }
         rt::park_until(rt::now() + CHECK);
+    }
+}
+
+/// Serve i file a un'app finché non si chiude. `known`: la scheda è già riconosciuta. Dice se quello che si sapeva di lei non
+/// vale più.
+#[inline(never)]
+fn attend(card: &mut Sd, known: bool, id: &mut u32, desk: &mut Desk, shelf: &mut Shelf, space: &mut [u8], app: &mut files::Session) -> bool {
+    let (mut here, mut stale) = (known && card.is_there(), !known);
+    loop {
+        match app.wait(false) {
+            Signal::Over => return stale,
+            Signal::Rest => continue,
+            Signal::Ask => {}
+        }
+        if !here {
+            stale = true;
+            if card.open().is_err() {
+                app.reply(rusty_files::error(rusty_abi::Error::Gone));
+                continue;
+            }
+            *id += 1;
+        }
+        match rusty_files::serve(card, *id, desk, shelf, space, app) {
+            Stop::Over { changed } => return stale | changed,
+            Stop::Gone => {
+                info!("microSD: non risponde più");
+                here = false;
+            }
+        }
     }
 }
 

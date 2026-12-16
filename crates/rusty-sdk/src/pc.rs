@@ -7,6 +7,9 @@
 //! Un'app per processo: le sue variabili statiche non tornano com'erano.
 
 use rusty_abi::{FRAMES, Input};
+pub use rusty_files::pc::Reader;
+#[cfg(feature = "alloc")]
+use rusty_files::pc::{Parcel, Place};
 use std::{
     boxed::Box,
     cell::Cell,
@@ -29,9 +32,15 @@ pub trait Board: Send {
     fn show(&mut self, frame: &[u16]) -> bool;
     /// Il prossimo stato delle dita.
     fn input(&mut self) -> Input;
+    /// Il lettore di microSD, per un'app che ne ha il permesso. Lo si chiede una volta, all'inizio.
+    fn reader(&mut self) -> Option<Reader> {
+        None
+    }
 }
 
 struct System {
+    #[cfg_attr(not(feature = "alloc"), allow(dead_code))]
+    files: Option<rusty_files::pc::Service>,
     board: Mutex<Box<dyn Board>>,
     born: Instant,
     /// Le sveglie dei due fili.
@@ -54,7 +63,8 @@ fn system() -> &'static System {
 struct Over(u32);
 
 /// Esegue l'app finché non finisce, e ne restituisce il codice.
-pub fn run(main: fn(crate::App), english: bool, board: Box<dyn Board>) -> u32 {
+pub fn run(main: fn(crate::App), english: bool, mut board: Box<dyn Board>) -> u32 {
+    let files = board.reader().map(|r| rusty_files::pc::Service::start(r, || unpark(0)));
     // I framebuffer e le stanze sono allineati come sulla scheda.
     #[repr(C, align(64))]
     #[derive(Clone, Copy)]
@@ -63,7 +73,7 @@ pub fn run(main: fn(crate::App), english: bool, board: Box<dyn Board>) -> u32 {
     let frames = memory(WIDTH * HEIGHT * 2 * FRAMES);
     assert!(
         SYSTEM
-            .set(System { board: Mutex::new(board), born: Instant::now(), awake: Default::default(), frames, back: AtomicUsize::new(0) })
+            .set(System { files, board: Mutex::new(board), born: Instant::now(), awake: Default::default(), frames, back: AtomicUsize::new(0) })
             .is_ok(),
         "un'app per processo"
     );
@@ -136,6 +146,27 @@ pub unsafe fn copy(to: *mut u8, from: *const u8, len: usize) {
 }
 
 pub fn sync() {}
+
+/// # Safety
+/// Come sulla scheda: `data` è di chi risponde finché [`filed`] non dice che ha finito.
+#[cfg(feature = "alloc")]
+pub unsafe fn file(op: u32, file: u32, at: u64, path: &str, to: &str, data: (*mut u8, usize), fill: bool) -> Result<(), rusty_abi::Error> {
+    use std::string::ToString;
+    let files = system().files.as_ref().ok_or(rusty_abi::Error::Denied)?;
+    let data = match data {
+        (_, 0) => Place::None,
+        (at, len) if fill => Place::To(at, len),
+        (at, len) => Place::From(at, len),
+    };
+    // SAFETY: lo promette chi chiama.
+    unsafe { files.begin(Parcel { op, file, path: path.to_string(), to: to.to_string(), data, at }) };
+    Ok(())
+}
+
+#[cfg(feature = "alloc")]
+pub fn filed() -> Option<rusty_abi::file::Answer> {
+    system().files.as_ref()?.answer()
+}
 
 pub fn show() -> u32 {
     let s = system();

@@ -157,6 +157,12 @@ fn patient<T>(f: impl Future<Output = Result<T, MmcError>>) -> Result<T, MmcErro
     rt::block_on_until(f, rt::now() + PATIENCE).unwrap_or(Err(MmcError::Timeout))
 }
 
+impl rusty_files::Card for Sd {
+    fn is_there(&mut self) -> bool {
+        Sd::is_there(self)
+    }
+}
+
 impl Disk for Sd {
     type Error = Fault;
 

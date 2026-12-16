@@ -12,8 +12,8 @@
 
 #![no_std]
 
-/// Quante chiamate ci sono: cresce a ogni aggiunta.
-pub const VERSION: u32 = 1;
+/// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD.
+pub const VERSION: u32 = 2;
 
 /// I numeri delle chiamate.
 pub mod call {
@@ -41,6 +41,128 @@ pub mod call {
     /// `() -> indice`. Manda a schermo il framebuffer appena disegnato, al prossimo quadro del pannello, e dice in quale
     /// disegnare adesso. Aspetta solo se non ce n'è uno libero.
     pub const SHOW: u32 = 9;
+    /// `(richiesta, byte)`. Comincia un'operazione sui file, descritta da una [`Request`](super::file::Request), e torna
+    /// subito. Una per volta: la memoria indicata resta impegnata finché [`FILED`] non dà la risposta, che sveglia il primo
+    /// filo. La vuole il permesso `card = yes` nella scheda dell'app. Solo il primo filo.
+    pub const FILE: u32 = 10;
+    /// `(dove, byte)`. La risposta all'ultima [`FILE`], una [`Answer`](super::file::Answer); [`Error::Busy`](super::Error)
+    /// se non è ancora pronta o se non c'era niente da aspettare.
+    pub const FILED: u32 = 11;
+}
+
+/// I file della microSD.
+///
+/// Un percorso comincia col numero del volume, da 1: `1/foto/mare.jpg`. Quasi tutte le schede ne hanno uno solo. I nomi si
+/// separano con `/`, sono in UTF-8, e maiuscole e minuscole sono la stessa cosa.
+///
+/// Un file si scrive in tre tempi, `CREATE`, `WRITE` quante volte serve e `COMMIT`: finché non c'è il terzo non compare, e
+/// quello che c'era prima resta intero anche se manca la corrente.
+pub mod file {
+    use super::Span;
+
+    /// Il byte di `data` in una richiesta, al massimo. Per leggere, `data` comincia e finisce a multipli di 64.
+    pub const MOST: u32 = 256 * 1024;
+    /// Byte di un percorso, al massimo.
+    pub const PATH: usize = 1024;
+
+    /// Com'è la scheda. `value`: un numero che cambia quando la tolgono o ne mettono un'altra; `flags`: quanti volumi ha;
+    /// `size`: quanto è grande. [`Error::Gone`](super::Error) se non c'è.
+    pub const CARD: u32 = 0;
+    /// Il volume numero `file`, da 1. `size`: quanto contiene; `flags`: [`WRITABLE`]; in `data` la sua etichetta, `value` byte.
+    pub const VOLUME: u32 = 1;
+    /// Quanti byte liberi ha il volume numero `file`, in `size`. Si contano davvero: può volerci mezzo secondo.
+    pub const FREE: u32 = 2;
+    /// Apre il file o la cartella `path`. `value`: il suo numero, per le richieste qui sotto; poi `size`, `changed`, `flags`.
+    /// Se ne tengono aperti [`OPEN_MOST`].
+    pub const OPEN: u32 = 3;
+    /// Chiude `file`. Chiudere un file in preparazione lo butta via.
+    pub const CLOSE: u32 = 4;
+    /// Le prossime voci della cartella `file`, in `data`: ognuna è una [`Entry`] seguita dal nome, fino al prossimo multiplo
+    /// di 8. `value`: quanti byte, zero quando sono finite; `size`: quante voci rovinate si sono saltate finora.
+    pub const NEXT: u32 = 5;
+    /// Legge da `at` fino a riempire `data`. `value`: quanti byte, meno solo alla fine del file.
+    pub const READ: u32 = 6;
+    /// Comincia a preparare un file lungo `at` byte, o zero se non si sa, nel volume di `path`. `value`: il suo numero. Se ne
+    /// prepara uno per volta: il precedente va perso.
+    pub const CREATE: u32 = 7;
+    /// Aggiunge `data` in fondo al file in preparazione `file`.
+    pub const WRITE: u32 = 8;
+    /// Dà al file in preparazione `file` il nome `path`. [`Error::Exists`](super::Error) se c'è già. `at`: di quando è, come
+    /// in `changed`, o zero per adesso.
+    pub const COMMIT: u32 = 9;
+    /// Una cartella nuova, `path`.
+    pub const FOLDER: u32 = 10;
+    /// Cancella `path`: un file, o una cartella vuota.
+    pub const REMOVE: u32 = 11;
+    /// Sposta o cambia nome: da `path` a `to`, nello stesso volume. Una cartella non può finire dentro sé stessa.
+    pub const MOVE: u32 = 12;
+
+    /// File e cartelle aperti insieme.
+    pub const OPEN_MOST: usize = 8;
+
+    pub const IS_FOLDER: u32 = 1;
+    /// Nascosto, o del sistema.
+    pub const HIDDEN: u32 = 2;
+    pub const WRITABLE: u32 = 4;
+
+    /// Che cosa si vuole. I campi che un'operazione non nomina non contano.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+    #[repr(C)]
+    pub struct Request {
+        pub op: u32,
+        pub file: u32,
+        pub path: Span,
+        pub to: Span,
+        pub data: Span,
+        pub at: u64,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+    #[repr(C)]
+    pub struct Answer {
+        /// Zero, o un [`Error`](super::Error) come in `a0`.
+        pub error: u32,
+        pub value: u32,
+        pub size: u64,
+        /// L'ultima modifica, nei 32 bit di exFAT: anno dal 1980 (7), mese (4), giorno (5), ora (5), minuto (6), secondi a due
+        /// a due (5).
+        pub changed: u32,
+        pub flags: u32,
+    }
+
+    /// Una voce di una cartella. Dopo c'è il nome.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+    #[repr(C)]
+    pub struct Entry {
+        pub size: u64,
+        pub changed: u32,
+        pub flags: u16,
+        /// Byte del nome.
+        pub name: u16,
+    }
+
+    impl Entry {
+        pub const BYTES: usize = size_of::<Self>();
+
+        /// Quanto occupa col suo nome.
+        pub const fn span(name: usize) -> usize {
+            Self::BYTES + name.next_multiple_of(8)
+        }
+
+        pub fn to_bytes(&self) -> [u8; Self::BYTES] {
+            let mut b = [0; Self::BYTES];
+            b[..8].copy_from_slice(&self.size.to_le_bytes());
+            b[8..12].copy_from_slice(&self.changed.to_le_bytes());
+            b[12..14].copy_from_slice(&self.flags.to_le_bytes());
+            b[14..].copy_from_slice(&self.name.to_le_bytes());
+            b
+        }
+
+        pub fn from_bytes(b: &[u8; Self::BYTES]) -> Self {
+            let n = |from: usize, len: usize| b[from..from + len].iter().rev().fold(0u64, |n, &b| n << 8 | b as u64);
+            Self { size: n(0, 8), changed: n(8, 4) as u32, flags: n(12, 2) as u16, name: n(14, 2) as u16 }
+        }
+    }
 }
 
 /// Che cosa può andare storto. In `a0` c'è il numero col segno meno.
@@ -57,6 +179,26 @@ pub enum Error {
     Busy = 4,
     /// L'hardware ha detto di no.
     Device = 5,
+    /// Non c'è niente con questo nome, o il file non è più aperto.
+    NotFound = 6,
+    /// C'è già qualcosa con questo nome.
+    Exists = 7,
+    /// Non c'è più posto.
+    Full = 8,
+    /// Qui si legge soltanto.
+    ReadOnly = 9,
+    /// Un nome che non si può dare.
+    Name = 10,
+    /// Non si fa: una cartella piena da cancellare, un file protetto, una cartella dentro sé stessa.
+    Refused = 11,
+    /// Ciò che c'è scritto sulla scheda non torna.
+    Broken = 12,
+    /// Un volume in un formato che non si legge.
+    Format = 13,
+    /// La microSD non c'è, o non c'è più.
+    Gone = 14,
+    /// L'app non ha chiesto questo permesso nella sua scheda.
+    Denied = 15,
 }
 
 impl Error {
@@ -72,6 +214,16 @@ impl Error {
             3 => Err(Error::Value),
             4 => Err(Error::Busy),
             5 => Err(Error::Device),
+            6 => Err(Error::NotFound),
+            7 => Err(Error::Exists),
+            8 => Err(Error::Full),
+            9 => Err(Error::ReadOnly),
+            10 => Err(Error::Name),
+            11 => Err(Error::Refused),
+            12 => Err(Error::Broken),
+            13 => Err(Error::Format),
+            14 => Err(Error::Gone),
+            15 => Err(Error::Denied),
             _ => Err(Error::Unknown),
         }
     }
@@ -154,13 +306,23 @@ mod tests {
         assert_eq!((size_of::<Start>(), align_of::<Start>()), (56, 4));
         assert_eq!((size_of::<Input>(), align_of::<Input>()), (48, 4));
         assert_eq!(core::mem::offset_of!(Input, buttons), 44);
+        assert_eq!((size_of::<file::Request>(), align_of::<file::Request>()), (40, 8));
+        assert_eq!((size_of::<file::Answer>(), align_of::<file::Answer>()), (24, 8));
+        let e = file::Entry { size: 0x1234_5678_9ABC, changed: 77, flags: 3, name: 400 };
+        assert_eq!(file::Entry::from_bytes(&e.to_bytes()), e);
     }
 
     #[test]
     fn errors() {
-        for e in [Error::Unknown, Error::Pointer, Error::Value, Error::Busy, Error::Device] {
-            assert_eq!(Error::check(e.code()), Err(e));
+        let mut known = 0;
+        for n in 1..100u32 {
+            match Error::check(n.wrapping_neg()) {
+                Err(Error::Unknown) => assert!(n == 1 || n > known),
+                Err(e) => (assert_eq!(e.code(), n.wrapping_neg()), known = n).0,
+                Ok(_) => panic!("{n}"),
+            }
         }
+        assert_eq!(known, Error::Denied as u32);
         assert_eq!(Error::check(0), Ok(0));
         assert_eq!(Error::check(0x4800_0000), Ok(0x4800_0000));
         assert_eq!(Error::check((-100i32) as u32), Err(Error::Unknown));

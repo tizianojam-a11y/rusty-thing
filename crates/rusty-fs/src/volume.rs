@@ -141,6 +141,11 @@ impl<'d, D: Disk> Volume<'d, D> {
         self.disk
     }
 
+    /// La scheda, per chiederle se c'è ancora. Chi ci scrive da qui rovina il volume.
+    pub fn disk(&mut self) -> &mut D {
+        &mut self.disk
+    }
+
     pub fn format(&self) -> Format {
         self.map.format
     }

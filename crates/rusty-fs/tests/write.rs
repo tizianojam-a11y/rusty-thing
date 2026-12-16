@@ -344,6 +344,13 @@ fn what_cannot_be_done_is_refused() {
     assert_eq!(v.remove(&root, "tre"), Err(Fault::NotFound));
     assert_eq!(v.rename(&root, "due", &root, "Cartella"), Err(Fault::Exists));
     assert_eq!(v.rename(&root, "cartella", &inner, "x"), Err(Fault::Refused), "dentro sé stessa");
+    v.make_dir(&inner, "b", NOW).unwrap();
+    for (from, to) in [("cartella", "cartella/x"), ("cartella", "/cartella/b/x/"), ("CARTELLA/b", "cartella/B/c")] {
+        assert_eq!(v.relocate(from, to), Err(Fault::Refused), "{from} in {to}");
+    }
+    assert_eq!(v.relocate("cartella", "nessuna/x"), Err(Fault::NotFound));
+    v.relocate("cartella/b", "fuori").unwrap();
+    v.remove(&root, "fuori").unwrap();
     // Un file in preparazione scavalcato da un altro non si salva più.
     let first = v.draft(0).unwrap();
     let _second = v.draft(0).unwrap();
@@ -453,7 +460,8 @@ fn anything(v: &mut Volume<'static, Card>, model: &mut Tree, dice: &mut Dice, mo
             let new = names[dice.roll(names.len())].to_string();
             let target = format!("{to}{new}");
             let t = dir(v, to.trim_end_matches('/'));
-            match v.rename(&d, &name, &t, &new) {
+            let by_path = dice.roll(2) == 0;
+            match if by_path { v.relocate(&path, &target) } else { v.rename(&d, &name, &t, &new) } {
                 Ok(()) => {
                     let was = model.remove(&path).unwrap();
                     let moved: Vec<_> = model.keys().filter(|k| k.starts_with(&format!("{path}/"))).cloned().collect();
@@ -466,7 +474,10 @@ fn anything(v: &mut Volume<'static, Card>, model: &mut Tree, dice: &mut Dice, mo
                 }
                 Err(Fault::NotFound) => { assert!(was.is_none(), "{path}"); false }
                 Err(Fault::Exists) => { assert!(model.contains_key(&target) && target != path, "{path}"); false }
-                Err(Fault::Refused) => { assert!(was == Some(None) && to != folder, "{path}"); false }
+                Err(Fault::Refused) => {
+                    assert!(was == Some(None) && to != folder && (!by_path || target.starts_with(&format!("{path}/"))), "{path}");
+                    false
+                }
                 Err(Fault::Full) => false,
                 Err(e) => panic!("{path}: {e:?}"),
             }

@@ -24,7 +24,11 @@
 
 #[cfg(not(target_os = "none"))]
 extern crate std;
+#[cfg(feature = "alloc")]
+extern crate alloc;
 
+#[cfg(feature = "alloc")]
+pub mod files;
 #[cfg(all(feature = "alloc", target_os = "none"))]
 mod heap;
 #[cfg(not(target_os = "none"))]
@@ -110,7 +114,7 @@ pub fn now() -> u64 {
     sys::now()
 }
 
-/// Ferma l'app finché non c'è un tocco nuovo o arriva `deadline`. Intanto il core è di chi ne ha bisogno, o riposa. Può
+/// Ferma l'app finché non c'è un tocco nuovo, la risposta di un file, o arriva `deadline`. Intanto il core è di chi ne ha bisogno, o riposa. Può
 /// tornare anche prima, senza motivo.
 pub fn wait_until(deadline: u64) {
     sys::park_until(deadline);

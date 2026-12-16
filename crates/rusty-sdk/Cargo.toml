@@ -9,8 +9,17 @@ description = "Rusty-thing: ciò che serve a scrivere un'app. Sulla scheda chiam
 # `Vec`, `Box` e compagni, presi dalla memoria dell'app. Basta accenderla.
 alloc = ["dep:rlsf"]
 
+[target.'cfg(not(target_os = "none"))'.dependencies]
+rusty-files = { path = "../rusty-files", features = ["std"] }
+
 [dependencies]
 rusty-abi = { path = "../rusty-abi" }
 rusty-compose = { path = "../rusty-compose" }
 rusty-hal = { path = "../rusty-hal" }
+
+[target.'cfg(target_os = "none")'.dependencies]
 rlsf = { version = "0.2", optional = true, default-features = false }
+
+[[test]]
+name = "files"
+required-features = ["alloc"]

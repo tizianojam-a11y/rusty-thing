@@ -19,7 +19,7 @@ pub struct Parts {
 }
 
 impl Parts {
-    const NONE: Self = Self { list: [Part { start: 0, blocks: 0 }; MOST], len: 0 };
+    pub const NONE: Self = Self { list: [Part { start: 0, blocks: 0 }; MOST], len: 0 };
 
     /// Tiene solo ciò che sta nel disco.
     fn push(&mut self, start: u64, blocks: u64, disk: u64) {

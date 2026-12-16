@@ -1,7 +1,7 @@
 //! Le chiamate al sistema, sulla scheda. Ognuna è un `ecall`: 173 cicli andata e ritorno (docs/bench/bench.md).
 
 use core::arch::asm;
-use rusty_abi::{Error, Input, call};
+use rusty_abi::{Error, Input, Span, call};
 
 /// Le chiamate rispettano la convenzione del C: si perdono solo i registri che perderebbe una funzione.
 ///
@@ -81,6 +81,29 @@ pub unsafe fn copy(to: *mut u8, from: *const u8, len: usize) {
 pub fn sync() {
     // SAFETY: non ha puntatori.
     unsafe { ask(call::SYNC, [0; 3]) };
+}
+
+/// Comincia un'operazione sui file. `data`: la memoria, quanta, e se è il sistema a riempirla.
+///
+/// # Safety
+/// `data` è memoria dell'app, e nessuno la usa finché [`filed`] non dà la risposta.
+#[cfg(feature = "alloc")]
+pub unsafe fn file(op: u32, file: u32, at: u64, path: &str, to: &str, data: (*mut u8, usize), _fill: bool) -> Result<(), Error> {
+    let text = |s: &str| Span { start: s.as_ptr() as u32, len: s.len() as u32 };
+    let ask = rusty_abi::file::Request { op, file, path: text(path), to: text(to), data: Span { start: data.0 as u32, len: data.1 as u32 }, at };
+    // SAFETY: il sistema copia richiesta e percorsi prima di tornare; di `data` risponde chi chiama.
+    Error::check(unsafe { self::ask(call::FILE, [&raw const ask as u32, size_of_val(&ask) as u32, 0]) }.0).map(|_| ())
+}
+
+/// La risposta all'ultima [`file`], se è pronta.
+#[cfg(feature = "alloc")]
+pub fn filed() -> Option<rusty_abi::file::Answer> {
+    let mut answer = rusty_abi::file::Answer::default();
+    // SAFETY: il sistema scrive al massimo i byte detti.
+    match Error::check(unsafe { ask(call::FILED, [&raw mut answer as u32, size_of_val(&answer) as u32, 0]) }.0) {
+        Err(Error::Busy) => None,
+        r => (sure(r.map_or_else(Error::code, |n| n)), Some(answer)).1,
+    }
 }
 
 pub fn show() -> u32 {

@@ -6,6 +6,7 @@ publish = false
 description = "La microSD di Rusty-thing, a 4 bit e 40 MHz con DMA. Legge e scrive."
 
 [dependencies]
+rusty-files = { path = "../../crates/rusty-files" }
 rusty-fs = { path = "../../crates/rusty-fs" }
 rusty-rt = { path = "../rt" }
 esp-hal = { version = "1.3.0", features = ["esp32p4", "log-04", "unstable"] }
