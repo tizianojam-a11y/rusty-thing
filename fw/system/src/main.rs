@@ -518,7 +518,7 @@ fn main() -> ! {
     let _core1 = cpu.start_app_core(BOOT1.take(), || rt::run_second_core()).expect("secondo core");
     rt::spawn("log", PRIO_LOG, Cpu::ProCpu, LOG.take(), || rt::block_on(usb_log::pump()));
     rt::spawn("guardia", PRIO_GUARD, Cpu::ProCpu, GUARD.take(), move || guard(keeper));
-    let helper = rt::spawn("aiuto", PRIO_SCREEN, Cpu::AppCpu, HELPER.take(), || gfx::worker(other));
+    let helper = rt::spawn("aiuto", PRIO_SCREEN, Cpu::AppCpu, HELPER.take(), || gfx::worker(other, |_| false));
     service::notify(Task::current());
     let storage = STORAGE.take();
     let space = psram.split_off_mut(..storage::SPACE).expect("PSRAM finita");

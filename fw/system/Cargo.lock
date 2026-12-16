@@ -1217,6 +1217,10 @@ name = "rusty-camera"
 version = "0.0.1"
 
 [[package]]
+name = "rusty-compose"
+version = "0.0.1"
+
+[[package]]
 name = "rusty-fs"
 version = "0.0.1"
 
@@ -1225,6 +1229,7 @@ name = "rusty-gfx"
 version = "0.0.1"
 dependencies = [
  "esp-hal",
+ "rusty-compose",
  "rusty-rt",
 ]
 

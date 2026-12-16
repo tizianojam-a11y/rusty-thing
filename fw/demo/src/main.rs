@@ -156,7 +156,7 @@ fn main() -> ! {
     rt::spawn("log", PRIO_LOG, Cpu::ProCpu, LOG.take(), || rt::block_on(usb_log::pump()));
     let helper = Some(rt::spawn("ppu", PRIO_FRAME, Cpu::AppCpu, WORKER.take(), move || {
         enable_vectors();
-        gfx::worker(lane1)
+        gfx::worker(lane1, |_| false)
     }));
 
     let (w, h) = panel.size();

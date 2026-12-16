@@ -1,0 +1,8 @@
+[package]
+name = "rusty-compose"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Rusty-thing: un quadro composto a fasce da due fili. Lo usano il sistema e le app."
+
+[dependencies]

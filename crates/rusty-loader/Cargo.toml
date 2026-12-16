@@ -1,0 +1,8 @@
+[package]
+name = "rusty-loader"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Rusty-thing: mette in memoria un'app e i suoi moduli, da file ELF. no_std, nessuna allocazione."
+
+[dependencies]

@@ -1,0 +1,8 @@
+[package]
+name = "rusty-abi"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Rusty-thing: il patto tra il sistema e le app. Numeri delle chiamate e strutture che passano di qua e di la'."
+
+[dependencies]

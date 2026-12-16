@@ -701,11 +701,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "rusty-abi"
+version = "0.0.1"
+
+[[package]]
 name = "rusty-bundle"
 version = "0.0.1"
 
 [[package]]
 name = "rusty-camera"
+version = "0.0.1"
+
+[[package]]
+name = "rusty-compose"
 version = "0.0.1"
 
 [[package]]
@@ -745,6 +753,10 @@ version = "0.0.1"
 dependencies = [
  "critical-section",
 ]
+
+[[package]]
+name = "rusty-loader"
+version = "0.0.1"
 
 [[package]]
 name = "rusty-mem"
