@@ -1,5 +1,12 @@
 # Log delle sessioni
 
+## 2026-12-16 (i fogli di calcolo)
+- **Rusty-Xc3l**: apre, scrive e salva `.xlsx`, e legge e scrive CSV. Formule in italiano, celle toccate nella formula, formati, colori, bordi, ordinamento, più fogli, riquadri bloccati. `docs/adr/0021`.
+- Sulla scheda, con 15.000 celle: 52 ms per rifare i 7500 conti che dipendono da una cella, 4 ms per uno schermo, 0,64 s per aprire, 0,81 per salvare.
+- **Trovato misurando**: con 20 MB chiesti l'app non si sarebbe aperta. Ora un'app grande si accontenta di ciò che c'è, se manca meno di un quarto.
+- I modelli (`.dotx`, `.xltx`) si aprono come copia e diventano documenti veri. **Mai usato a mano.**
+- Prossimo: Rusty-Pr3z.
+
 ## 2026-12-16 (si scrivono documenti Word)
 - **Rusty-W0rd**: apre, scrive e salva `.docx` e testo semplice. Titoli, grassetto, colori, elenchi, tabelle, foto, cerca, annulla. Ciò che non conosce lo lascia com'era. `docs/adr/0020`.
 - Salvando il file nuovo prende il posto del vecchio solo quando è al sicuro sulla microSD (`REPLACE`, versione 6 del patto).

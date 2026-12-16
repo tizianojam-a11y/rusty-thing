@@ -9,7 +9,7 @@ use alloc::{format, string::String, vec::Vec};
 use rusty_desk::{
     Desk,
     album::Album,
-    shell::{Act, BACK, Paper, Saved},
+    shell::{Act, BACK, Pane, Paper, Saved},
     slide::{Felt, Slide},
 };
 use rusty_hal::TouchState;
@@ -450,6 +450,7 @@ impl Page {
 }
 
 impl Paper for Page {
+    type Pane = Self;
     const TITLE: &'static str = "Rusty-W0rd";
     const NEW: (&'static str, &'static str) = ("Nuovo", "New");
     const ENDING: &'static str = ".docx";
@@ -480,6 +481,10 @@ impl Paper for Page {
 
     fn edits(&self) -> u32 {
         self.doc.edits()
+    }
+
+    fn copy(&self) -> bool {
+        self.doc.template()
     }
 
     fn name(&self, d: &Desk) -> String {
@@ -668,6 +673,12 @@ impl Paper for Page {
         next.min(self.slide.hold_at().unwrap_or(u64::MAX))
     }
 
+    fn pane(&self) -> &Self {
+        self
+    }
+}
+
+impl Pane for Page {
     fn paint(&self, d: &Desk, p: &mut Painter, saved: Saved) {
         let view = self.view();
         let chosen = Some(self.chosen).filter(|c| c.0 != c.1);

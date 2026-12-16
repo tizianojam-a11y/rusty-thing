@@ -360,6 +360,84 @@ fn grid(p: P) -> bool {
     frame < 1.2 || segment(p, (5.0, 13.0), (27.0, 13.0)) < 1.0 || segment(p, (5.0, 19.5), (27.0, 19.5)) < 1.0 || segment(p, (13.0, 6.0), (13.0, 26.0)) < 1.0
 }
 
+/// La tastiera che se ne va: una freccia in giù sotto a una riga di tasti.
+fn hide(p: P) -> bool {
+    let keys = [8.0, 13.3, 18.7, 24.0].iter().any(|x| block(p, (*x, 8.5), (1.5, 1.5), 0.6) < 0.0) || segment(p, (10.0, 14.0), (22.0, 14.0)) < 1.2;
+    keys || polyline(p, &[(9.5, 19.0), (16.0, 25.5), (22.5, 19.0)]) < PEN
+}
+
+/// Righe sempre più lunghe, e dalla parte di chi legge una freccia.
+fn steps(p: P, rows: [f32; 4]) -> bool {
+    rows.iter().enumerate().any(|(i, w)| segment(p, (5.0, 7.0 + 6.0 * i as f32), (5.0 + w, 7.0 + 6.0 * i as f32)) < 1.3)
+}
+
+fn up_sort(p: P) -> bool {
+    steps(p, [4.0, 7.0, 10.0, 13.0]) || segment(p, (25.0, 6.0), (25.0, 26.0)).min(polyline(p, &[(21.0, 21.5), (25.0, 26.0), (29.0, 21.5)])) < 1.3
+}
+
+fn down_sort(p: P) -> bool {
+    steps(p, [13.0, 10.0, 7.0, 4.0]) || segment(p, (25.0, 6.0), (25.0, 26.0)).min(polyline(p, &[(21.0, 21.5), (25.0, 26.0), (29.0, 21.5)])) < 1.3
+}
+
+fn wrap(p: P) -> bool {
+    let turn = segment(p, (5.0, 16.0), (22.5, 16.0)).min(arc(p, (22.5, 20.0), 4.0, 270.0, 450.0)).min(segment(p, (22.5, 24.0), (16.0, 24.0)));
+    segment(p, (5.0, 8.0), (27.0, 8.0)).min(segment(p, (5.0, 24.0), (10.0, 24.0))).min(turn).min(polyline(p, &[(19.0, 20.8), (15.6, 24.0), (19.0, 27.2)])) < 1.3
+}
+
+/// Due frecce che si vengono incontro dentro a un riquadro.
+fn merge(p: P) -> bool {
+    let frame = block(p, (16.0, 16.0), (12.0, 8.5), 1.5).abs();
+    let arrows = segment(p, (7.0, 16.0), (13.5, 16.0)).min(polyline(p, &[(10.8, 13.0), (13.8, 16.0), (10.8, 19.0)]));
+    let others = segment(p, (25.0, 16.0), (18.5, 16.0)).min(polyline(p, &[(21.2, 13.0), (18.2, 16.0), (21.2, 19.0)]));
+    frame.min(arrows).min(others) < 1.2
+}
+
+/// Le righe di una griglia: quelle che contano sono piene, le altre a puntini.
+fn borders(p: P, full: [bool; 6]) -> bool {
+    let rows = [(0, (5.0, 5.0), (27.0, 5.0)), (1, (27.0, 5.0), (27.0, 27.0)), (2, (5.0, 27.0), (27.0, 27.0)), (3, (5.0, 5.0), (5.0, 27.0)), (4, (5.0, 16.0), (27.0, 16.0)), (5, (16.0, 5.0), (16.0, 27.0))];
+    let dots = (0..7).flat_map(|i| (0..7).map(move |j| (i, j))).filter(|(i, j)| i % 3 == 0 || j % 3 == 0);
+    let dotted = dots.map(|(i, j)| (p.0 - 5.0 - 22.0 / 6.0 * i as f32).hypot(p.1 - 5.0 - 22.0 / 6.0 * j as f32)).fold(f32::MAX, f32::min) < 0.8;
+    dotted || rows.iter().any(|(i, a, b)| full[*i] && segment(p, *a, *b) < 1.4)
+}
+
+fn edges(p: P) -> bool {
+    borders(p, [true; 6])
+}
+
+fn outline(p: P) -> bool {
+    borders(p, [true, true, true, true, false, false])
+}
+
+fn below(p: P) -> bool {
+    borders(p, [false, false, true, false, false, false])
+}
+
+fn bare(p: P) -> bool {
+    borders(p, [false; 6])
+}
+
+/// Una griglia con la prima riga e la prima colonna ferme.
+fn freeze(p: P) -> bool {
+    let frame = block(p, (16.0, 16.0), (11.0, 10.5), 1.5);
+    frame.abs() < 1.2 || frame < 0.0 && (p.0 < 12.5 || p.1 < 12.5) && (p.0 + p.1).rem_euclid(3.6) < 1.5 || (frame < 0.0 && ((p.0 - 12.5).abs() < 0.9 && p.1 > 12.0 || (p.1 - 12.5).abs() < 0.9 && p.0 > 12.0))
+}
+
+/// Due righe, e una che si aggiunge in mezzo.
+fn add_line(p: P) -> bool {
+    let rows = block(p, (16.0, 7.5), (11.0, 2.8), 1.0).abs().min(block(p, (16.0, 24.5), (11.0, 2.8), 1.0).abs());
+    rows < 1.1 || segment(p, (11.0, 16.0), (21.0, 16.0)).min(segment(p, (16.0, 12.8), (16.0, 19.2))) < 1.2
+}
+
+fn drop_line(p: P) -> bool {
+    let rows = block(p, (16.0, 7.5), (11.0, 2.8), 1.0).abs().min(block(p, (16.0, 24.5), (11.0, 2.8), 1.0).abs());
+    rows < 1.1 || segment(p, (12.8, 13.2), (19.2, 18.8)).min(segment(p, (19.2, 13.2), (12.8, 18.8))) < 1.2
+}
+
+/// Una somma: la sigma maiuscola.
+fn formula(p: P) -> bool {
+    polyline(p, &[(23.5, 9.5), (23.5, 6.0), (8.5, 6.0), (16.5, 16.0), (8.5, 26.0), (23.5, 26.0), (23.5, 22.5)]) < PEN
+}
+
 fn draw(shape: fn(P) -> bool, size: usize) -> Image {
     let cover = |i: usize| {
         let at = |k: usize, s: usize| (k as f32 + (s as f32 + 0.5) / SAMPLES as f32) * SIZE as f32 / size as f32;
@@ -373,9 +451,10 @@ fn draw(shape: fn(P) -> bool, size: usize) -> Image {
 
 /// Nell'ordine di `rusty_ui::Icon`.
 pub fn all() -> Vec<Image> {
-    let shapes: [fn(P) -> bool; 58] = [
+    let shapes: [fn(P) -> bool; 71] = [
         lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe, bluetooth, gamepad, clock, card, chip, speaker, camera, battery, cable, code, folder_small, page, picture, copy, carry, pen, trash, mail, reply, forward, send, clip, plus, unread,
         person, minus, fit, save, undo, redo, left, center, right, both, bullets, numbers, indent, outdent, cut, paste, search, keyboard, start, grid,
+        hide, up_sort, down_sort, wrap, merge, edges, outline, below, bare, freeze, add_line, drop_line, formula,
     ];
     shapes.map(|s| draw(s, SIZE)).into()
 }

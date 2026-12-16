@@ -18,3 +18,5 @@ rusty-tls = { path = "../../../crates/rusty-tls" }
 rusty-ui = { path = "../../../crates/rusty-ui" }
 rusty-word = { path = "../../../crates/rusty-word" }
 word = { path = "../word" }
+rusty-calc = { path = "../../../crates/rusty-calc" }
+xcel = { path = "../xcel" }

@@ -150,5 +150,12 @@
 | 2026-12-16 | dopo 66d384b | lo stesso: salvarlo, compresso | 109-164 ms | `words`; scritto sulla microSD a parte |
 | 2026-12-16 | dopo 66d384b | lo stesso: scriverlo tutto con le modifiche di chi scrive | 0,13 s, prima oltre 60 s | il peso dei passi da annullare si teneva a mente ricontandoli tutti a ogni lettera |
 | 2026-12-16 | dopo 66d384b | documenti, pila usata | 12 KB su 64 | `words`; il compressore ne voleva 64 in più |
+| 2026-12-16 | dopo 16c6067 | foglio di 2500 righe, 15.000 celle, 7500 formule (132 KB): aprirlo / salvarlo | 643 / 812 ms | app `sheets`, `rusty-calc` |
+| 2026-12-16 | dopo 16c6067 | lo stesso: cambiare la cella da cui dipendono tutte le 7500 formule | 52 ms | `sheets`; 7 us a formula, decimali lunghi via programma |
+| 2026-12-16 | dopo 16c6067 | lo stesso: cambiare un numero qualunque / scrivere una formula | 25 / 66 ms | `sheets`; nei primi c'è la somma di 2500 celle |
+| 2026-12-16 | dopo 16c6067 | lo stesso: riempire 2500 righe / ordinarle | 259 / 257 ms | `sheets` |
+| 2026-12-16 | dopo 16c6067 | lo stesso: uno schermo nuovo / scorrere di 20 pixel | 4,4 (il primo 9,3) / 0,3 ms (al più 0,66) | `sheets`, impaginazione; il disegno è a parte |
+| 2026-12-16 | dopo 16c6067 | lo stesso: adattare una colonna di 2500 testi | 122 ms | `sheets` |
+| 2026-12-16 | dopo 16c6067 | fogli, pila usata: di solito / 60 funzioni una dentro l'altra | 12,5 / 20 KB su 64 | `sheets` |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

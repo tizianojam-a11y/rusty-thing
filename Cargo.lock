@@ -2015,6 +2015,7 @@ dependencies = [
  "png 0.17.16",
  "rustls",
  "rustls-rustcrypto",
+ "rusty-calc",
  "rusty-demo",
  "rusty-fs",
  "rusty-hal",
@@ -2027,6 +2028,7 @@ dependencies = [
  "rusty-word",
  "rusty-zip",
  "word",
+ "xcel",
 ]
 
 [[package]]
@@ -2738,6 +2740,19 @@ checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
 dependencies = [
  "curve25519-dalek",
  "rand_core",
+]
+
+[[package]]
+name = "xcel"
+version = "0.1.0"
+dependencies = [
+ "rusty-calc",
+ "rusty-desk",
+ "rusty-hal",
+ "rusty-sdk",
+ "rusty-time",
+ "rusty-type",
+ "rusty-ui",
 ]
 
 [[package]]

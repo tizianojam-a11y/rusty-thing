@@ -333,3 +333,18 @@ fn ruined_documents_never_panic() {
         }
     }
 }
+
+#[test]
+fn a_template_becomes_a_document() {
+    let mut p = Packer::new();
+    p.add("[Content_Types].xml", br#"<Types><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml"/></Types>"#);
+    let a = Archive::open(sample()).unwrap();
+    for n in a.names().filter(|n| *n != "[Content_Types].xml") {
+        p.add(n, a.text(n, 1 << 20).unwrap().unwrap().as_bytes());
+    }
+    let d = Doc::open(p.finish()).unwrap();
+    assert!(d.template());
+    let saved = d.save();
+    assert!(part(&saved, "[Content_Types].xml").contains("wordprocessingml.document.main+xml"));
+    assert!(!Doc::open(saved).unwrap().template());
+}

@@ -20,6 +20,8 @@ files = { path = "../apps/src/files" }
 mail = { path = "../apps/src/mail" }
 pdf = { path = "../apps/src/pdf" }
 word = { path = "../apps/src/word" }
+xcel = { path = "../apps/src/xcel" }
+rusty-calc = { path = "../crates/rusty-calc" }
 rusty-word = { path = "../crates/rusty-word" }
 rusty-zip = { path = "../crates/rusty-zip" }
 rusty-mail = { path = "../crates/rusty-mail" }

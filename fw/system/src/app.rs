@@ -675,7 +675,18 @@ impl Hall {
             log::error!("{name}: vuole {} KB di pila", quota.stack);
             return Err(Trouble::Memory);
         }
-        let room = self.psram.take(APP, size + quota.memory as usize * 1024, elf.align() as usize).map_err(|e| {
+        // Chi chiede quasi tutta la memoria si accontenta di quella che c'è, se non manca più di un quarto: quanta ne resta
+        // dipende anche da quanto è grande il suo programma.
+        let (want, align) = (quota.memory as usize * 1024, elf.align() as usize);
+        let room = match self.psram.take(APP, size + want, align) {
+            Err(rusty_mem::Error::Full { largest }) if largest >= size + want / 4 * 3 + align => {
+                let less = (largest - align) & !(GRAIN - 1);
+                info!("{name}: voleva {} KB, ne ha {}", want / 1024, (less - size) / 1024);
+                self.psram.take(APP, less, align)
+            }
+            done => done,
+        }
+        .map_err(|e| {
             log::error!("{name}: memoria, {e:?}");
             Trouble::Memory
         })?;

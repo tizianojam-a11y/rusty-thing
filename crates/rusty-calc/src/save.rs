@@ -184,6 +184,12 @@ impl Book {
         self.sheets.iter().any(|s| s.touched) || self.tabs != o.tabs || self.names != o.defined || self.tables != o.tables || self.sheets.len() != o.names.len()
     }
 
+    /// Viene da un modello, che non si riscrive.
+    pub fn template(&self) -> bool {
+        let types = self.origin.as_ref().and_then(|o| o.archive.text("[Content_Types].xml", MOST)).and_then(Result::ok);
+        types.is_some_and(|t| t.contains(".template.main+xml") || t.contains(".template.macroEnabled.main"))
+    }
+
     /// Il file `.xlsx`, da salvare.
     pub fn save(&mut self) -> Vec<u8> {
         if self.origin.is_none() {

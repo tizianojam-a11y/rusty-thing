@@ -1,0 +1,15 @@
+[package]
+name = "xcel"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Rusty-Xc3l: i fogli di calcolo."
+
+[dependencies]
+rusty-calc = { path = "../../../crates/rusty-calc" }
+rusty-desk = { path = "../../../crates/rusty-desk" }
+rusty-hal = { path = "../../../crates/rusty-hal" }
+rusty-sdk = { path = "../../../crates/rusty-sdk" }
+rusty-time = { path = "../../../crates/rusty-time" }
+rusty-type = { path = "../../../crates/rusty-type" }
+rusty-ui = { path = "../../../crates/rusty-ui" }

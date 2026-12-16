@@ -147,7 +147,7 @@ impl Lay {
     fn look(&self, f: Face) -> Look {
         let size = f.half as i32 * ZOOMS[self.zoom] / 20;
         let size = if f.raise != 0 { size * 2 / 3 } else { size };
-        Look { size: size.clamp(9, 160) as u16, bold: f.bold, italic: f.italic }
+        Look { size: size.clamp(9, 160) as u16, bold: f.bold, italic: f.italic, even: false }
     }
 
     fn pen(&mut self, f: Face, link: bool) -> u8 {

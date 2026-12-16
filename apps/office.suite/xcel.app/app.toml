@@ -2,3 +2,7 @@ id = rusty.office.xcel
 name = Rusty-Xc3l
 version = 0.1.0
 main = bin/xcel
+opens = xlsx xltx xlsm csv
+card = yes
+stack = 64
+memory = 20480

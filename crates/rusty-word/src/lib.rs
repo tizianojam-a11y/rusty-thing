@@ -126,6 +126,11 @@ impl Doc {
         matches!(self.origin, Origin::Text(_))
     }
 
+    /// Viene da un modello: si salva altrove.
+    pub fn template(&self) -> bool {
+        matches!(&self.origin, Origin::Docx(p) if p.template())
+    }
+
     /// I byte del file.
     pub fn save(&self) -> Vec<u8> {
         match &self.origin {

@@ -99,6 +99,11 @@ impl Package {
         self.links.iter().find(|r| r.0 == id && r.3).map(|r| r.2.clone())
     }
 
+    /// Viene da un modello, che non si riscrive.
+    pub fn template(&self) -> bool {
+        self.archive.text("[Content_Types].xml", MOST).and_then(Result::ok).is_some_and(|t| t.contains(".template.main+xml"))
+    }
+
     pub fn save(&self, doc: &Doc) -> Vec<u8> {
         let mut out = Packer::new();
         let (styles, numbering) = (self.new_styles(), self.new_numbering());
@@ -123,7 +128,7 @@ impl Package {
                 out.add(n, s.as_bytes());
             } else if let Some(s) = numbering.as_ref().filter(|_| at.eq_ignore_ascii_case(&numbering_at)) {
                 out.add(n, s.as_bytes());
-            } else if at == "[Content_Types].xml" && !fresh.is_empty() {
+            } else if at == "[Content_Types].xml" {
                 let rows: String = fresh
                     .iter()
                     .map(|f| {
@@ -131,7 +136,8 @@ impl Package {
                         format!("<Override PartName=\"/{part}\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.{}+xml\"/>", f.2)
                     })
                     .collect();
-                out.add(n, before(&text(), "</Types>", &rows).as_bytes());
+                // Da un modello nasce un documento vero.
+                out.add(n, before(&text(), "</Types>", &rows).replace("template.main+xml", "document.main+xml").as_bytes());
             } else if at.eq_ignore_ascii_case(&rels) && !fresh.is_empty() {
                 out.add(n, before(&text(), "</Relationships>", &ties(&fresh)).as_bytes());
             } else {

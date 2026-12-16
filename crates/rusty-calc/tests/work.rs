@@ -108,6 +108,23 @@ fn copies_series_and_order() {
 }
 
 #[test]
+fn many_changes_undo_as_one() {
+    let mut b = Book::new(Tongue::It);
+    fill(&mut b, &[("A1", "1"), ("A2", "=A1+1")]);
+    let (before, since) = (dump(&b), b.edits());
+    fill(&mut b, &[("A1", "5"), ("A1", "7"), ("B1", "=A2*2")]);
+    b.join(since);
+    let after = dump(&b);
+    b.undo();
+    assert_eq!(dump(&b), before);
+    b.redo();
+    assert_eq!((dump(&b), shown(&b, "B1")), (after, "16".into()));
+    b.undo();
+    b.undo();
+    assert_eq!(shown(&b, "A1"), "1");
+}
+
+#[test]
 fn sheets_have_names() {
     let mut b = Book::new(Tongue::It);
     let two = b.add_sheet();

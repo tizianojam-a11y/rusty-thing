@@ -195,7 +195,7 @@ impl Reader {
                 at = 3;
             }
             for r in &b.runs {
-                let look = Look { size, bold: r.bold || b.shape == Kind::Title, italic: r.italic };
+                let look = Look { size, bold: r.bold || b.shape == Kind::Title, italic: r.italic, even: false };
                 let end = at + r.text.chars().count();
                 // Lo spazio prima di un collegamento non ne fa parte.
                 let text = if r.link.is_some() { r.text.trim_start() } else { &r.text };

@@ -276,6 +276,23 @@ impl Book {
         Step { ops: back.into_iter().rev().flatten().collect(), at }
     }
 
+    /// Le modifiche fatte da quando [`Book::edits`] era `since` si disfano tutte in una volta.
+    pub fn join(&mut self, since: u32) {
+        let past = &mut self.past;
+        for _ in 1..past.edits.wrapping_sub(since) {
+            if past.undo.len() < 2 {
+                break;
+            }
+            let (Some(mut last), Some(before)) = (past.undo.pop_back(), past.undo.pop_back()) else { break };
+            past.weight -= last.weight() + before.weight();
+            last.ops.extend(before.ops);
+            let at = if before.at.0 == last.at.0 { (before.at.0, before.at.1.with(&last.at.1)) } else { before.at };
+            let step = Step { ops: last.ops, at };
+            past.weight += step.weight();
+            past.undo.push_back(step);
+        }
+    }
+
     /// Torna indietro di un passo. Dice dove è successo.
     pub fn undo(&mut self) -> Option<(u16, Area)> {
         let s = self.past.undo.pop_back()?;

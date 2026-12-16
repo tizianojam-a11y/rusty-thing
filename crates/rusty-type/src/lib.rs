@@ -30,17 +30,22 @@ pub struct Look {
     pub size: u16,
     pub bold: bool,
     pub italic: bool,
+    /// Le cifre sono tutte larghe uguali, e nelle colonne stanno una sotto l'altra.
+    pub even: bool,
 }
 
 impl Look {
     pub const fn new(size: u16) -> Self {
-        Self { size, bold: false, italic: false }
+        Self { size, bold: false, italic: false, even: false }
     }
     pub const fn bold(self) -> Self {
         Self { bold: true, ..self }
     }
     pub const fn italic(self) -> Self {
         Self { italic: true, ..self }
+    }
+    pub const fn even(self) -> Self {
+        Self { even: true, ..self }
     }
 }
 
@@ -69,6 +74,8 @@ struct Known {
     id: u16,
     /// In [`UNIT`]-esimi di pixel.
     advance: i32,
+    /// Quanto è più in là del suo posto, perché stia in mezzo.
+    shift: i32,
     /// Il disegno per ogni posizione, o [`BLANK`].
     drawn: [u16; STEPS as usize],
 }
@@ -148,7 +155,9 @@ impl Type {
                 _ => face.glyph_index(c).or_else(|| face.glyph_index('□')),
             };
             let advance = id.map_or(0, |id| libm_round(face.glyph_hor_advance(id).unwrap_or(0) as f32 * s.scale * UNIT as f32));
-            let new = Known { id: id.map_or(0, |id| id.0), advance, drawn: if id.is_some() { [BLANK; 4] } else { [0; 4] } };
+            let wide = |c: char| face.glyph_index(c).and_then(|id| face.glyph_hor_advance(id)).map_or(0, |a| libm_round(a as f32 * s.scale * UNIT as f32));
+            let all = if s.look.even && c.is_ascii_digit() { ('0'..='9').map(wide).max().unwrap_or(advance) } else { advance };
+            let new = Known { id: id.map_or(0, |id| id.0), advance: all, shift: (all - advance) / 2, drawn: if id.is_some() { [BLANK; 4] } else { [0; 4] } };
             match slot < 95 {
                 true => s.ascii[slot] = Some(new),
                 false => _ = s.rest.insert(c, new),
@@ -168,9 +177,9 @@ impl Type {
 
     /// Il segno di `c` con la penna in `x` (in [`UNIT`]-esimi), e il pixel a cui va messo.
     pub fn place(&mut self, sheet: SheetId, c: char, x: i32) -> Placed {
-        let x = x + UNIT / STEPS / 2;
-        let (pixel, step) = (x.div_euclid(UNIT), x.rem_euclid(UNIT) * STEPS / UNIT);
         let k = *self.known(sheet, c);
+        let x = x + k.shift + UNIT / STEPS / 2;
+        let (pixel, step) = (x.div_euclid(UNIT), x.rem_euclid(UNIT) * STEPS / UNIT);
         let mut glyph = k.drawn[step as usize];
         if glyph == BLANK {
             glyph = self.draw(sheet, k.id, step);
@@ -286,6 +295,15 @@ mod tests {
                 assert!(hidden(c) || f.glyph_index(c).is_some(), "{c:?}");
             }
         }
+    }
+
+    #[test]
+    fn even_digits_stand_in_columns() {
+        let mut t = Type::new();
+        let (even, plain) = (t.sheet(Look::new(19).even()), t.sheet(Look::new(19)));
+        let one = t.advance(even, '1');
+        assert!(('0'..='9').all(|c| t.advance(even, c) == one) && one > t.advance(plain, '1'));
+        assert_eq!(t.advance(even, 'a'), t.advance(plain, 'a'));
     }
 
     #[test]

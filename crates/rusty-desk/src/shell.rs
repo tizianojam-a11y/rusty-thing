@@ -11,7 +11,7 @@ use alloc::{boxed::Box, format, string::String, vec::Vec};
 use rusty_hal::TouchState;
 use rusty_sdk::{
     App,
-    files::{self, Buffer, Error, Task},
+    files::{self, Buffer, Draft, Error, Task},
 };
 use rusty_type::{
     Look,
@@ -27,11 +27,13 @@ use rusty_ui::{
 };
 
 /// Che cosa chiede un documento a chi gli sta intorno.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(PartialEq, Eq, Debug)]
 pub enum Act {
     Nothing,
     Back,
     Save,
+    /// Una copia in un altro formato, accanto al documento: come finisce il nome, e che cosa c'è dentro.
+    Export(&'static str, Vec<u8>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -42,8 +44,14 @@ pub enum Saved {
     Now,
 }
 
+/// Ciò che di un documento si disegna. Lo fanno due fili insieme, quindi qui dentro non può esserci altro.
+pub trait Pane: Sync {
+    fn paint(&self, d: &Desk, p: &mut Painter, saved: Saved);
+}
+
 /// Un documento aperto, col suo schermo.
-pub trait Paper: Sized + Sync {
+pub trait Paper: Sized {
+    type Pane: Pane;
     /// Come si chiama l'app, e il pulsante per cominciare, nelle due lingue.
     const TITLE: &'static str;
     const NEW: (&'static str, &'static str);
@@ -73,7 +81,13 @@ pub trait Paper: Sized + Sync {
     }
     /// Fa passare il tempo, e dice quando richiamarlo.
     fn tick(&mut self, d: &mut Desk, t: u64) -> u64;
-    fn paint(&self, d: &Desk, p: &mut Painter, saved: Saved);
+    fn pane(&self) -> &Self::Pane;
+    /// Una cosa da dire a chi scrive.
+    fn told(&mut self, _d: &mut Desk, _what: &str) {}
+    /// Viene da un file che non si può riscrivere uguale, un modello o un testo: si salva altrove.
+    fn copy(&self) -> bool {
+        false
+    }
 }
 
 crate::words! {
@@ -86,6 +100,7 @@ crate::words! {
     FullCard: "La microSD è piena.", "The microSD is full.";
     ReadOnly: "In questa microSD non si può scrivere.", "This microSD cannot be written.";
     NotSaved: "Non salvato:", "Not saved:";
+    Done: "Salvato accanto:", "Saved next to it:";
     Taken: "C'è già un documento con questo nome.", "There is already a document with this name.";
     Name: "Come si chiama? Va nella cartella Documenti.", "What is its name? It goes in the Documents folder.";
     Folder: "Documenti", "Documents";
@@ -131,6 +146,8 @@ pub struct Shell<P> {
     /// A che punto delle modifiche era quando si è salvato, e quando si sta salvando.
     saved: u32,
     saving: Option<(Saving, u32)>,
+    /// Una copia in un altro formato.
+    export: Option<Task<Result<String, Error>>>,
     /// Finito di salvare, si esce.
     leaving: bool,
     over: bool,
@@ -154,14 +171,32 @@ pub struct Shell<P> {
 /// Dopo quanto tempo fermi si ricorda dove si è.
 const KEEP_US: u64 = 4_000_000;
 
-/// Scrive un file intero. `over`: al posto di quello che c'è, senza che manchi mai.
-pub async fn store(path: String, bytes: Vec<u8>, over: bool) -> Result<(), Error> {
-    let mut draft = files::create(&path, bytes.len() as u64).await?;
+async fn draft(path: &str, bytes: &[u8]) -> Result<Draft, Error> {
+    let mut draft = files::create(path, bytes.len() as u64).await?;
     let mut room = Buffer::new(Buffer::MOST.min(bytes.len().max(1)));
     for piece in bytes.chunks(Buffer::MOST) {
         room[..piece.len()].copy_from_slice(piece);
         room = draft.write(room, piece.len()).await?;
     }
+    Ok(draft)
+}
+
+/// Scrive un file accanto agli altri, con un numero se il nome c'è già. Dice come si chiama.
+async fn beside(stem: String, ending: &'static str, bytes: Vec<u8>) -> Result<String, Error> {
+    let mut draft = draft(&format!("{stem}{ending}"), &bytes).await?;
+    for n in 1..100 {
+        let path = if n == 1 { format!("{stem}{ending}") } else { format!("{stem} {n}{ending}") };
+        match draft.save(&path, None).await {
+            Err(Error::Exists) => {}
+            done => return done.map(|()| split(&path).0.into()),
+        }
+    }
+    Err(Error::Exists)
+}
+
+/// Scrive un file intero. `over`: al posto di quello che c'è, senza che manchi mai.
+pub async fn store(path: String, bytes: Vec<u8>, over: bool) -> Result<(), Error> {
+    let mut draft = draft(&path, &bytes).await?;
     if over {
         return draft.replace(&path).await;
     }
@@ -174,6 +209,16 @@ pub async fn store(path: String, bytes: Vec<u8>, over: bool) -> Result<(), Error
     draft.save(&path, None).await
 }
 
+fn not_saved(e: Error, lang: Lang) -> String {
+    let why = match e {
+        Error::Full => Word::FullCard,
+        Error::Gone => Word::NoCard,
+        Error::Refused => Word::ReadOnly,
+        _ => Word::BadCard,
+    };
+    format!("{} {}", Word::NotSaved.get(lang), why.get(lang))
+}
+
 impl<P: Paper> Shell<P> {
     pub fn new(app: &App) -> Self {
         let mut s = Self {
@@ -183,6 +228,7 @@ impl<P: Paper> Shell<P> {
             path: None,
             saved: 0,
             saving: None,
+            export: None,
             leaving: false,
             over: false,
             fresh: false,
@@ -252,8 +298,10 @@ impl<P: Paper> Shell<P> {
                 if let Some(r) = self.recent.iter().find(|r| Some(&r.path) == self.path.as_ref()) {
                     paper.go(&mut self.desk, &r.place);
                 }
+                let copy = paper.copy();
                 self.begin(paper);
                 self.remember();
+                self.fresh = copy;
             }
             Err(why) => {
                 self.forget();
@@ -307,7 +355,7 @@ impl<P: Paper> Shell<P> {
     }
 
     fn save(&mut self) {
-        if self.saving.is_some() || self.path.is_some() && self.is_saved() == Saved::Yes {
+        if self.saving.is_some() || self.path.is_some() && !self.fresh && self.is_saved() == Saved::Yes {
             return;
         }
         if self.path.is_none() || self.fresh {
@@ -318,8 +366,19 @@ impl<P: Paper> Shell<P> {
         self.show(View::Paper);
     }
 
+    fn export(&mut self, ending: &'static str, bytes: Vec<u8>) {
+        if self.export.is_none() {
+            let stem = match (&self.path, &self.paper) {
+                (Some(p), _) => p.rsplit_once('.').map_or(p.as_str(), |p| p.0).into(),
+                (None, Some(p)) => format!("1/{}", p.name(&self.desk)),
+                _ => return,
+            };
+            self.export = Some(Box::pin(beside(stem, ending, bytes)));
+        }
+    }
+
     fn ask_name(&mut self, wrong: Option<Word>) {
-        let old = self.path.as_deref().map(|p| String::from(split(p).0.trim_end_matches(P::ENDING)));
+        let old = self.path.as_deref().map(|p| String::from(split(p).0.rsplit_once('.').map_or(split(p).0, |n| n.0)));
         let name = old.or_else(|| self.paper.as_ref().map(|p| p.name(&self.desk))).unwrap_or_default();
         self.note = Some(match wrong {
             Some(w) => self.say(w, Ink::ERROR),
@@ -383,14 +442,8 @@ impl<P: Paper> Shell<P> {
                     if self.fresh {
                         self.path = None;
                     }
-                    let l = self.desk.lang;
-                    let why = match e {
-                        Error::Full => Word::FullCard,
-                        Error::Gone => Word::NoCard,
-                        Error::Refused => Word::ReadOnly,
-                        _ => Word::BadCard,
-                    };
-                    self.note = Some(self.line(&format!("{} {}", Word::NotSaved.get(l), why.get(l)), Look::new(21), Ink::ERROR, ROWS.w));
+                    let why = not_saved(e, self.desk.lang);
+                    self.note = Some(self.line(&why, Look::new(21), Ink::ERROR, ROWS.w));
                     self.show(View::Ask);
                 }
             }
@@ -430,6 +483,7 @@ impl<P: Paper> Scene for Shell<P> {
                 }
                 Act::Back => return self.leave(),
                 Act::Save => self.save(),
+                Act::Export(ending, bytes) => self.export(ending, bytes),
             }
             return true;
         }
@@ -502,6 +556,13 @@ impl<P: Paper> Scene for Shell<P> {
             self.over = true;
             return t;
         }
+        if let Some(done) = files::poll(&mut self.export) {
+            let lang = self.desk.lang;
+            let said = done.map_or_else(|e| not_saved(e, lang), |name| format!("{} {name}", Word::Done.get(lang)));
+            if let Some(p) = &mut self.paper {
+                p.told(&mut self.desk, &said);
+            }
+        }
         let mut next = if matches!(self.saving, Some((Saving::Soon(_), _))) { t } else { u64::MAX };
         // Prima di tutto: un documento appena aperto deve avere il suo turno qui sotto, o si vedrebbe vuoto.
         if let View::Opening(task) = &mut self.view {
@@ -560,11 +621,12 @@ impl<P: Paper> Scene for Shell<P> {
             View::Start => What::Start,
             View::Opening(_) => What::Note(self.note.as_ref()),
             View::Wrong(f) => What::Note(Some(f)),
-            View::Paper => What::Paper(self.paper.as_ref()),
+            View::Paper => What::Paper(self.paper.as_ref().map(P::pane)),
             View::Ask => What::Ask,
             View::Naming(b) => What::Naming(&b.0, &b.1),
         };
-        Sight { shell: Frame { desk: &self.desk, names: &self.names, list: &self.list, title: &self.title, note: self.note.as_ref(), back: &self.back, new: &self.new, go: &self.go, keep: &self.keep, drop: &self.drop }, what, saved: self.is_saved() }
+        let new = if self.desk.lang == Lang::It { P::NEW.0 } else { P::NEW.1 };
+        Sight { shell: Frame { desk: &self.desk, names: &self.names, list: &self.list, title: &self.title, note: self.note.as_ref(), back: &self.back, new: &self.new, go: &self.go, keep: &self.keep, drop: &self.drop }, what, new, saved: self.is_saved() }
     }
 }
 
@@ -593,10 +655,12 @@ struct Frame<'a> {
 struct Sight<'a, P> {
     shell: Frame<'a>,
     what: What<'a, P>,
+    /// La scritta per cominciare.
+    new: &'static str,
     saved: Saved,
 }
 
-impl<P: Paper> Face for Sight<'_, P> {
+impl<P: Pane> Face for Sight<'_, P> {
     fn paint(&self, p: &mut Painter) {
         let s = &self.shell;
         let (t, lang) = (&s.desk.t, s.desk.lang);
@@ -609,7 +673,7 @@ impl<P: Paper> Face for Sight<'_, P> {
         match self.what {
             What::Start => {
                 s.title.paint(t, p, (ROWS.x, 30), &ramp);
-                s.new.paint(p, if lang == Lang::It { P::NEW.0 } else { P::NEW.1 }, Some(Icon::Plus), Style::Primary, true, Color::Screen);
+                s.new.paint(p, self.new, Some(Icon::Plus), Style::Primary, true, Color::Screen);
                 if s.names.is_empty() {
                     return note(p, 130);
                 }
