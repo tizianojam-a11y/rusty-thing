@@ -34,18 +34,18 @@ di approvazioni e prove dell'utente.
 
 | | Compito | Che cosa produce | Dipende da | Scheda | Ore |
 | --- | --- | --- | --- | --- | --- |
-| O1 | **Caratteri**: più corpi, grassetto, corsivo, altri alfabeti, dai contorni e non da immagini | nuovo `rusty-type` | alfabeti 👤 | no | 2-3 |
-| O2 | **Testo**: piece table, a capo, cursore, selezione, annulla | nuovo `rusty-text` | O1 per le larghezze | no | 2-3 |
-| O3 | **Apri e salva**: Sfoglia apre un file nell'app giusta; tastiera per le app; chi si chiude ritrova il suo stato | `rusty-abi` `rusty-sdk` Sfoglia | - | sì | 2-3 |
+| O1 | ✅ **Caratteri**: più corpi, grassetto, corsivo, altri alfabeti, dai contorni e non da immagini | nuovo `rusty-type` | alfabeti 👤 | no | 2-3 |
+| O2 | ✅ **Testo**: a capo, cursore, selezione, annulla | `rusty-type`, `rusty-word` | O1 per le larghezze | no | 2-3 |
+| O3 | ✅ **Apri e salva**: Sfoglia apre un file nell'app giusta; tastiera per le app; chi si chiude ritrova il suo stato | `rusty-abi` `rusty-sdk` Sfoglia | - | sì | 2-3 |
 | O4 | ✅ **JPEG del chip** | driver, chiamata di sistema | - | sì | 2-4 |
-| O5 | **Scrittura** | app | O1 O2 O3, disegno 👤 | sì | 2-4 |
+| O5 | ✅ **Scrittura** | app | O1 O2 O3, disegno 👤 | sì | 2-4 |
 | O6 | **Conti**: celle, formule, ordinamento, CSV | nuovo `rusty-calc` | formato 👤 | no | 2-3 |
 | O7 | **Fogli** | app | O3 O6, disegno 👤 | sì | 2-3 |
-| O8 | **Archivi**: zip e XML letti a pezzi | nuovo `rusty-zip` | - | no | 1-2 |
+| O8 | ✅ **Archivi**: zip e XML letti a pezzi | nuovo `rusty-zip` | - | no | 1-2 |
 | O9 | **Lettore, ePub** | app | O1 O3 O8, disegno 👤 | sì | 2-3 |
 | O10 | **Presentazioni** | app | O1 O3, meglio con O4; disegno 👤 | sì | 2-3 |
 | O11 | ✅ **Lettore, PDF** | nuovo `rusty-pdf` | O1 O9 | sì | 5-10 |
-| O12 | **.docx .xlsx .pptx** in sola lettura | nelle app | O8 e le app | no | 3-5 |
+| O12 | **.docx** ✅ (si legge e si scrive), **.xlsx .pptx** | nelle app | O8 e le app | no | 3-5 |
 | O13 | **Sincronizzazione** | servizio di sistema | tappa D1 (TLS), dove 👤 | sì | dopo D1 |
 
 - **Primo traguardo: si scrive e si fanno i conti** (O1-O3, O5-O7): 12-19 ore.

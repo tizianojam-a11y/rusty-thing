@@ -14,7 +14,7 @@
 
 /// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD. 3: aprire un file con un'altra app. 4: internet,
 /// numeri a caso, l'ora, e ciò che l'app vuole ritrovare. 5: le foto JPEG sciolte dal chip.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// I numeri delle chiamate.
 pub mod call {
@@ -209,6 +209,9 @@ pub mod file {
     pub const REMOVE: u32 = 11;
     /// Sposta o cambia nome: da `path` a `to`, nello stesso volume. Una cartella non può finire dentro sé stessa.
     pub const MOVE: u32 = 12;
+    /// Come [`COMMIT`], ma un file con quel nome viene sostituito, tutto insieme: anche se manca la corrente resta intero quello di
+    /// prima, o c'è quello nuovo. Dalla versione 6.
+    pub const REPLACE: u32 = 13;
 
     /// File e cartelle aperti insieme.
     pub const OPEN_MOST: usize = 8;

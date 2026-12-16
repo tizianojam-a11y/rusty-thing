@@ -901,7 +901,7 @@ mod tests {
             let Shown::Suite(suite, m) = world else { panic!() };
             assert_eq!(home.apps.iter().flatten().count(), suite.apps.len(), "{}", suite.folder);
             // Una suite accesa ha almeno un'app che si apre.
-            let opens = home.apps.iter().flatten().any(|a| a.ready(&["rusty.sd.files", "rusty.office.mail", "rusty.office.pdf"]));
+            let opens = home.apps.iter().flatten().any(|a| a.ready(&["rusty.sd.files", "rusty.office.mail", "rusty.office.pdf", "rusty.office.word"]));
             assert_eq!(opens, world.ready(&[]), "{}", suite.folder);
             for lang in Lang::ALL {
                 assert!(TITLE.width(world.name(lang).chars()) <= WORLD_AT.w);

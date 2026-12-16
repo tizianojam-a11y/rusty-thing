@@ -145,5 +145,10 @@
 | 2026-12-16 | dopo 09aca93 | PDF, prima striscia di una scansione (489 KB), immagine compresa | 0,63 s, prima 1,8 | `pages` |
 | 2026-12-16 | dopo 09aca93 | colori del chip contro i nostri, scarto medio su 255: numeri di ESP-IDF / JFIF | 10,7 / 2,3 | i numeri di ESP-IDF sono per i video, da 16 a 235 |
 | 2026-12-16 | dopo 09aca93 | 400 JPEG rovinati a caso | nessun blocco; 184 con un'immagine, 216 rifiutati, il più lento 154 ms | `photos`, poi la foto buona viene uguale a prima |
+| 2026-12-16 | dopo 66d384b | documento .docx di 3000 paragrafi: aprirlo / stimarne le altezze / uno schermo nuovo | 171 / 6,5 / 4-16 ms | app `words`, `rusty-word` |
+| 2026-12-16 | dopo 66d384b | lo stesso: una lettera scritta, con impaginazione / un a capo | 0,66 (al più 1,1) / 2,7 ms | `words` |
+| 2026-12-16 | dopo 66d384b | lo stesso: salvarlo, compresso | 109-164 ms | `words`; scritto sulla microSD a parte |
+| 2026-12-16 | dopo 66d384b | lo stesso: scriverlo tutto con le modifiche di chi scrive | 0,13 s, prima oltre 60 s | il peso dei passi da annullare si teneva a mente ricontandoli tutti a ogni lettera |
+| 2026-12-16 | dopo 66d384b | documenti, pila usata | 12 KB su 64 | `words`; il compressore ne voleva 64 in più |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

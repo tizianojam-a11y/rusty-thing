@@ -424,8 +424,17 @@ impl Draft {
 
     /// Gli dà il nome. Se è occupato dà [`Error::Exists`] e si può riprovare. `changed`: di quando è, `None` per adesso.
     pub async fn save(&mut self, path: &str, changed: Option<When>) -> Result<(), Error> {
+        self.name(file::COMMIT, path, changed).await
+    }
+
+    /// Come [`Draft::save`], ma prende il posto del file che ha già quel nome: o resta quello di prima, o c'è questo.
+    pub async fn replace(&mut self, path: &str) -> Result<(), Error> {
+        self.name(file::REPLACE, path, None).await
+    }
+
+    async fn name(&mut self, op: u32, path: &str, changed: Option<When>) -> Result<(), Error> {
         let at = changed.map_or(0, |w| w.0 as u64);
-        exchange(Parcel { op: file::COMMIT, file: self.0.0, at, path: path.into(), ..Parcel::default() }).await.1.map(|_| ())
+        exchange(Parcel { op, file: self.0.0, at, path: path.into(), ..Parcel::default() }).await.1.map(|_| ())
     }
 }
 

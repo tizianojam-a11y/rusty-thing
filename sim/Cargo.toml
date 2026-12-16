@@ -19,6 +19,9 @@ png = "0.17"
 files = { path = "../apps/src/files" }
 mail = { path = "../apps/src/mail" }
 pdf = { path = "../apps/src/pdf" }
+word = { path = "../apps/src/word" }
+rusty-word = { path = "../crates/rusty-word" }
+rusty-zip = { path = "../crates/rusty-zip" }
 rusty-mail = { path = "../crates/rusty-mail" }
 rusty-tls = { path = "../crates/rusty-tls" }
 rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12"] }

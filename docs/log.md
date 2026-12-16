@@ -1,5 +1,12 @@
 # Log delle sessioni
 
+## 2026-12-16 (si scrivono documenti Word)
+- **Rusty-W0rd**: apre, scrive e salva `.docx` e testo semplice. Titoli, grassetto, colori, elenchi, tabelle, foto, cerca, annulla. Ciò che non conosce lo lascia com'era. `docs/adr/0020`.
+- Salvando il file nuovo prende il posto del vecchio solo quando è al sicuro sulla microSD (`REPLACE`, versione 6 del patto).
+- Pezzi pronti per fogli e presentazioni: `rusty-zip` (zip e XML), `rusty-desk::shell` (ultimi aperti, nome, salvare, uscire), `slide`, `album`.
+- Provato con 70 documenti veri di Office 2010, riaperti da Word; sulla scheda 3000 paragrafi si aprono in 0,17 s. **Mai usato a mano.**
+- Prossimo: Rusty-Xc3l.
+
 ## 2026-12-16 (le foto JPEG le scioglie il chip)
 - **Driver nostro per il decodificatore JPEG del P4**: 12 megapixel in 107 ms, a fasce, con pochi KB di memoria. `docs/adr/0019`.
 - Lo usano Sfoglia e Rusty-PDF, e ogni app con `rusty_sdk::jpeg`. Se il chip non sa leggere una foto, o è rovinata, ci pensa il programma come prima.

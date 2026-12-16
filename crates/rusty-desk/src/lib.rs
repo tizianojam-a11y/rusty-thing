@@ -5,6 +5,14 @@
 #![no_std]
 
 extern crate alloc;
+#[cfg(test)]
+extern crate std;
+
+#[cfg(feature = "pictures")]
+pub mod album;
+pub mod recent;
+pub mod shell;
+pub mod slide;
 
 use alloc::{format, string::String, vec::Vec};
 use rusty_hal::TouchState;
@@ -135,6 +143,10 @@ pub trait Scene {
     }
     /// Fa passare il tempo, e dice quando richiamarlo se non succede altro.
     fn tick(&mut self, t: u64) -> u64;
+    /// È finita: si esce senza che nessuno tocchi niente.
+    fn over(&self) -> bool {
+        false
+    }
     fn face(&self) -> impl Face;
 }
 
@@ -169,6 +181,9 @@ pub fn run(mut app: App, mut scene: impl Scene) {
             }
         }
         let next = scene.tick(t);
+        if scene.over() {
+            return;
+        }
         let bands = buffers.plan(scene.desk().dirty.take(), app.screen.back_index());
         if !bands.is_empty() {
             app.screen.draw(&Show(scene.face()), bands.iter());

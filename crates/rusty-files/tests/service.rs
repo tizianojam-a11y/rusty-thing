@@ -110,6 +110,25 @@ fn nothing_is_replaced_by_mistake() {
 }
 
 #[test]
+fn a_file_is_replaced_only_by_who_asks() {
+    let s = Session::new(&Reader::blank(16));
+    s.put("1/a", b"uno").unwrap();
+    s.path(FOLDER, "1/cartella").unwrap();
+    let draft = |text: &'static [u8]| {
+        let file = s.ask(Ask { op: CREATE, path: "1", ..Ask::default() }).unwrap().value;
+        s.ask(Ask { op: WRITE, file, data: Data::From(text), ..Ask::default() }).unwrap();
+        file
+    };
+    let file = draft(b"due, e molto di piu");
+    assert_eq!(s.ask(Ask { op: REPLACE, file, path: "1/cartella", ..Ask::default() }), Err(Error::Exists));
+    s.ask(Ask { op: REPLACE, file, path: "1/A", ..Ask::default() }).unwrap();
+    assert_eq!(s.get("1/a").unwrap(), b"due, e molto di piu");
+    let file = draft(b"tre");
+    s.ask(Ask { op: REPLACE, file, path: "1/nuovo", ..Ask::default() }).unwrap();
+    assert_eq!(s.get("1/nuovo").unwrap(), b"tre");
+}
+
+#[test]
 fn mistakes_have_a_name() {
     let s = Session::new(&Reader::blank(16));
     s.put("1/a", b"uno").unwrap();

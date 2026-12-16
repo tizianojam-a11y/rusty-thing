@@ -266,6 +266,19 @@ impl Flow {
         })
     }
 
+    /// I riquadri di un pezzo di testo, riga per riga: per evidenziarlo. Dove il pezzo va avanti nella riga dopo, il riquadro
+    /// comprende un poco dell'a capo.
+    pub fn cover(&self, chars: Range<usize>) -> impl Iterator<Item = Rect> {
+        self.rows.iter().filter_map(move |r| {
+            let (from, to) = (chars.start.max(r.chars.start as usize), chars.end.min(r.chars.end as usize));
+            let goes_on = chars.end > r.chars.end as usize;
+            (from < to).then(|| {
+                let (a, b) = (self.marks[from].x as i32, self.x(to as u32, r) + if goes_on { 8 } else { 0 });
+                Rect::new(a, r.top, (b - a).max(0), r.height)
+            })
+        })
+    }
+
     /// L'inizio di un carattere, o la fine della riga.
     fn x(&self, n: u32, r: &Row) -> i32 {
         if n < r.chars.end { self.marks[n as usize].x as i32 } else { r.end }

@@ -1,0 +1,9 @@
+[package]
+name = "rusty-zip"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Rusty-thing: gli archivi zip e l'XML che sta dentro ai documenti d'ufficio. Si legge, si cambia una parte, e il resto si ricopia com'è."
+
+[dependencies]
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }

@@ -119,6 +119,8 @@ static PROGRAMS: &[(&str, Program)] = &[
     ("rusty.office.mail", program!("mail")),
     #[cfg(not(feature = "app-test"))]
     ("rusty.office.pdf", program!("pdf")),
+    #[cfg(not(feature = "app-test"))]
+    ("rusty.office.word", program!("word")),
 ];
 static PROGRAM_IDS: [&str; PROGRAMS.len()] = {
     let mut ids = [""; PROGRAMS.len()];
@@ -846,7 +848,7 @@ fn main() -> ! {
             until(screen, false);
         }
         let mut open = |(name, program): (&'static str, Program), card: bool, memory: u32| {
-            let quota = rusty_bundle::Quota { stack: match name { "wires" => 40, "letters" => 48, "pages" => 64, _ => 24 }, memory, card, net: name == "wires" || card };
+            let quota = rusty_bundle::Quota { stack: match name { "wires" => 40, "letters" => 48, "pages" | "words" => 64, _ => 24 }, memory, card, net: name == "wires" || card };
             trip.start(rusty_bundle::Launch { id: name, quota, place: "", file: "" });
             let (_, note, baton) = trip.now();
             let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, english: false, opener: &|_| None, baton };
@@ -867,6 +869,7 @@ fn main() -> ! {
         }
         info!("prova: foto, {:?}", open(("photos", program!("photos")), false, 14 << 10));
         info!("prova: PDF, {:?}", open(("pages", program!("pages")), false, 14 << 10));
+        info!("prova: documenti, {:?}", open(("words", program!("words")), false, 18 << 10));
         info!("prova: posta, {:?}", go!("letters"));
         // Un gesto per apertura, dai due core: solo il primo di ogni giro è lecito. Vedi `jail.rs`.
         const TRIALS: u32 = 30;

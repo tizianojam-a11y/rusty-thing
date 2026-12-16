@@ -276,6 +276,90 @@ fn person(p: P) -> bool {
     ring(p, (16.0, 11.0), 5.2).min(arc(p, (16.0, 27.5), 9.8, 180.0, 360.0)).min(segment(p, (6.2, 27.5), (25.8, 27.5))) < PEN - 0.1
 }
 
+/// Il dischetto: lo conoscono tutti, anche chi non ne ha mai visto uno.
+fn save(p: P) -> bool {
+    let body = [(6.0, 6.0), (21.5, 6.0), (26.0, 10.5), (26.0, 26.0), (6.0, 26.0), (6.0, 6.0)];
+    polyline(p, &body) < 1.3 || polyline(p, &[(10.5, 26.0), (10.5, 17.5), (21.5, 17.5), (21.5, 26.0)]) < 1.1 || polyline(p, &[(11.0, 6.0), (11.0, 11.5), (19.0, 11.5), (19.0, 6.0)]) < 1.1
+}
+
+fn undo(p: P) -> bool {
+    arc(p, (16.0, 18.5), 7.5, 180.0, 385.0) < PEN || polyline(p, &[(4.0, 13.5), (8.5, 18.5), (13.5, 14.5)]) < PEN
+}
+
+fn redo(p: P) -> bool {
+    undo((32.0 - p.0, p.1))
+}
+
+/// Quattro righe di testo, ognuna da qui a qui.
+fn lines(p: P, rows: [(f32, f32); 4]) -> bool {
+    rows.iter().enumerate().any(|(i, r)| segment(p, (r.0, 7.0 + 6.0 * i as f32), (r.1, 7.0 + 6.0 * i as f32)) < 1.3)
+}
+
+fn left(p: P) -> bool {
+    lines(p, [(5.0, 27.0), (5.0, 19.0), (5.0, 25.0), (5.0, 15.0)])
+}
+
+fn center(p: P) -> bool {
+    lines(p, [(5.0, 27.0), (9.0, 23.0), (6.0, 26.0), (11.0, 21.0)])
+}
+
+fn right(p: P) -> bool {
+    left((32.0 - p.0, p.1))
+}
+
+fn both(p: P) -> bool {
+    lines(p, [(5.0, 27.0); 4])
+}
+
+fn bullets(p: P) -> bool {
+    [8.0, 16.0, 24.0].iter().any(|y| segment(p, (13.0, *y), (27.0, *y)) < 1.3 || block(p, (6.5, *y), (2.0, 2.0), 2.0) < 0.0)
+}
+
+fn numbers(p: P) -> bool {
+    let rows = [8.0, 16.0, 24.0].iter().any(|y| segment(p, (14.0, *y), (27.0, *y)) < 1.3);
+    let one = polyline(p, &[(5.2, 6.6), (7.0, 5.2), (7.0, 11.4)]);
+    let two = polyline(p, &[(4.8, 14.2), (6.6, 13.2), (8.4, 14.6), (4.8, 19.0), (8.8, 19.0)]);
+    let three = polyline(p, &[(4.8, 21.4), (8.2, 21.4), (6.4, 23.8), (8.4, 25.4), (6.6, 27.2), (4.6, 26.6)]);
+    rows || one.min(two).min(three) < 0.85
+}
+
+fn indent(p: P) -> bool {
+    let rows = segment(p, (5.0, 7.0), (27.0, 7.0)).min(segment(p, (15.0, 13.0), (27.0, 13.0))).min(segment(p, (15.0, 19.0), (27.0, 19.0))).min(segment(p, (5.0, 25.0), (27.0, 25.0)));
+    rows < 1.3 || polyline(p, &[(6.0, 12.0), (10.0, 16.0), (6.0, 20.0)]) < PEN
+}
+
+fn outdent(p: P) -> bool {
+    indent((if p.1 > 10.0 && p.1 < 22.0 && p.0 < 13.0 { 16.0 - p.0 } else { p.0 }, p.1))
+}
+
+fn cut(p: P) -> bool {
+    let rings = ((p.0 - 10.0).hypot(p.1 - 23.5) - 3.4).abs().min(((p.0 - 22.0).hypot(p.1 - 23.5) - 3.4).abs());
+    rings < 1.2 || segment(p, (12.0, 20.6), (21.5, 5.5)) < PEN || segment(p, (20.0, 20.6), (10.5, 5.5)) < PEN
+}
+
+fn paste(p: P) -> bool {
+    block(p, (16.0, 17.0), (9.5, 10.5), 2.5).abs() < 1.2 || block(p, (16.0, 6.5), (4.8, 2.8), 1.2) < 0.0
+}
+
+fn search(p: P) -> bool {
+    ((p.0 - 14.0).hypot(p.1 - 14.0) - 8.0).abs() < PEN || segment(p, (19.9, 19.9), (26.5, 26.5)) < 1.8
+}
+
+fn keyboard(p: P) -> bool {
+    let frame = block(p, (16.0, 16.0), (12.5, 8.5), 2.5).abs() < 1.2;
+    let keys = [(9.0, 12.5), (13.7, 12.5), (18.3, 12.5), (23.0, 12.5), (9.0, 16.2), (13.7, 16.2), (18.3, 16.2), (23.0, 16.2)];
+    frame || keys.iter().any(|k| block(p, *k, (1.2, 1.1), 0.5) < 0.0) || segment(p, (11.5, 20.3), (20.5, 20.3)) < 1.1
+}
+
+fn start(p: P) -> bool {
+    inside(p, &[(10.0, 6.0), (25.5, 16.0), (10.0, 26.0)])
+}
+
+fn grid(p: P) -> bool {
+    let frame = block(p, (16.0, 16.0), (11.0, 10.0), 1.5).abs();
+    frame < 1.2 || segment(p, (5.0, 13.0), (27.0, 13.0)) < 1.0 || segment(p, (5.0, 19.5), (27.0, 19.5)) < 1.0 || segment(p, (13.0, 6.0), (13.0, 26.0)) < 1.0
+}
+
 fn draw(shape: fn(P) -> bool, size: usize) -> Image {
     let cover = |i: usize| {
         let at = |k: usize, s: usize| (k as f32 + (s as f32 + 0.5) / SAMPLES as f32) * SIZE as f32 / size as f32;
@@ -289,9 +373,9 @@ fn draw(shape: fn(P) -> bool, size: usize) -> Image {
 
 /// Nell'ordine di `rusty_ui::Icon`.
 pub fn all() -> Vec<Image> {
-    let shapes: [fn(P) -> bool; 41] = [
+    let shapes: [fn(P) -> bool; 58] = [
         lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe, bluetooth, gamepad, clock, card, chip, speaker, camera, battery, cable, code, folder_small, page, picture, copy, carry, pen, trash, mail, reply, forward, send, clip, plus, unread,
-        person, minus, fit,
+        person, minus, fit, save, undo, redo, left, center, right, both, bullets, numbers, indent, outdent, cut, paste, search, keyboard, start, grid,
     ];
     shapes.map(|s| draw(s, SIZE)).into()
 }

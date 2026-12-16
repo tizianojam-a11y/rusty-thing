@@ -16,3 +16,5 @@ rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["jpeg"] }
 rusty-image = { path = "../../../crates/rusty-image" }
 rusty-tls = { path = "../../../crates/rusty-tls" }
 rusty-ui = { path = "../../../crates/rusty-ui" }
+rusty-word = { path = "../../../crates/rusty-word" }
+word = { path = "../word" }

@@ -1,0 +1,9 @@
+[package]
+name = "rusty-word"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Rusty-thing: i documenti di testo. Legge e scrive .docx e .txt, si modificano, si annulla, e ciò che non si tocca resta identico."
+
+[dependencies]
+rusty-zip = { path = "../rusty-zip" }

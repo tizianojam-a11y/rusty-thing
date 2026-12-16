@@ -172,7 +172,7 @@ impl Shelf {
         let n = match ask.op {
             file::CARD => return Ok(None),
             file::VOLUME | file::FREE => ask.file,
-            file::CLOSE | file::NEXT | file::READ | file::WRITE | file::COMMIT => self.slot(ask.file)?.as_ref().ok_or(Error::NotFound)?.volume,
+            file::CLOSE | file::NEXT | file::READ | file::WRITE | file::COMMIT | file::REPLACE => self.slot(ask.file)?.as_ref().ok_or(Error::NotFound)?.volume,
             file::OPEN | file::CREATE | file::FOLDER | file::REMOVE | file::MOVE => split(ask.path)?.0,
             _ => return Err(Error::Unknown),
         };
@@ -180,7 +180,7 @@ impl Shelf {
             return Err(Error::NotFound);
         }
         // Un secondo percorso sta nello stesso volume.
-        if matches!(ask.op, file::COMMIT) && split(ask.path)?.0 != n || ask.op == file::MOVE && split(ask.to)?.0 != n {
+        if matches!(ask.op, file::COMMIT | file::REPLACE) && split(ask.path)?.0 != n || ask.op == file::MOVE && split(ask.to)?.0 != n {
             return Err(Error::Refused);
         }
         Ok(Some(n))
@@ -411,7 +411,7 @@ impl Shelf {
                 v.push(draft, from)?;
                 Answer { size: draft.size(), ..done }
             }
-            (file::COMMIT, _) => {
+            (file::COMMIT | file::REPLACE, _) => {
                 if !matches!(held!(self.open(ask.file)), Open::Draft) {
                     return said(Error::Value);
                 }
@@ -420,6 +420,7 @@ impl Shelf {
                 match v.find(dir, name) {
                     Err(Fault::NotFound) => {}
                     Err(e) => return Err(e),
+                    Ok(it) if ask.op == file::REPLACE && !it.is_dir() => {}
                     Ok(_) => return Err(Fault::Exists),
                 }
                 let stamp = if ask.at == 0 { now } else { Stamp { time: Time::unpack(ask.at as u32), zone: None } };

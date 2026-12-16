@@ -36,6 +36,12 @@ I caratteri di riserva (`vendor/hayro-font/assets`, Foxit) hanno la loro licenza
 
 `hayro-syntax`, `hayro-cmap` e i decodificatori delle immagini si usano come sono.
 
+## miniz_oxide 0.9.1 (MIT, Zlib oppure Apache-2.0, https://github.com/Frommi/miniz_oxide)
+
+Comprime e scioglie gli zip dei documenti. Una modifica, segnata `rusty-thing:` in `src/deflate/core.rs`: la tabella da 64 KB del
+compressore sta nella memoria libera su ogni macchina, e non solo sul web. Dentro alla struttura passava dalla pila, che nelle app è
+più piccola: salvare un documento le avrebbe chiuse. Visto sulla scheda il 2026-12-16, prima che l'app esistesse.
+
 ## rusty-std (nostro)
 
 Il poco di libreria standard che serve alle due qui sopra.

@@ -5,7 +5,12 @@ edition = "2024"
 publish = false
 description = "Rusty-thing: ciò che le app d'ufficio hanno in comune. Il ciclo, gli inchiostri, le scritte nelle due lingue, i file interi."
 
+[features]
+# Le immagini dei documenti.
+pictures = ["rusty-sdk/jpeg", "dep:rusty-image"]
+
 [dependencies]
+rusty-image = { path = "../rusty-image", optional = true }
 rusty-sdk = { path = "../rusty-sdk", features = ["alloc"] }
 rusty-hal = { path = "../rusty-hal" }
 rusty-type = { path = "../rusty-type" }
