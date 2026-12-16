@@ -20,3 +20,5 @@ rusty-word = { path = "../../../crates/rusty-word" }
 word = { path = "../word" }
 rusty-calc = { path = "../../../crates/rusty-calc" }
 xcel = { path = "../xcel" }
+rusty-show = { path = "../../../crates/rusty-show" }
+prez = { path = "../prez" }

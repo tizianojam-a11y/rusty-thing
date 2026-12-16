@@ -13,4 +13,5 @@ kurbo = { version = "0.13", default-features = false, features = ["libm"] }
 libm = "0.2"
 rustc-hash = { version = "2", default-features = false }
 rusty-image = { path = "../rusty-image" }
+rusty-pen = { path = "../rusty-pen" }
 spin = { version = "0.9", default-features = false, features = ["once"] }

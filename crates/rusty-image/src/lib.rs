@@ -1,4 +1,4 @@
-//! Immagini da mostrare in piccolo: JPEG, PNG e BMP.
+//! Immagini da mostrare in piccolo: JPEG, PNG, GIF e BMP.
 //!
 //! Una foto da 12 megapixel sciolta pesa 36 MB, e qui non ci sta. Si legge a pezzi ([`Decoder::step`]), ogni riga pronta va
 //! subito a fare la media nell'immagine piccola ([`shrink`]), e i JPEG si sciolgono già ridotti di 2, 4 o 8 volte
@@ -12,6 +12,7 @@
 extern crate alloc;
 
 mod bmp;
+mod gif;
 mod jpeg;
 pub mod plan;
 mod png;
@@ -58,6 +59,7 @@ enum Kind {
     Jpeg(Box<jpeg::Jpeg>),
     Png(Box<png::Png>),
     Bmp(bmp::Bmp),
+    Gif(gif::Gif),
 }
 
 pub struct Decoder {
@@ -81,6 +83,7 @@ impl Decoder {
         let kind = match head {
             [0xFF, 0xD8, 0xFF, ..] => Kind::Jpeg(Box::new(jpeg::Jpeg::new(want))),
             [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, ..] => Kind::Png(Box::new(png::Png::new(want))),
+            [b'G', b'I', b'F', b'8', ..] => Kind::Gif(gif::Gif::new(want)),
             [b'B', b'M', ..] if head.len() >= 16 && head[14] >= 40 && head[15] == 0 => Kind::Bmp(bmp::Bmp::new(want)),
             _ => return None,
         };
@@ -93,6 +96,7 @@ impl Decoder {
             Kind::Jpeg(j) => j.step(data, last),
             Kind::Png(p) => p.step(data, last),
             Kind::Bmp(b) => b.step(data, last),
+            Kind::Gif(g) => g.step(data, last),
         }
     }
 }

@@ -438,6 +438,41 @@ fn formula(p: P) -> bool {
     polyline(p, &[(23.5, 9.5), (23.5, 6.0), (8.5, 6.0), (16.5, 16.0), (8.5, 26.0), (23.5, 26.0), (23.5, 22.5)]) < PEN
 }
 
+/// Una casella di testo: la T fra i suoi angoli.
+fn letter_t(p: P) -> bool {
+    let side = |p: P| polyline(p, &[(5.5, 10.0), (5.5, 5.5), (10.0, 5.5)]).min(polyline(p, &[(5.5, 22.0), (5.5, 26.5), (10.0, 26.5)]));
+    let corners = side(p).min(side((SIZE as f32 - p.0, p.1)));
+    corners < 1.0 || segment(p, (11.0, 11.0), (21.0, 11.0)).min(segment(p, (16.0, 11.0), (16.0, 21.5))) < PEN
+}
+
+fn square(p: P) -> bool {
+    block(p, (16.0, 16.0), (11.0, 8.5), 1.5).abs() < PEN - 0.1
+}
+
+fn oval(p: P) -> bool {
+    ring(p, (16.0, 16.0), 10.5) < PEN - 0.1
+}
+
+fn arrow_shape(p: P) -> bool {
+    polyline(p, &[(4.5, 12.5), (16.5, 12.5), (16.5, 6.5), (27.5, 16.0), (16.5, 25.5), (16.5, 19.5), (4.5, 19.5), (4.5, 12.5)]) < PEN - 0.1
+}
+
+fn stroke_line(p: P) -> bool {
+    segment(p, (6.5, 25.5), (25.5, 6.5)) < PEN
+}
+
+/// Due fogli: quello pieno sta sopra.
+fn raise(p: P) -> bool {
+    let (over, under) = (block(p, (12.5, 12.5), (7.5, 7.5), 1.5), block(p, (20.0, 20.0), (7.5, 7.5), 1.5));
+    over < 0.0 || over > 1.8 && under.abs() < PEN - 0.2
+}
+
+/// Quello pieno sta sotto.
+fn lower(p: P) -> bool {
+    let (over, under) = (block(p, (12.5, 12.5), (7.5, 7.5), 1.5), block(p, (20.0, 20.0), (7.5, 7.5), 1.5));
+    over.abs() < PEN - 0.2 || over > 1.8 && under < 0.0
+}
+
 fn draw(shape: fn(P) -> bool, size: usize) -> Image {
     let cover = |i: usize| {
         let at = |k: usize, s: usize| (k as f32 + (s as f32 + 0.5) / SAMPLES as f32) * SIZE as f32 / size as f32;
@@ -451,10 +486,11 @@ fn draw(shape: fn(P) -> bool, size: usize) -> Image {
 
 /// Nell'ordine di `rusty_ui::Icon`.
 pub fn all() -> Vec<Image> {
-    let shapes: [fn(P) -> bool; 71] = [
+    let shapes: [fn(P) -> bool; 78] = [
         lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe, bluetooth, gamepad, clock, card, chip, speaker, camera, battery, cable, code, folder_small, page, picture, copy, carry, pen, trash, mail, reply, forward, send, clip, plus, unread,
         person, minus, fit, save, undo, redo, left, center, right, both, bullets, numbers, indent, outdent, cut, paste, search, keyboard, start, grid,
         hide, up_sort, down_sort, wrap, merge, edges, outline, below, bare, freeze, add_line, drop_line, formula,
+        letter_t, square, oval, arrow_shape, stroke_line, raise, lower,
     ];
     shapes.map(|s| draw(s, SIZE)).into()
 }

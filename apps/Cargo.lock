@@ -1040,6 +1040,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "prez"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-desk",
+ "rusty-hal",
+ "rusty-image",
+ "rusty-pen",
+ "rusty-sdk",
+ "rusty-show",
+ "rusty-type",
+ "rusty-ui",
+]
+
+[[package]]
 name = "primefield"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1346,7 +1361,15 @@ dependencies = [
  "libm",
  "rustc-hash",
  "rusty-image",
+ "rusty-pen",
  "spin",
+]
+
+[[package]]
+name = "rusty-pen"
+version = "0.0.1"
+dependencies = [
+ "libm",
 ]
 
 [[package]]
@@ -1364,6 +1387,16 @@ dependencies = [
  "rusty-files",
  "rusty-hal",
  "rusty-image",
+]
+
+[[package]]
+name = "rusty-show"
+version = "0.0.1"
+dependencies = [
+ "libm",
+ "rusty-pen",
+ "rusty-type",
+ "rusty-zip",
 ]
 
 [[package]]
@@ -1396,6 +1429,7 @@ name = "rusty-type"
 version = "0.0.1"
 dependencies = [
  "ab_glyph_rasterizer",
+ "rusty-pen",
  "rusty-ui",
  "ttf-parser",
 ]
@@ -1666,12 +1700,14 @@ version = "0.0.1"
 dependencies = [
  "files",
  "mail",
+ "prez",
  "rusty-calc",
  "rusty-desk",
  "rusty-image",
  "rusty-mail",
  "rusty-pdf",
  "rusty-sdk",
+ "rusty-show",
  "rusty-tls",
  "rusty-type",
  "rusty-ui",

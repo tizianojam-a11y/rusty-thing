@@ -277,6 +277,12 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// I punti di tutta la fascia, larga quanto lo schermo, da una sua riga in poi: per chi disegna a modo suo, e sa da sé di
+    /// dover restare in [`Painter::area`].
+    pub fn raw(&mut self) -> (i32, &mut [u16]) {
+        (self.y0, self.buf)
+    }
+
     /// Le righe di `r` che cadono nella fascia: altezza, primo pixel e pixel di ognuna.
     #[inline]
     pub fn rows(&mut self, r: Rect, mut f: impl FnMut(i32, i32, &mut [u16])) {

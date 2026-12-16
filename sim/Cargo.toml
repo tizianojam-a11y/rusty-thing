@@ -21,7 +21,10 @@ mail = { path = "../apps/src/mail" }
 pdf = { path = "../apps/src/pdf" }
 word = { path = "../apps/src/word" }
 xcel = { path = "../apps/src/xcel" }
+prez = { path = "../apps/src/prez" }
 rusty-calc = { path = "../crates/rusty-calc" }
+rusty-show = { path = "../crates/rusty-show" }
+rusty-type = { path = "../crates/rusty-type" }
 rusty-word = { path = "../crates/rusty-word" }
 rusty-zip = { path = "../crates/rusty-zip" }
 rusty-mail = { path = "../crates/rusty-mail" }

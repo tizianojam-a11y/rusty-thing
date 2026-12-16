@@ -1,0 +1,12 @@
+[package]
+name = "rusty-pen"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Rusty-thing: da contorni e linee a pixel RGB565. La usano il lettore PDF e le presentazioni."
+
+[dependencies]
+libm = "0.2"
+
+[dev-dependencies]
+kurbo = { version = "0.13", default-features = false, features = ["libm"] }

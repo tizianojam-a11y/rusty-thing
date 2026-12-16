@@ -1,7 +1,7 @@
 //! Le pagine dei PDF, disegnate in RGB565 a pezzi.
 //!
 //! Chi capisce il formato è `hayro`, in `vendor/`: legge il file, i caratteri, i colori, e dice che cosa disegnare. Qui c'è
-//! dove si disegna: `sheet` posa le forme, `cells` e `pen` fanno i contorni, `ink` e `fills` i colori, `image` le immagini.
+//! dove si disegna: `sheet` posa le forme, `rusty-pen` fa i contorni, `ink` e `fills` i colori, `image` le immagini.
 //! Tutti i conti sui pixel sono interi o in singola precisione: la doppia, il P4 la fa a programma.
 //!
 //! ```ignore
@@ -16,16 +16,15 @@
 
 extern crate alloc;
 
-mod cells;
 mod fills;
 mod image;
 mod ink;
-mod pen;
+mod outline;
 mod sheet;
 
 use alloc::vec::Vec;
 pub use image::{Photos, photos_by};
-pub use cells::Area;
+pub use rusty_pen::Area;
 use core::sync::atomic::AtomicBool;
 pub use hayro_interpret::hayro_syntax::{Pdf, PdfData};
 use hayro_interpret::{

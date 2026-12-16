@@ -1612,6 +1612,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "prez"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-desk",
+ "rusty-hal",
+ "rusty-image",
+ "rusty-pen",
+ "rusty-sdk",
+ "rusty-show",
+ "rusty-type",
+ "rusty-ui",
+]
+
+[[package]]
 name = "primefield"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1979,7 +1994,16 @@ dependencies = [
  "libm",
  "rustc-hash",
  "rusty-image",
+ "rusty-pen",
  "spin",
+]
+
+[[package]]
+name = "rusty-pen"
+version = "0.0.1"
+dependencies = [
+ "kurbo",
+ "libm",
 ]
 
 [[package]]
@@ -2004,6 +2028,17 @@ name = "rusty-settings"
 version = "0.0.1"
 
 [[package]]
+name = "rusty-show"
+version = "0.0.1"
+dependencies = [
+ "libm",
+ "rusty-image",
+ "rusty-pen",
+ "rusty-type",
+ "rusty-zip",
+]
+
+[[package]]
 name = "rusty-sim"
 version = "0.0.1"
 dependencies = [
@@ -2013,6 +2048,7 @@ dependencies = [
  "minifb",
  "pdf",
  "png 0.17.16",
+ "prez",
  "rustls",
  "rustls-rustcrypto",
  "rusty-calc",
@@ -2022,8 +2058,10 @@ dependencies = [
  "rusty-mail",
  "rusty-ppu",
  "rusty-sdk",
+ "rusty-show",
  "rusty-time",
  "rusty-tls",
+ "rusty-type",
  "rusty-ui",
  "rusty-word",
  "rusty-zip",
@@ -2061,6 +2099,7 @@ name = "rusty-type"
 version = "0.0.1"
 dependencies = [
  "ab_glyph_rasterizer",
+ "rusty-pen",
  "rusty-ui",
  "ttf-parser",
 ]

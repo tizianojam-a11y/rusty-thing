@@ -1,0 +1,15 @@
+[package]
+name = "rusty-show"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Rusty-thing: le presentazioni PowerPoint, lette, disegnate, cambiate e riscritte."
+
+[dependencies]
+libm = "0.2"
+rusty-pen = { path = "../rusty-pen" }
+rusty-type = { path = "../rusty-type" }
+rusty-zip = { path = "../rusty-zip" }
+
+[dev-dependencies]
+rusty-image = { path = "../rusty-image" }

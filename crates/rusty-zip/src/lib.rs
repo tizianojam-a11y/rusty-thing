@@ -102,6 +102,11 @@ impl Archive {
         Some(entries)
     }
 
+    /// Quanti byte è, tutto.
+    pub fn weight(&self) -> usize {
+        self.data.len()
+    }
+
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|e| e.name.as_str())
     }

@@ -10,6 +10,7 @@ extern crate std;
 
 #[cfg(feature = "pictures")]
 pub mod album;
+pub mod pick;
 pub mod recent;
 pub mod shell;
 pub mod slide;

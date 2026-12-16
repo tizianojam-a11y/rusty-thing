@@ -4,11 +4,10 @@
 //! ciò che se ne vede: alla fine si posa su quello sotto. Le coordinate sono le stesse per tutti.
 
 use crate::{
-    cells::{Area, Cells},
     fills::{Axis, Ink, Shade, Tile},
     image::{Album, Bitmap, Columns, Dots, Grid},
     ink::{CLEAR, Flat, Glass, dim, from_565, glass, lay, mix, times, to_565},
-    pen::{Move, P, Pen, bounds, fill, stroke},
+    outline::{self, els, moved},
 };
 use alloc::{rc::Rc, vec, vec::Vec};
 use core::{
@@ -23,6 +22,10 @@ use hayro_interpret::{
     pattern::{Pattern, TilingPattern},
 };
 use kurbo::{Affine, BezPath, Join, PathEl, Rect};
+use rusty_pen::{
+    Area, Cells, Move, P, Pen,
+    pen::{bounds, fill, stroke},
+};
 use rustc_hash::FxBuildHasher;
 
 /// Ciò che resta da un pezzo di pagina all'altro.
@@ -253,7 +256,7 @@ impl<'p> Sheet<'p> {
 
     /// Disegna una piastrella una volta sola, a misura di pixel.
     fn tile(&mut self, t: &TilingPattern<'_>, area: Area) -> Option<Tile> {
-        let (sx, sy) = Move::new(t.matrix).sides();
+        let (sx, sy) = moved(t.matrix).sides();
         let view = t.matrix.inverse().transform_rect_bbox(Rect::new(area.x0.into(), area.y0.into(), area.x1.into(), area.y1.into()));
         let x = Axis::new(sx, (t.bbox.x0, t.bbox.x1), t.x_step, (view.x0, view.x1));
         let y = Axis::new(sy, (t.bbox.y0, t.bbox.y1), t.y_step, (view.y0, view.y1));
@@ -269,7 +272,7 @@ impl<'p> Sheet<'p> {
             }
         }
         let dots = child.into_glass();
-        let back = Move::new(to_tile * t.matrix.inverse());
+        let back = moved(to_tile * t.matrix.inverse());
         Some(Tile { dots, width: x.size, height: y.size, repeat: (x.repeat, y.repeat), back, alpha: (t.opacity * 255.0 + 0.5) as u8 })
     }
 
@@ -304,10 +307,10 @@ impl<'p> Sheet<'p> {
     }
 
     fn fill_path(&mut self, path: &[PathEl], t: Move, even_odd: bool, paint: &Paint<'_>, brush: &Brush) {
-        let Some(area) = self.seen(bounds(path, t), 0.0) else { return };
+        let Some(area) = self.seen(bounds(els(path), t), 0.0) else { return };
         let mut cells = take(&mut self.cells);
         cells.begin(area);
-        fill(&mut cells, path, t);
+        fill(&mut cells, els(path), t);
         self.paint(&mut cells, even_odd, paint, brush);
         self.cells = cells;
     }
@@ -345,8 +348,8 @@ impl<'p> Sheet<'p> {
         let width = props.line_width.max(least / scale);
         let wide = width * scale;
         let reach = wide * 0.5 * if props.line_join == Join::Miter { props.miter_limit.clamp(1.5, 20.0) } else { 1.5 };
-        let Some(area) = self.seen(bounds(path, t), reach + 1.0) else { return };
-        let pen = Pen { width, cap: props.line_cap, join: props.line_join, miter: props.miter_limit, dash: &props.dash_array, phase: props.dash_offset };
+        let Some(area) = self.seen(bounds(els(path), t), reach + 1.0) else { return };
+        let pen = Pen { width, cap: outline::cap(props.line_cap), join: outline::join(props.line_join), miter: props.miter_limit, dash: &props.dash_array, phase: props.dash_offset };
         // Le righe dritte e sottili delle tabelle cadono su pixel interi: nitide e tutte uguali.
         if wide < 2.5 && pen.dash.is_empty() && !text && !self.in_pattern
             && let Some([x0, y0, x1, y1]) = straight(path, t)
@@ -366,20 +369,20 @@ impl<'p> Sheet<'p> {
         }
         let mut cells = take(&mut self.cells);
         cells.begin(area);
-        stroke(&mut cells, path, t, &pen);
+        stroke(&mut cells, els(path), t, &pen);
         self.paint(&mut cells, false, paint, brush);
         self.cells = cells;
     }
 
     fn push_path(&mut self, path: &[PathEl], even_odd: bool) {
         let clip = self.clip().clone();
-        let b = bounds(path, Move::STILL);
+        let b = bounds(els(path), Move::STILL);
         let area = b.map_or(Area::default(), |b| Area::around(b[0], b[1], b[2], b[3])).meet(clip.area);
         if area.is_empty() {
             return self.clips.push(Clip { area, mask: None });
         }
         self.cells.begin(area);
-        fill(&mut self.cells, path, Move::STILL);
+        fill(&mut self.cells, els(path), Move::STILL);
         let mut mask = Mask::of(&mut self.cells, even_odd);
         if let Some(old) = &clip.mask {
             for (i, v) in mask.data.iter_mut().enumerate().filter(|(_, v)| **v > 0) {
@@ -401,8 +404,8 @@ impl<'p> Sheet<'p> {
         let outline = glyph.outline();
         let to = Move::from_parts([t[0], t[1], t[2], t[3], f32::from(shift) * 0.25, 0.0]);
         let mut cells = Cells::default();
-        cells.begin(bounds(outline.elements(), to).map_or(Area::default(), |b| Area::around(b[0], b[1], b[2], b[3])));
-        fill(&mut cells, outline.elements(), to);
+        cells.begin(bounds(els(outline.elements()), to).map_or(Area::default(), |b| Area::around(b[0], b[1], b[2], b[3])));
+        fill(&mut cells, els(outline.elements()), to);
         let stamp = Rc::new(Mask::of(&mut cells, false));
         let mut glyphs = self.tools.glyphs.borrow_mut();
         let cost = stamp.data.len() + 80;
@@ -416,7 +419,7 @@ impl<'p> Sheet<'p> {
     }
 
     fn fill_glyph(&mut self, glyph: &OutlineGlyph, to: Affine, paint: &Paint<'_>, flat: Option<&Flat>, brush: &Brush) {
-        let t = Move::new(to);
+        let t = moved(to);
         let [a, b, c, d, x, y] = t.parts();
         // I caratteri sono disegnati su 1000 punti.
         let tall = 1000.0 * t.scale();
@@ -531,7 +534,7 @@ impl<'p> Sheet<'p> {
 /// Una riga sola, orizzontale o verticale nei pixel: da dove a dove.
 fn straight(path: &[PathEl], t: Move) -> Option<[f32; 4]> {
     let [PathEl::MoveTo(a), PathEl::LineTo(b)] = path else { return None };
-    let ([x0, y0], [x1, y1]) = (t.at(crate::pen::point(*a)), t.at(crate::pen::point(*b)));
+    let ([x0, y0], [x1, y1]) = (t.at(outline::point(*a)), t.at(outline::point(*b)));
     if (y0 - y1).abs() < 0.05 && (x0 - x1).abs() >= 1.0 {
         Some([x0.min(x1), y0, x0.max(x1), y0])
     } else if (x0 - x1).abs() < 0.05 && (y0 - y1).abs() >= 1.0 {
@@ -567,7 +570,7 @@ impl<'a> Device<'a> for Sheet<'_> {
         if self.gone() || self.clip().area.is_empty() {
             return;
         }
-        let (t, brush) = (Move::new(props.transform), self.brush(props.blend_mode, &props.soft_mask));
+        let (t, brush) = (moved(props.transform), self.brush(props.blend_mode, &props.soft_mask));
         if let DrawMode::Fill(rule) | DrawMode::FillAndStroke(rule, _) = mode {
             self.fill_path(path.elements(), t, *rule == FillRule::EvenOdd, &props.paint, &brush);
         }
@@ -577,7 +580,7 @@ impl<'a> Device<'a> for Sheet<'_> {
     }
 
     fn draw_rect(&mut self, rect: &Rect, props: DrawProps<'a>, mode: &DrawMode) {
-        let (DrawMode::Fill(_), Some(area)) = (mode, upright(rect, Move::new(props.transform))) else {
+        let (DrawMode::Fill(_), Some(area)) = (mode, upright(rect, moved(props.transform))) else {
             return self.draw_path(&kurbo::Shape::to_path(rect, 0.1), props, mode);
         };
         let seen = area.meet(self.clip().area);
@@ -604,7 +607,7 @@ impl<'a> Device<'a> for Sheet<'_> {
                     }
                     if let DrawMode::Stroke(s) | DrawMode::FillAndStroke(_, s) = mode {
                         let path = glyph.transform() * g.outline();
-                        self.stroke_path(path.elements(), Move::new(props.transform), s, true, &props.paint, &brush);
+                        self.stroke_path(path.elements(), moved(props.transform), s, true, &props.paint, &brush);
                     }
                 }
             }
@@ -612,7 +615,7 @@ impl<'a> Device<'a> for Sheet<'_> {
     }
 
     fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
-        let t = Move::new(props.transform * Affine::scale_non_uniform(image.width().into(), image.height().into()));
+        let t = moved(props.transform * Affine::scale_non_uniform(image.width().into(), image.height().into()));
         let corners = [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]].map(|p| t.at(p));
         let edge = |i: usize, f: fn(f32, f32) -> f32| corners.iter().map(|p| p[i]).reduce(f).unwrap_or(0.0);
         let Some(area) = self.seen(Some([edge(0, f32::min), edge(1, f32::min), edge(0, f32::max), edge(1, f32::max)]), 0.0) else { return };

@@ -159,3 +159,10 @@
 | 2026-12-16 | dopo 16c6067 | fogli, pila usata: di solito / 60 funzioni una dentro l'altra | 12,5 / 20 KB su 64 | `sheets` |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.
+| 2026-12-16 | dopo 460bcbd | presentazione di 20 diapositive, 64 KB: aprirla / salvarla | 50 / 137 ms | app `slides`, `rusty-show` |
+| 2026-12-16 | dopo 460bcbd | diapositiva grande (824 x 463): titolo / testo / sei riquadri / foto | 14,9 / 24,1 / 15,0 / 26,0 ms | due fili; più 5-12 ms per la scena, e 45 la prima volta per sciogliere la foto |
+| 2026-12-16 | dopo 460bcbd | la stessa a tutto schermo (1024 x 576) | 20,4 / 31,8 / 22,1 / 34,6 ms | come sopra; la prossima la prepara il secondo filo da solo in 37 ms |
+| 2026-12-16 | dopo 460bcbd | una lettera in un titolo / in un testo / in un riquadro | 17,8 / 29,9 / 26,4 ms | media di 22 lettere, al più 31 |
+| 2026-12-16 | dopo 460bcbd | un riquadro tirato per un angolo: rifare la scena | 9,8 ms | a ogni mossa del dito |
+| 2026-12-16 | dopo 460bcbd | presentazioni, pila usata | 11,9 KB su 64 | `slides` |
+| 2026-12-16 | dopo 460bcbd | immagine del sistema nella flash, con tutta la suite | 13,0 MB su 16,4 | 79%; il PDF da solo ne prende 3,9 |

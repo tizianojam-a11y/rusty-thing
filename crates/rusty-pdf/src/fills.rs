@@ -1,13 +1,12 @@
 //! Con che cosa si riempie una forma: un colore, una sfumatura, una piastrella che si ripete.
 
-use crate::{
-    cells::Area,
-    ink::{CLEAR, Flat, Glass, dim, glass, scatter},
-    pen::Move,
-};
 use alloc::vec::Vec;
 use hayro_interpret::encode::EncodedShadingPattern;
 use kurbo::Rect;
+use rusty_pen::{
+    Area, Move,
+    ink::{CLEAR, Flat, Glass, dim, glass, scatter},
+};
 
 pub enum Ink {
     Flat(Flat),

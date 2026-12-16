@@ -2,12 +2,37 @@
 
 use crate::cells::Cells;
 use alloc::vec::Vec;
-use kurbo::{Affine, Cap, Join, PathEl};
 
 /// Quanto una spezzata può scostarsi dalla curva, in pixel.
 const CLOSE: f32 = 0.15;
 
 pub type P = [f32; 2];
+
+/// Un pezzo di contorno.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum El {
+    Move(P),
+    Line(P),
+    Quad(P, P),
+    Cubic(P, P, P),
+    Close,
+}
+
+/// Come finisce una linea.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cap {
+    Butt,
+    Square,
+    Round,
+}
+
+/// Come gira una linea.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Join {
+    Bevel,
+    Miter,
+    Round,
+}
 
 fn root(v: f32) -> f32 {
     libm::sqrtf(v)
@@ -33,16 +58,12 @@ fn cross(a: P, b: P) -> f32 {
     a[0] * b[1] - a[1] * b[0]
 }
 
-/// Una trasformazione in singola precisione: quella di `kurbo` è in doppia, che il P4 fa a programma.
+/// Una trasformazione: `[a, b, c, d, e, f]` porta (x, y) in (ax + cy + e, bx + dy + f).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Move([f32; 6]);
 
 impl Move {
     pub const STILL: Self = Self([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-
-    pub fn new(a: Affine) -> Self {
-        Self(a.as_coeffs().map(|v| v as f32))
-    }
 
     pub const fn from_parts(p: [f32; 6]) -> Self {
         Self(p)
@@ -55,6 +76,13 @@ impl Move {
     pub fn at(self, [x, y]: P) -> P {
         let [a, b, c, d, e, f] = self.0;
         [a * x + c * y + e, b * x + d * y + f]
+    }
+
+    /// Prima `self`, poi `o`.
+    pub fn then(self, o: Self) -> Self {
+        let ([a, b, c, d, e, f], [m, n, p, q, ..]) = (self.0, o.0);
+        let [x, y] = o.at([e, f]);
+        Self([a * m + b * p, a * n + b * q, c * m + d * p, c * n + d * q, x, y])
     }
 
     /// Quanto ingrandisce, nella direzione in cui ingrandisce di più.
@@ -80,24 +108,19 @@ impl Move {
     }
 }
 
-/// Un punto di `kurbo`.
-pub fn point(p: kurbo::Point) -> P {
-    [p.x as f32, p.y as f32]
-}
-
 /// I limiti di un contorno, guardando anche i punti di controllo.
-pub fn bounds(path: &[PathEl], t: Move) -> Option<[f32; 4]> {
+pub fn bounds(path: impl IntoIterator<Item = El>, t: Move) -> Option<[f32; 4]> {
     let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
-    let mut see = |p: kurbo::Point| {
-        let [x, y] = t.at(point(p));
+    let mut see = |p: P| {
+        let [x, y] = t.at(p);
         b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
     };
     for e in path {
-        match *e {
-            PathEl::MoveTo(a) | PathEl::LineTo(a) => see(a),
-            PathEl::QuadTo(a, b) => (see(a), see(b)).0,
-            PathEl::CurveTo(a, b, c) => (see(a), see(b), see(c)).0,
-            PathEl::ClosePath => {}
+        match e {
+            El::Move(a) | El::Line(a) => see(a),
+            El::Quad(a, b) => (see(a), see(b)).0,
+            El::Cubic(a, b, c) => (see(a), see(b), see(c)).0,
+            El::Close => {}
         }
     }
     (b[0] <= b[2]).then_some(b)
@@ -111,22 +134,22 @@ enum Step {
 }
 
 /// Percorre un contorno trasformato da `t`. `close` è quanto ci si può scostare, dopo `t`.
-fn walk(path: &[PathEl], t: Move, close: f32, mut step: impl FnMut(Step)) {
+fn walk(path: impl IntoIterator<Item = El>, t: Move, close: f32, mut step: impl FnMut(Step)) {
     let (mut at, mut first) = ([0.0; 2], [0.0; 2]);
     let pieces = |bend: f32| (root(bend / close) as u32 + 1).min(100);
     for e in path {
-        match *e {
-            PathEl::MoveTo(a) => {
-                at = t.at(point(a));
+        match e {
+            El::Move(a) => {
+                at = t.at(a);
                 first = at;
                 step(Step::Start(at));
             }
-            PathEl::LineTo(a) => {
-                at = t.at(point(a));
+            El::Line(a) => {
+                at = t.at(a);
                 step(Step::Line(at, false));
             }
-            PathEl::QuadTo(a, b) => {
-                let (a, b) = (t.at(point(a)), t.at(point(b)));
+            El::Quad(a, b) => {
+                let (a, b) = (t.at(a), t.at(b));
                 let bend = add(sub(at, by(a, 2.0)), b);
                 // Lo scarto di una parabola divisa in n è un quarto della piega, diviso n².
                 let n = pieces(0.25 * root(dot(bend, bend)));
@@ -138,8 +161,8 @@ fn walk(path: &[PathEl], t: Move, close: f32, mut step: impl FnMut(Step)) {
                 step(Step::Line(b, false));
                 at = b;
             }
-            PathEl::CurveTo(a, b, c) => {
-                let (a, b, c) = (t.at(point(a)), t.at(point(b)), t.at(point(c)));
+            El::Cubic(a, b, c) => {
+                let (a, b, c) = (t.at(a), t.at(b), t.at(c));
                 let (p, q) = (add(sub(at, by(a, 2.0)), b), add(sub(a, by(b, 2.0)), c));
                 // Al più 6/8 della piega maggiore, diviso n².
                 let n = pieces(0.75 * root(dot(p, p).max(dot(q, q))));
@@ -153,7 +176,7 @@ fn walk(path: &[PathEl], t: Move, close: f32, mut step: impl FnMut(Step)) {
                 step(Step::Line(c, false));
                 at = c;
             }
-            PathEl::ClosePath => {
+            El::Close => {
                 at = first;
                 step(Step::Close);
             }
@@ -162,7 +185,7 @@ fn walk(path: &[PathEl], t: Move, close: f32, mut step: impl FnMut(Step)) {
 }
 
 /// Mette un contorno in `to`, da riempire.
-pub fn fill(to: &mut Cells, path: &[PathEl], t: Move) {
+pub fn fill(to: &mut Cells, path: impl IntoIterator<Item = El>, t: Move) {
     walk(path, t, CLOSE, |s| match s {
         Step::Start(p) => to.start(p),
         Step::Line(p, _) => to.line(p),
@@ -181,7 +204,7 @@ pub struct Pen<'a> {
 }
 
 /// Mette in `to` ciò che la penna traccia lungo il contorno: si riempie dove il "dentro" non è zero.
-pub fn stroke(to: &mut Cells, path: &[PathEl], t: Move, pen: &Pen) {
+pub fn stroke(to: &mut Cells, path: impl IntoIterator<Item = El>, t: Move, pen: &Pen) {
     let scale = t.scale();
     if !(scale > 0.0 && scale.is_finite()) {
         return;
@@ -429,15 +452,26 @@ impl Ink<'_, '_> {
 mod tests {
     use super::*;
     use crate::cells::Area;
-    use kurbo::{BezPath, Shape};
+    use kurbo::{Affine, BezPath, PathEl, Shape};
 
     const USUAL: Pen = Pen { width: 4.0, cap: Cap::Butt, join: Join::Miter, miter: 10.0, dash: &[], phase: 0.0 };
+
+    fn els(path: &BezPath) -> impl Iterator<Item = El> {
+        let p = |p: kurbo::Point| [p.x as f32, p.y as f32];
+        path.elements().iter().map(move |e| match *e {
+            PathEl::MoveTo(a) => El::Move(p(a)),
+            PathEl::LineTo(a) => El::Line(p(a)),
+            PathEl::QuadTo(a, b) => El::Quad(p(a), p(b)),
+            PathEl::CurveTo(a, b, c) => El::Cubic(p(a), p(b), p(c)),
+            PathEl::ClosePath => El::Close,
+        })
+    }
 
     /// Quanti pixel copre.
     fn ink(path: &BezPath, t: Affine, pen: &Pen) -> f32 {
         let mut c = Cells::default();
         c.begin(Area::new(-50, -50, 250, 250));
-        stroke(&mut c, path.elements(), Move::new(t), pen);
+        stroke(&mut c, els(path), Move::from_parts(t.as_coeffs().map(|v| v as f32)), pen);
         let mut sum = 0.0;
         c.sweep(false, |_, _, n, a| sum += n as f32 * a as f32 / 255.0);
         sum
@@ -490,5 +524,13 @@ mod tests {
         let square = kurbo::Rect::new(10.0, 10.0, 110.0, 110.0).to_path(0.1);
         let pen = Pen { dash: &[50.0, 50.0], ..USUAL };
         near(ink(&square, Affine::IDENTITY, &pen), 800.0);
+    }
+
+    #[test]
+    fn moves_follow_each_other() {
+        let (a, b) = (Move::from_parts([2.0, 0.5, -1.0, 3.0, 5.0, 6.0]), Move::from_parts([0.0, 1.0, -1.0, 0.0, 10.0, 20.0]));
+        assert_eq!(a.then(b).at([3.0, 4.0]), b.at(a.at([3.0, 4.0])));
+        let back = a.then(a.back().unwrap()).at([3.0, 4.0]);
+        assert!((back[0] - 3.0).abs() < 1e-4 && (back[1] - 4.0).abs() < 1e-4);
     }
 }

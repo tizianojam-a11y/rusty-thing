@@ -11,6 +11,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod faces;
 pub mod flow;
 pub mod pad;
 

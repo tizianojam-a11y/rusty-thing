@@ -2,3 +2,7 @@ id = rusty.office.prez
 name = Rusty-Pr3z
 version = 0.1.0
 main = bin/prez
+opens = pptx potx ppsx
+card = yes
+stack = 64
+memory = 20480

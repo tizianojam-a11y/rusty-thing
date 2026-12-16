@@ -1,5 +1,12 @@
 # Log delle sessioni
 
+## 2026-12-16 (le presentazioni, e la suite è completa)
+- **Rusty-Pr3z**: apre, scrive, salva e mostra a tutto schermo `.pptx`. Testi, forme, foto, colori, oggetti da spostare, allargare e girare, miniature, annulla. `docs/adr/0022`.
+- Sulla scheda 20 diapositive si aprono in 50 ms, una si dipinge in 15-35, una lettera arriva in 18-30.
+- Con questa la suite Office c'è tutta: PDF, W0rd, Xc3l, Pr3z, più la posta. **Nessuna ancora usata a mano.**
+- **Scheda ferma**: caricando il sistema normale la comunicazione si è interrotta. Da allora la flash dice «occupata» (stato `03 82`, con il bit di cancellazione sospesa) e l'identità `1f ffff` invece di `68 4018`. Non sentono né «riprendi» (7Ah) né il riavvio (66h 99h). Causa non accertata.
+- Prossimo: togliere corrente alla scheda, rileggere l'identità della flash, ricaricare il sistema normale.
+
 ## 2026-12-16 (i fogli di calcolo)
 - **Rusty-Xc3l**: apre, scrive e salva `.xlsx`, e legge e scrive CSV. Formule in italiano, celle toccate nella formula, formati, colori, bordi, ordinamento, più fogli, riquadri bloccati. `docs/adr/0021`.
 - Sulla scheda, con 15.000 celle: 52 ms per rifare i 7500 conti che dipendono da una cella, 4 ms per uno schermo, 0,64 s per aprire, 0,81 per salvare.
