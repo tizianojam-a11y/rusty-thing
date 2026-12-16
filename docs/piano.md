@@ -114,7 +114,7 @@ Scrittura, Fogli, Presentazioni e Lettore, già sul tablet alla prima accensione
 | --- | --- | --- |
 | Impostazioni | - | ✅ |
 | Sandbox (progettare e provare software) | caricatore, SDK, build server sul PC | A3-A7, D4 |
-| Primi giochi: Paratrooper, poi Alley Cat | caricatore e controller. Senza audio finché non c'è la cassa | A2-A7, poi F |
+| Primi giochi: 🔶 Paratrooper (scritto, da provare sulla scheda), poi Alley Cat | caricatore e controller. Senza audio finché non c'è la cassa | A2-A7, poi F |
 | SD | driver microSD e file system | B1-B4 |
 | Home Assistant | HTTP e WebSocket in rete locale, e un server Home Assistant in casa 👤 | D1 |
 | YouTube | Il P4 non ha un decoder H.264 hardware: serve un PC in casa che converta i video in un formato che la scheda regge. Da verificare anche le regole di YouTube | D1, D4, F |

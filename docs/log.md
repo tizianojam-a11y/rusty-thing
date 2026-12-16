@@ -1,5 +1,12 @@
 # Log delle sessioni
 
+## 2026-12-17: Paratrooper, e la posta che dice dove si ferma
+- **Paratrooper** (`apps/src/paratrooper`): regole nostre a passi fissi, provate con partite intere giocate dal PC; disegni fatti all'avvio
+  (sfondo in 926 tile diversi su 9600, niente immagini da caricare); dito e gamepad; pausa; il record resta. Fuori dalla partita lo schermo è
+  fermo. Provato nel simulatore (`sim/tests/paratrooper.rs`) e compilato nel sistema. **Manca la prova sulla scheda**, che dirà anche quanto costa un quadro.
+- **Posta**: «Il collegamento si è interrotto» ora dice a quale comando e perché. Dal PC lo stesso codice parla con Gmail fino alla porta d'ingresso;
+  l'accesso vero si prova con `sim/examples/posta.rs`, dove la password la scrive chi la usa. La causa sul tablet non è ancora trovata.
+
 ## 2026-12-16 (il tablet si avvia da solo, dalla microSD)
 - **Il percorso è scritto nella flash e funziona**: la scheda parte da sola e legge il sistema dalla microSD in 0,87 s. `docs/avvio-sd.md`.
 - **Le impostazioni si ricordano di nuovo**, cifrate sulla microSD: `docs/adr/0023`. Provato: una rete finta salvata si ritrova dopo il riavvio.

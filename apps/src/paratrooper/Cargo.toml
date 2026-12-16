@@ -1,0 +1,15 @@
+[package]
+name = "paratrooper"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Paratrooper RT: il classico del 1982, riscritto da zero con grafica e regole nostre."
+
+[dependencies]
+rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc"] }
+rusty-ppu = { path = "../../../crates/rusty-ppu" }
+rusty-ui = { path = "../../../crates/rusty-ui" }
+libm = "0.2"
+
+[target.'cfg(target_os = "none")'.dependencies]
+rusty-ppu = { path = "../../../crates/rusty-ppu", features = ["esp32p4"] }

@@ -115,6 +115,7 @@ static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::ne
 /// I programmi delle app del sistema, per `id` della loro scheda. Li compila `build.rs`.
 static PROGRAMS: &[(&str, Program)] = &[
     ("rusty.sandbox.try", program!("scenes")),
+    ("rusty.games.paratrooper", program!("paratrooper")),
     ("rusty.sd.files", program!("files")),
     // Nelle prove ci sono già programmi con dentro le stesse cose, e tutti insieme nella flash non ci stanno.
     #[cfg(not(feature = "app-test"))]

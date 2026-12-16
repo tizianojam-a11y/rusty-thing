@@ -1,9 +1,10 @@
 # La posta: che cosa fare una volta sola
 
 Rusty-M4il legge le caselle di Google, di Microsoft e di chiunque parli IMAP. Lettere e password passano solo su
-collegamenti cifrati, e il server deve dimostrare con un certificato di essere lui. Password e permessi restano nella
-memoria della scheda **non cifrati**, come la password del Wi-Fi: chi ha la scheda in mano e sa leggerne la memoria li
-trova. Per questo si usano credenziali che si possono ritirare senza toccare l'account.
+collegamenti cifrati, e il server deve dimostrare con un certificato di essere lui. Password e permessi stanno
+sulla microSD, **cifrati** con una chiave legata a questo tablet ([ADR 0023](adr/0023-le-impostazioni-sulla-microsd-cifrate.md)): la scheda da sola,
+in un altro apparecchio, non li rivela. Chi ha in mano tablet e scheda insieme, e sa come fare, può ancora leggerli: se perdi il tablet, ritira la
+password per l'app dal tuo account.
 
 ## Gmail
 

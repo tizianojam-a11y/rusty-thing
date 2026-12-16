@@ -22,6 +22,7 @@ pdf = { path = "../apps/src/pdf" }
 word = { path = "../apps/src/word" }
 xcel = { path = "../apps/src/xcel" }
 prez = { path = "../apps/src/prez" }
+paratrooper = { path = "../apps/src/paratrooper" }
 rusty-calc = { path = "../crates/rusty-calc" }
 rusty-show = { path = "../crates/rusty-show" }
 rusty-type = { path = "../crates/rusty-type" }

@@ -1453,6 +1453,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "paratrooper"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-ppu",
+ "rusty-sdk",
+ "rusty-ui",
+]
+
+[[package]]
 name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2074,6 +2084,7 @@ dependencies = [
  "jpeg-encoder",
  "mail",
  "minifb",
+ "paratrooper",
  "pdf",
  "png 0.17.16",
  "prez",

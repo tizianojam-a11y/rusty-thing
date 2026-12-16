@@ -2,3 +2,5 @@ id = rusty.games.paratrooper
 name = Paratrooper
 version = 0.1.0
 main = bin/paratrooper
+# La PPU tiene 13 KB di conti sulla pila.
+stack = 24
