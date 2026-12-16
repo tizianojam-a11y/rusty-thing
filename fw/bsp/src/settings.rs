@@ -13,6 +13,20 @@ const TABLE: u32 = 0x8000;
 const ENTRY_MAGIC: u32 = 0x50AA;
 /// Tipo 1 (dati), sottotipo 2 (NVS).
 const NVS: u32 = 0x0201_0000 | ENTRY_MAGIC;
+/// Tipo 0 (firmware), sottotipo 0 (quello di fabbrica, l'unico che espflash prevede).
+const FIRMWARE: u32 = ENTRY_MAGIC;
+
+/// Inizio e dimensione di una partizione.
+fn partition(flash: &mut Flash<'static, Blocking>, kind: u32) -> Result<Option<(u32, u32)>, Error> {
+    let mut table = [0; WORDS];
+    flash.read(TABLE, &mut table)?;
+    Ok(table.as_chunks::<8>().0.iter().take_while(|e| e[0] as u16 as u32 == ENTRY_MAGIC).find(|e| e[0] == kind).map(|e| (e[1], e[2])))
+}
+
+/// Dove comincia il firmware.
+pub(crate) fn firmware(flash: &mut Flash<'static, Blocking>) -> Result<Option<u32>, Error> {
+    Ok(partition(flash, FIRMWARE)?.map(|p| p.0))
+}
 
 pub struct Region {
     flash: Flash<'static, Blocking>,
@@ -23,10 +37,8 @@ pub struct Region {
 impl Region {
     /// `None` se la scheda non ha la partizione.
     pub fn find(mut flash: Flash<'static, Blocking>) -> Option<Self> {
-        let mut table = [0; WORDS];
-        flash.read(TABLE, &mut table).ok()?;
-        let entry = table.as_chunks::<8>().0.iter().take_while(|e| e[0] as u16 as u32 == ENTRY_MAGIC).find(|e| e[0] == NVS)?;
-        let (start, sectors) = (entry[1], entry[2] / SECTOR);
+        let (start, len) = partition(&mut flash, NVS).ok()??;
+        let sectors = len / SECTOR;
         (start.is_multiple_of(SECTOR) && sectors >= 2).then_some(Self { flash, start, sectors })
     }
 
@@ -36,7 +48,7 @@ impl Region {
     }
 }
 
-/// Gli ultimi byte della flash, lontani dal programma che comincia da 64 KB e ne occupa un paio di milioni.
+/// Gli ultimi byte della flash, lontani dal programma che comincia da 64 KB e finisce molto prima.
 pub struct Tail<'a> {
     flash: &'a mut Flash<'static, Blocking>,
     start: u32,

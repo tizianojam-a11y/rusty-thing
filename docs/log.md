@@ -1,5 +1,13 @@
 # Log delle sessioni
 
+## 2026-12-16 (il lettore PDF)
+- **Rusty-PDF**: apre i PDF della microSD, anche con parola d'ordine. Si scorre, si ingrandisce con due dita o due tocchi, e ogni documento si riapre dov'era.
+- Chi capisce il formato è `hayro`, adattato a girare senza sistema operativo (`vendor/`); chi disegna è nostro, `rusty-pdf`, a strisce e in RGB565.
+- **I programmi delle app non occupano più la PSRAM**: restano nella flash. Per le app 21,6 MB invece di 18,4. `docs/adr/0018`.
+- Nuovi pezzi comuni: `rusty-desk` (lo scheletro delle app Office) e il secondo filo facile da usare (`rusty_sdk::aside`).
+- Limiti: file fino a 6 MB, niente ricerca né collegamenti, grandi immagini non JPEG mostrate come un riquadro grigio, colori ICC approssimati.
+- Prossimo: decodifica JPEG del chip (una scansione passa 1,8 s nella CPU), poi Rusty-W0rd.
+
 ## 2026-12-16 (il client di posta)
 - **Rusty-M4il**: Gmail, Outlook/Hotmail e qualunque server IMAP. Elenco, lettura, allegati sulla microSD, risposte, cestino. Passi per l'utente: `docs/posta.md`.
 - Sotto ci sono tre pezzi per tutte le app: rete cifrata TLS 1.3 (ADR 0017), una cassaforte per app, e `rusty-type`, che impagina testi con quattro tagli di Inter in quasi tutti gli alfabeti europei.

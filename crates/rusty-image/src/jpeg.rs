@@ -334,7 +334,7 @@ impl Jpeg {
             0xC0..=0xC2 => self.begin(b, kind == 0xC2)?,
             0xC3 | 0xC5..=0xCF => return Err(Error::Unsupported),
             0xDD => self.restart = n16(b, 0) as u32,
-            0xE1 if self.frame.is_none() => self.turn = turn(b).unwrap_or(self.turn),
+            0xE1 if self.frame.is_none() && !self.want.as_is => self.turn = turn(b).unwrap_or(self.turn),
             0xEE if b.starts_with(b"Adobe") && b.len() >= 12 => self.plain = b[11] == 0,
             0xDA => self.state = self.open(b)?,
             _ => {}

@@ -1,0 +1,12 @@
+[package]
+name = "rusty-std"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Fa le veci della libreria standard per le librerie di `vendor/` che la usano solo per i contenitori."
+
+[dependencies]
+hashbrown = { version = "0.16", default-features = false }
+libm = "0.2"
+rustc-hash = { version = "2", default-features = false }
+spin = { version = "0.9", default-features = false, features = ["mutex", "spin_mutex", "once", "lazy"] }

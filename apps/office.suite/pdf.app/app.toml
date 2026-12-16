@@ -2,3 +2,7 @@ id = rusty.office.pdf
 name = Rusty-PDF
 version = 0.1.0
 main = bin/pdf
+opens = pdf
+card = yes
+stack = 64
+memory = 14336

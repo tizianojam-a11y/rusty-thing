@@ -7,7 +7,7 @@
 # simulatore la usa sul PC. Il sistema le mette nel firmware da solo, vedi `fw/system/build.rs`.
 [workspace]
 resolver = "2"
-members = ["src/files", "src/mail", "src/scenes", "src/trials"]
+members = ["src/files", "src/mail", "src/pdf", "src/scenes", "src/trials"]
 
 [profile.release]
 opt-level = 3
@@ -18,8 +18,8 @@ codegen-units = 1
 strip = true
 
 # Ciò che parla coi server lavora su poche righe per volta: meglio piccolo. I conti (cifre, caratteri, pixel) restano veloci.
+# Qui mai un'app: cargo, con una riga per lei, smette di toglierle i simboli, e la posta pesava 1,6 MB in più.
 [profile.release.package]
-mail = { opt-level = "s" }
 rusty-mail = { opt-level = "s" }
 rustls = { opt-level = "s" }
 imap-codec = { opt-level = "s" }
@@ -44,3 +44,7 @@ bounded-static = { opt-level = "s" }
 base64-codec = { opt-level = "s" }
 quoted-printable-codec = { opt-level = "s" }
 crypto-primes = { opt-level = "s" }
+
+# Le librerie PDF, senza sistema operativo: vedi vendor/README.md.
+[patch.crates-io]
+hayro-font = { path = "../vendor/hayro-font" }

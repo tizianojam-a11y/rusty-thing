@@ -30,6 +30,8 @@ pub struct Stage {
     pub over: bool,
     /// Ciò che l'app ritrova quando parte.
     pub state: Vec<u8>,
+    /// Il file per cui la si apre.
+    pub document: String,
     /// I tipi di file che un'altra app sa aprire.
     pub opens: &'static [&'static str],
     /// A chi ha passato la mano, e con quale stato.
@@ -57,7 +59,8 @@ impl pc::Board for Robot {
         READER.get().cloned()
     }
     fn start(&mut self) -> (String, Vec<u8>) {
-        (String::new(), self.0.lock().unwrap().state.clone())
+        let s = self.0.lock().unwrap();
+        (s.document.clone(), s.state.clone())
     }
     fn opener(&mut self, path: &str) -> Option<String> {
         let opens = self.0.lock().unwrap().opens;
@@ -81,8 +84,17 @@ impl Robot {
 
     /// Come se l'app ripartisse, con questo stato, e un'altra aprisse i file `opens`.
     pub fn resume(reader: Reader, english: bool, main: fn(App), state: &[u8], opens: &'static [&'static str]) -> (Self, thread::JoinHandle<u32>) {
+        Self::launch(reader, english, main, ("", state), opens)
+    }
+
+    /// Come se l'app si aprisse per un file.
+    pub fn open(reader: Reader, main: fn(App), document: &str) -> (Self, thread::JoinHandle<u32>) {
+        Self::launch(reader, false, main, (document, b""), &[])
+    }
+
+    fn launch(reader: Reader, english: bool, main: fn(App), (document, state): (&str, &[u8]), opens: &'static [&'static str]) -> (Self, thread::JoinHandle<u32>) {
         assert!(READER.set(reader).is_ok());
-        let stage = Stage { finger: None, frame: vec![0; 1024 * 600], shown: Instant::now(), frames: 0, ready: false, over: false, state: state.into(), opens, handed: None };
+        let stage = Stage { finger: None, frame: vec![0; 1024 * 600], shown: Instant::now(), frames: 0, ready: false, over: false, state: state.into(), document: document.into(), opens, handed: None };
         let robot = Self(Arc::new(Mutex::new(stage)));
         assert!(STAGE.set(robot.clone()).is_ok());
         let board = Box::new(robot.clone());

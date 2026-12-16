@@ -6,7 +6,8 @@ extern crate alloc;
 
 use alloc::{collections::VecDeque, format, string::String, vec::Vec};
 use core::cell::Cell;
-use mail::{Desk, read::Reader};
+use mail::read::Reader;
+use rusty_desk::Desk;
 use rusty_mail::{
     Error, Wire,
     imap::{Key, Post},

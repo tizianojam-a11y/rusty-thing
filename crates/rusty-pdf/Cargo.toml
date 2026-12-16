@@ -1,0 +1,15 @@
+[package]
+name = "rusty-pdf"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Rusty-thing: le pagine dei PDF disegnate in RGB565, a pezzi. Chi legge il formato è hayro, in `vendor/`."
+
+[dependencies]
+hayro-ccitt = { version = "0.6", default-features = false }
+hayro-interpret = { path = "../../vendor/hayro-interpret", default-features = false, features = ["embed-fonts"] }
+hashbrown = { version = "0.16", default-features = false }
+kurbo = { version = "0.13", default-features = false, features = ["libm"] }
+libm = "0.2"
+rustc-hash = { version = "2", default-features = false }
+rusty-image = { path = "../rusty-image" }

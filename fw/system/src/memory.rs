@@ -7,6 +7,7 @@ use core::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicBool, Ordering},
 };
+use crate::programs::{self, Turn};
 use critical_section::Mutex;
 use esp_hal::{
     flash::{Config, Flash},
@@ -29,7 +30,11 @@ const CALM: u64 = 500_000;
 /// Legge le impostazioni salvate, all'avvio. Senza flash si va avanti con quelle di partenza.
 pub fn open(flash: FLASH<'static>) -> Option<Journal<Region>> {
     let t = rt::now();
-    let Some(region) = Flash::new(flash, Config::default()).ok().and_then(Region::find) else {
+    let flash = Flash::new(flash, Config::default()).inspect_err(|e| error!("flash: {e:?}")).ok().map(|mut f| {
+        programs::map(&mut f);
+        f
+    });
+    let Some(region) = flash.and_then(Region::find) else {
         error!("impostazioni: la flash non ha la partizione nvs, non si salva niente");
         return None;
     };
@@ -154,6 +159,7 @@ fn attend(journal: &mut Journal<Region>) {
     let Some(mut post) = critical_section::with(|cs| POST.borrow_ref_mut(cs).take()) else { return };
     let Post { key, keep, data, room, answer } = &mut post;
     let t = rt::now();
+    let turn = Turn::take();
     let mut store = journal.store().tail(VAULT);
     let done = match *keep {
         Some(n) => vault::save(&mut store, key, &data[..n], room).map(|()| Some(n)),
@@ -173,6 +179,7 @@ fn attend(journal: &mut Journal<Region>) {
             Err(Error::Device)
         }
     };
+    drop(turn);
     room.fill(0);
     info!("cassaforte: {} in {} us", if keep.is_some() { "scritta" } else { "letta" }, rt::now() - t);
     *answer = done;
@@ -205,7 +212,10 @@ pub fn run(mut journal: Journal<Region>) -> ! {
             continue;
         }
         let t = rt::now();
-        match journal.save(&wanted) {
+        let turn = Turn::take();
+        let saved = journal.save(&wanted);
+        drop(turn);
+        match saved {
             Ok(()) => info!("impostazioni: salvate in {} us", rt::now() - t),
             Err(e) => {
                 warn!("impostazioni: non salvate, {e:?}");

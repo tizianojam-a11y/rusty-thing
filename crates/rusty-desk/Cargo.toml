@@ -1,0 +1,12 @@
+[package]
+name = "rusty-desk"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Rusty-thing: ciò che le app d'ufficio hanno in comune. Il ciclo, gli inchiostri, le scritte nelle due lingue, i file interi."
+
+[dependencies]
+rusty-sdk = { path = "../rusty-sdk", features = ["alloc"] }
+rusty-hal = { path = "../rusty-hal" }
+rusty-type = { path = "../rusty-type" }
+rusty-ui = { path = "../rusty-ui" }

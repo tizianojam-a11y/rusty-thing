@@ -132,5 +132,10 @@
 | 2026-12-16 | dopo ef42a8d | posta, capire 24 lettere d'elenco / una lettera HTML da 60 KB | 15 / 24 ms | app `letters`, server in memoria, senza rete |
 | 2026-12-16 | dopo ef42a8d | posta, impaginare la lettera da 60 KB (320 paragrafi) / disegnarne una schermata | 44 / 4,9 ms | app `letters`, caratteri Inter disegnati dall'app, due core |
 | 2026-12-16 | dopo ef42a8d | posta, aprire l'app (programma da 2,6 MB, 4 caratteri da 125 KB compresi); pila usata | 80 ms; 22 KB | app `letters`, quota di pila 48 KB |
+| 2026-12-16 | dopo 3a4d15c | programma da 3,7 MB aperto dalla flash, con 14 MB da azzerare | 333 ms; PSRAM per le app 21,6 MB, prima 18,4 | `app-test`, `pages`; prima il programma era già in PSRAM |
+| 2026-12-16 | dopo 3a4d15c | PDF, pagina di grafici larga 912 pixel: ogni striscia da 320 righe / tutta | 190-280 / 860-940 ms | `pages`, `plot.pdf`; capire il contenuto ne prende circa 90 a striscia |
+| 2026-12-16 | dopo 3a4d15c | PDF, scansione già sciolta: una striscia larga 912 / 1024 ingrandita | 15 / 50 ms, prima 150 / 366 | le immagini dritte calcolano le colonne una volta sola |
+| 2026-12-16 | dopo 3a4d15c | PDF, sciogliere il JPEG della scansione (489 KB) | 1,8 s | nella CPU: è il lavoro per il decodificatore del chip |
+| 2026-12-16 | dopo 3a4d15c | PDF, pila usata | 20 KB su 64 | `pages` |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

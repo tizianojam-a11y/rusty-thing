@@ -19,7 +19,7 @@ use core::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicBool, Ordering},
 };
-use crate::{files, memory, trip::{Baton, Note}};
+use crate::{files, memory, programs::Program, trip::{Baton, Note}};
 use critical_section::Mutex;
 use esp_hal::dma::Mem2MemEngine;
 use log::{info, warn};
@@ -539,6 +539,15 @@ pub enum End {
 const APP: rusty_mem::Owner = 1;
 const FILE: rusty_mem::Owner = 2;
 
+/// Un programma già in memoria, pronto a partire.
+struct Image {
+    /// Il programma, `size` byte, e poi la memoria libera dell'app.
+    room: rusty_mem::Span,
+    size: usize,
+    entry: u32,
+    parts: heapless::Vec<(u32, u32, loader::Rights), { loader::MAX_SEGMENTS }>,
+}
+
 /// Dove stanno le app.
 pub struct Hall {
     psram: Regions<4, 4096>,
@@ -559,8 +568,15 @@ impl Hall {
     }
 
     /// Apre il programma `file` e torna quando l'app è finita, comunque sia finita. `name` serve al registro.
-    pub fn open<E: Mem2MemEngine>(&mut self, name: &str, file: &[u8], quota: Quota, stage: Stage, note: &Note, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
-        let end = self.host(APP, name, file, quota, stage, note, lane, helper);
+    pub fn open<E: Mem2MemEngine>(&mut self, name: &str, program: Program, quota: Quota, stage: Stage, note: &Note, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
+        let t = rt::now();
+        let image = program.read(|file| self.load(name, file, quota)).unwrap_or(Err(Trouble::File));
+        self.start(t, name, image, quota, stage, note, lane, helper)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start<E: Mem2MemEngine>(&mut self, t: u64, name: &str, image: Result<Image, Trouble>, quota: Quota, stage: Stage, note: &Note, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
+        let end = image.and_then(|image| self.host(t, name, image, quota, stage, note, lane, helper));
         self.psram.release(APP);
         end
     }
@@ -582,7 +598,11 @@ impl Hall {
         let end = match read {
             Ok((file, size)) => {
                 info!("{}: {} KB letti in {} us", launch.id, size / 1024, rt::now() - t);
-                self.open(launch.id, &file[..size], launch.quota, stage, note, lane, helper)
+                let t = rt::now();
+                let image = self.load(launch.id, &file[..size], launch.quota);
+                // Il file non serve più: la sua memoria torna libera prima che l'app parta.
+                self.psram.release(FILE);
+                return self.start(t, launch.id, image, launch.quota, stage, note, lane, helper);
             }
             Err(e) => {
                 log::error!("{}: il programma non si legge, {e:?}", launch.id);
@@ -593,9 +613,8 @@ impl Hall {
         end
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn host<'s, E: Mem2MemEngine>(&mut self, owner: rusty_mem::Owner, name: &'s str, file: &[u8], quota: Quota, stage: Stage<'s>, note: &Note, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
-        let begin = rt::now();
+    /// Prende la memoria dell'app e ci mette il programma. La lascia [`Hall::start`].
+    fn load(&mut self, name: &str, file: &[u8], quota: Quota) -> Result<Image, Trouble> {
         let bad = |e: loader::Error| {
             log::error!("{name}: il programma non va, {e:?}");
             Trouble::File
@@ -612,7 +631,7 @@ impl Hall {
             log::error!("{name}: vuole {} KB di pila", quota.stack);
             return Err(Trouble::Memory);
         }
-        let room = self.psram.take(owner, size + quota.memory as usize * 1024, elf.align() as usize).map_err(|e| {
+        let room = self.psram.take(APP, size + quota.memory as usize * 1024, elf.align() as usize).map_err(|e| {
             log::error!("{name}: memoria, {e:?}");
             Trouble::Memory
         })?;
@@ -621,8 +640,16 @@ impl Hall {
         let (image, heap) = memory.split_at_mut(size);
         let loaded = elf.load(room.start as u32, image, &[]).map_err(bad)?;
         user::publish(image);
-        let entry = loaded.entry().ok_or(Trouble::File)?;
         heap.fill(0);
+        let entry = loaded.entry().ok_or(Trouble::File)?;
+        Ok(Image { room, size, entry, parts: loaded.regions().collect() })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn host<'s, E: Mem2MemEngine>(&mut self, begin: u64, name: &'s str, image: Image, quota: Quota, stage: Stage<'s>, note: &Note, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
+        let Image { room, size, entry, parts } = image;
+        let heap = room.start + size;
+        let pile = quota.stack as usize * 1024;
         // SAFETY: la memoria veloce è delle app, e adesso non ce n'è nessuna.
         unsafe { core::slice::from_raw_parts_mut(self.fast.start as *mut u8, self.fast.len as usize) }.fill(0);
 
@@ -634,7 +661,7 @@ impl Hall {
         let back = stage.panel.back_index();
         let frames = stage.panel.frames();
         // In cima alla memoria libera: `Start`, e ciò che l'app deve trovare.
-        let card = (heap.as_ptr() as usize).next_multiple_of(64);
+        let card = heap.next_multiple_of(64);
         let (document, state) = (note.path().as_bytes(), note.state());
         let texts = card + size_of::<Start>();
         let after = (texts + document.len() + state.len()).next_multiple_of(64);
@@ -666,7 +693,7 @@ impl Hall {
         let mut map = Map::new();
         let mut add = |start: usize, end: usize, rights| map.push(Region { start, end, rights }).map_err(|_| Trouble::Memory);
         add(frames, (frames + panel::FB_BYTES * FRAMES).next_multiple_of(GRAIN), Rights::ReadWrite)?;
-        for (start, end, rights) in loaded.regions() {
+        for (start, end, rights) in parts {
             let rights = match rights {
                 loader::Rights::Read => Rights::Read,
                 loader::Rights::ReadWrite => Rights::ReadWrite,

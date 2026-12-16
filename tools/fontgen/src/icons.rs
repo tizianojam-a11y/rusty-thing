@@ -256,6 +256,17 @@ fn plus(p: P) -> bool {
     segment(p, (16.0, 6.5), (16.0, 25.5)).min(segment(p, (6.5, 16.0), (25.5, 16.0))) < PEN + 0.1
 }
 
+fn minus(p: P) -> bool {
+    segment(p, (6.5, 16.0), (25.5, 16.0)) < PEN + 0.1
+}
+
+/// Due frecce che toccano i lati: la pagina larga quanto lo schermo.
+fn fit(p: P) -> bool {
+    let sides = segment(p, (4.0, 6.5), (4.0, 25.5)).min(segment(p, (28.0, 6.5), (28.0, 25.5)));
+    let heads = polyline(p, &[(13.0, 11.5), (8.5, 16.0), (13.0, 20.5)]).min(polyline(p, &[(19.0, 11.5), (23.5, 16.0), (19.0, 20.5)]));
+    sides.min(heads).min(segment(p, (9.0, 16.0), (23.0, 16.0))) < PEN - 0.1
+}
+
 /// Una busta aperta, o meglio: il pallino di ciò che non si è ancora letto.
 fn unread(p: P) -> bool {
     mail(p) && (p.0 - 25.5).hypot(p.1 - 8.5) > 6.5 || (p.0 - 25.5).hypot(p.1 - 8.5) < 4.2
@@ -278,9 +289,9 @@ fn draw(shape: fn(P) -> bool, size: usize) -> Image {
 
 /// Nell'ordine di `rusty_ui::Icon`.
 pub fn all() -> Vec<Image> {
-    let shapes: [fn(P) -> bool; 39] = [
+    let shapes: [fn(P) -> bool; 41] = [
         lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe, bluetooth, gamepad, clock, card, chip, speaker, camera, battery, cable, code, folder_small, page, picture, copy, carry, pen, trash, mail, reply, forward, send, clip, plus, unread,
-        person,
+        person, minus, fit,
     ];
     shapes.map(|s| draw(s, SIZE)).into()
 }

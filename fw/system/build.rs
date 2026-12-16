@@ -15,7 +15,9 @@ fn main() {
     }
     assert!(cargo.status().expect("cargo").success(), "le app non si compilano");
     println!("cargo:rustc-env=APPS={}", apps.join("target/riscv32imafc-unknown-none-elf/release").canonicalize().unwrap().display());
-    for part in ["apps/src", "apps/Cargo.toml", "apps/Cargo.lock", "apps/.cargo/config.toml", "crates"] {
+    println!("cargo:rustc-link-arg=-T{}", root.join("fw/system/apps.x").canonicalize().unwrap().display());
+    println!("cargo:rerun-if-changed=apps.x");
+    for part in ["apps/src", "apps/Cargo.toml", "apps/Cargo.lock", "apps/.cargo/config.toml", "crates", "vendor"] {
         println!("cargo:rerun-if-changed={}", root.join(part).display());
     }
 }

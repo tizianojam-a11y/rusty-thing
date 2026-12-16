@@ -67,6 +67,8 @@ pub struct Want {
     pub width: u32,
     pub height: u32,
     pub under: [u8; 3],
+    /// Com'è scritta, senza girarla come dice la macchina fotografica: nei PDF è la pagina a dire come sta.
+    pub as_is: bool,
 }
 
 impl Decoder {

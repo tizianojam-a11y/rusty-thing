@@ -14,6 +14,7 @@ mod camera;
 mod catalog;
 mod files;
 mod memory;
+mod programs;
 mod storage;
 mod trip;
 
@@ -49,6 +50,7 @@ use rusty_hosted::{
     peer::{Address, Bond, Fault, Link as Pairing},
     wifi::Security,
 };
+use programs::Program;
 use rusty_kernel::watch::Boot;
 use rusty_net::{
     ip,
@@ -109,10 +111,14 @@ static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::new(Lang::It, 80));
 
 /// I programmi delle app del sistema, per `id` della loro scheda. Li compila `build.rs`.
-static PROGRAMS: [(&str, &[u8]); 3] = [
-    ("rusty.sandbox.try", include_bytes!(concat!(env!("APPS"), "/scenes"))),
-    ("rusty.sd.files", include_bytes!(concat!(env!("APPS"), "/files"))),
-    ("rusty.office.mail", include_bytes!(concat!(env!("APPS"), "/mail"))),
+static PROGRAMS: &[(&str, Program)] = &[
+    ("rusty.sandbox.try", program!("scenes")),
+    ("rusty.sd.files", program!("files")),
+    // Nelle prove ci sono già programmi con dentro le stesse cose, e tutti insieme nella flash non ci stanno.
+    #[cfg(not(feature = "app-test"))]
+    ("rusty.office.mail", program!("mail")),
+    #[cfg(not(feature = "app-test"))]
+    ("rusty.office.pdf", program!("pdf")),
 ];
 static PROGRAM_IDS: [&str; PROGRAMS.len()] = {
     let mut ids = [""; PROGRAMS.len()];
@@ -267,7 +273,7 @@ struct Hosts<'a, E: esp_hal::dma::Mem2MemEngine> {
 impl<E: esp_hal::dma::Mem2MemEngine> Hosts<'_, E> {
     /// Apre un'app, e quelle a cui passa la mano, finché non si torna alla schermata iniziale. Dice l'ultima che si è vista, e
     /// se si è chiusa per un errore.
-    fn travel(&mut self, first: Launch<'static>, programs: &[(&str, &[u8])], screen: &HomeScreen) -> (&'static str, bool) {
+    fn travel(&mut self, first: Launch<'static>, programs: &[(&str, Program)], screen: &HomeScreen) -> (&'static str, bool) {
         self.trip.start(first);
         loop {
             let (brightness, english) = (screen.settings.brightness(), screen.settings.lang() == Lang::En);
@@ -275,7 +281,7 @@ impl<E: esp_hal::dma::Mem2MemEngine> Hosts<'_, E> {
             let opener = |path: &str| screen.opener(path).map(|o| o.1);
             let stage = app::Stage { panel: &mut *self.panel, light: &mut *self.light, idle: &mut *self.idle, brightness, english, opener: &opener, baton };
             let end = match programs.iter().find(|p| launch.place.is_empty() && p.0 == launch.id) {
-                Some((_, file)) => self.hall.open(launch.id, file, launch.quota, stage, note, self.lane, self.helper),
+                Some((_, program)) => self.hall.open(launch.id, *program, launch.quota, stage, note, self.lane, self.helper),
                 None => self.hall.open_card(&launch, stage, note, self.lane, self.helper),
             };
             match end {
@@ -825,49 +831,44 @@ fn main() -> ! {
     let mut idle = Idle::new(None, rt::now());
     #[cfg(feature = "app-test")]
     {
-        macro_rules! program {
-            ($name:literal) => {
-                ($name, include_bytes!(concat!(env!("APPS"), "/", $name)).as_slice())
-            };
-        }
         // Un'app installata copiandone la cartella: la si trova, apre un file per conto di un'altra, e si torna indietro.
         {
-            let program = include_bytes!(concat!(env!("APPS"), "/guest")).as_slice();
-            let relay = [program!("relay")];
+            let relay = [("relay", program!("relay"))];
             let launch = Launch { id: relay[0].0, quota: rusty_bundle::Quota { stack: 24, memory: 4 << 10, card: true, net: false }, place: "", file: "" };
             let mut hosts = Hosts { hall: &mut hall, trip: &mut *trip, panel: &mut panel, light: &mut light, idle: &mut idle, lane: &mut lane, helper };
             info!("prova: prepara, {:?}", hosts.travel(launch, &relay, screen));
             // Grande come un'app vera, per misurare quanto ci mette ad aprirsi.
-            let wrote = files::store("1/rusty-prova/App/ospite.app/bin/app", program, &mut guest[..]);
+            let wrote = program!("guest").read(|program| files::store("1/rusty-prova/App/ospite.app/bin/app", program, &mut guest[..]));
             info!("prova: programma da {} KB scritto, {wrote:?}", guest.len() / 1024);
             until(screen, true);
             info!("prova: andata e ritorno, {:?}", hosts.travel(launch, &relay, screen));
             until(screen, false);
         }
-        let mut open = |(name, file): (&'static str, &[u8]), card: bool, memory: u32| {
-            let quota = rusty_bundle::Quota { stack: match name { "wires" => 40, "letters" => 48, _ => 24 }, memory, card, net: name == "wires" || card };
+        let mut open = |(name, program): (&'static str, Program), card: bool, memory: u32| {
+            let quota = rusty_bundle::Quota { stack: match name { "wires" => 40, "letters" => 48, "pages" => 64, _ => 24 }, memory, card, net: name == "wires" || card };
             trip.start(rusty_bundle::Launch { id: name, quota, place: "", file: "" });
             let (_, note, baton) = trip.now();
             let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, english: false, opener: &|_| None, baton };
-            let end = hall.open(name, file, quota, stage, note, &mut lane, helper);
+            let end = hall.open(name, program, quota, stage, note, &mut lane, helper);
             // Il registro ha 4 KB, e li scrive chi resta indietro.
             rt::sleep(20_000);
             end
         };
         macro_rules! go_with {
-            ($p:expr, $card:expr) => {
-                open($p, $card, 8 << 10)
+            ($p:literal, $card:expr) => {
+                open(($p, program!($p)), $card, 8 << 10)
             };
         }
         macro_rules! go {
-            ($p:expr) => {
+            ($p:literal) => {
                 go_with!($p, false)
             };
         }
-        info!("prova: posta, {:?}", go!(program!("letters")));
+        info!("prova: PDF, {:?}", open(("pages", program!("pages")), false, 14 << 10));
+        info!("prova: posta, {:?}", go!("letters"));
         // Un gesto per apertura, dai due core: solo il primo di ogni giro è lecito. Vedi `jail.rs`.
         const TRIALS: u32 = 30;
-        let wrong = (0..2 * TRIALS).filter(|n| matches!(open(program!("jail"), false, (8 << 10) + n * 64), Ok(app::End::Well)) != (n % TRIALS == 0)).count();
+        let wrong = (0..2 * TRIALS).filter(|n| matches!(open(("jail", program!("jail")), false, (8 << 10) + n * 64), Ok(app::End::Well)) != (n % TRIALS == 0)).count();
         info!("prova: divieti, {wrong} risposte sbagliate su {}", 2 * TRIALS);
         // Le app che non finiscono mai le chiude lui, all'ora scritta qui.
         static KILL_AT: Mutex<Cell<u64>> = Mutex::new(Cell::new(u64::MAX));
@@ -883,32 +884,32 @@ fn main() -> ! {
         });
         let kill_after = |us: u64| critical_section::with(|cs| KILL_AT.borrow(cs).set(rt::now() + us));
         let t = rt::now();
-        let good = (0..100).filter(|_| matches!(go!(program!("quick")), Ok(app::End::Well))).count();
+        let good = (0..100).filter(|_| matches!(go!("quick"), Ok(app::End::Well))).count();
         info!("prova: {good} aperture buone su 100, in {} ms", (rt::now() - t) / 1000);
-        info!("prova: sbaglia il secondo filo, {:?}", go!(program!("fall")));
-        info!("prova: dice bugie, {:?}", go!(program!("rude")));
-        info!("prova: dice bugie sui file, {:?}", go_with!(program!("rude"), true));
-        info!("prova: file, {:?}", go_with!(program!("papers"), true));
-        info!("prova: album, {:?}", go_with!(program!("album"), true));
+        info!("prova: sbaglia il secondo filo, {:?}", go!("fall"));
+        info!("prova: dice bugie, {:?}", go!("rude"));
+        info!("prova: dice bugie sui file, {:?}", go_with!("rude", true));
+        info!("prova: file, {:?}", go_with!("papers", true));
+        info!("prova: album, {:?}", go_with!("album", true));
         // Ogni volta in un punto diverso del lavoro.
         for n in 0..8 {
             kill_after(400_000 + n * 37_000);
-            info!("prova: file, chiusa a metà, {:?}", go_with!(program!("reader"), true));
+            info!("prova: file, chiusa a metà, {:?}", go_with!("reader", true));
         }
-        info!("prova: file, e rimette in ordine, {:?}", go_with!(program!("papers"), true));
+        info!("prova: file, e rimette in ordine, {:?}", go_with!("papers", true));
         // Due volte: la seconda ritrova ciò che ha affidato la prima.
         for _ in 0..2 {
-            info!("prova: rete, {:?}", go!(program!("wires")));
+            info!("prova: rete, {:?}", go!("wires"));
         }
         for n in 0..4 {
             kill_after(300_000 + n * 170_000);
-            info!("prova: rete, chiusa a metà, {:?}", go!(program!("wires")));
+            info!("prova: rete, chiusa a metà, {:?}", go!("wires"));
         }
         kill_after(21_000_000);
-        info!("prova: scene, {:?}", go!(program!("scenes")));
+        info!("prova: scene, {:?}", go!("scenes"));
         kill_after(1_000_000);
-        info!("prova: si blocca, {:?}", go!(program!("stuck")));
-        info!("prova: dopo, {:?}; liberi {} byte", go!(program!("quick")), hall.free());
+        info!("prova: si blocca, {:?}", go!("stuck"));
+        info!("prova: dopo, {:?}; liberi {} byte", go!("quick"), hall.free());
         report = Report::default();
         screen.invalidate();
     }
@@ -954,7 +955,7 @@ fn main() -> ! {
                     camera::want(None);
                     storage::watch(false, false);
                     let mut hosts = Hosts { hall: &mut hall, trip: &mut *trip, panel: &mut panel, light: &mut light, idle: &mut idle, lane: &mut lane, helper };
-                    let (id, fell) = hosts.travel(first, &PROGRAMS, screen);
+                    let (id, fell) = hosts.travel(first, PROGRAMS, screen);
                     screen.returned(id, fell, &critical_section::with(|cs| FINGERS.borrow(cs).get()).0);
                     report = Report::default();
                     continue;

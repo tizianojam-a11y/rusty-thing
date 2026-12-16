@@ -233,6 +233,11 @@ fn row(t: &mut Type, out: &mut Flow, items: &[Item], (indent, room, wide): (i32,
 }
 
 impl Flow {
+    /// Quanto è larga la riga più lunga.
+    pub fn width(&self) -> i32 {
+        self.rows.iter().map(|r| r.end).max().unwrap_or(0)
+    }
+
     /// Dipinge ciò che cade nella zona del pennello, con l'angolo in (`x`, `y`). `ramp` dà la sfumatura di ogni inchiostro.
     pub fn paint<'r>(&self, t: &Type, p: &mut Painter, (x, y): (i32, i32), ramp: impl Fn(u8) -> &'r Ramp) {
         let area = p.area();

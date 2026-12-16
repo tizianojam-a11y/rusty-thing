@@ -2,10 +2,11 @@
 
 use crate::{
     Desk, Ink, ramps,
-    words::{Word, full, size},
+    words::{Word, full},
 };
 use alloc::{format, string::String, vec::Vec};
 use core::ops::Range;
+use rusty_desk::size;
 use rusty_mail::{
     html::{Page, Shape as Kind},
     letter::{Head, Person},

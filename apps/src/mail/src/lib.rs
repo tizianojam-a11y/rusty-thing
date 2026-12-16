@@ -31,55 +31,13 @@ use rusty_mail::{
     imap::{Folder, Mark, Use},
     letter::{Draft, Head, Person, about},
 };
-use rusty_sdk::{App, abi, files, input, keep, kept, now, wait_until};
+use rusty_desk::{Desk, Face, Ink, Scene, ramps};
+use rusty_sdk::{App, abi, files, keep, kept};
 use rusty_tls::Trust;
-use rusty_type::Type;
-use rusty_ui::{
-    Bands, Buffers, Painter, Rect,
-    input::{Gesture, Pointer},
-    strings::Lang,
-    theme::{Color, DARK, Ramp, Theme},
-};
+use rusty_ui::{Painter, input::Gesture, strings::Lang};
 use shelf::Shelf;
 use words::{Word, explain, full};
 use write::Writer;
-
-/// Ciò che serve a ogni schermata.
-pub struct Desk {
-    pub lang: Lang,
-    pub t: Type,
-    pub dirty: Bands,
-}
-
-impl Desk {
-    pub fn redraw(&mut self) {
-        self.dirty = Bands::ALL;
-    }
-}
-
-/// I numeri degli inchiostri nei testi impaginati.
-pub struct Ink;
-
-impl Ink {
-    pub const TEXT: u8 = 0;
-    pub const DIM: u8 = 1;
-    pub const ACCENT: u8 = 2;
-    pub const LINK: u8 = 3;
-    pub const ERROR: u8 = 4;
-}
-
-/// Le sfumature degli inchiostri su un fondo.
-pub fn ramps<'a>(theme: &'a Theme, under: Color) -> impl Fn(u8) -> &'a Ramp {
-    move |ink| {
-        let color = match ink {
-            Ink::TEXT => Color::Text,
-            Ink::DIM => Color::Dim,
-            Ink::ERROR => Color::Error,
-            _ => Color::Accent,
-        };
-        theme.ramp(under, color)
-    }
-}
 
 /// Che cosa c'è a schermo.
 enum View {
@@ -119,7 +77,7 @@ impl Mail {
         let accounts = kept(&mut room).and_then(|n| unpack(&room[..n])).unwrap_or_default();
         room.fill(0);
         let mut m = Self {
-            desk: Desk { lang: if app.english { Lang::En } else { Lang::It }, t: Type::new(), dirty: Bands::ALL },
+            desk: Desk::new(app),
             trust: Rc::new(trust),
             accounts,
             which: 0,
@@ -401,46 +359,6 @@ impl Mail {
         }
     }
 
-    /// Un gesto. `false`: si esce dall'app.
-    fn touch(&mut self, g: Gesture, t: u64) -> bool {
-        match &mut self.view {
-            View::Shelf => {
-                let Some(act) = self.shelf.touch(&mut self.desk, g, t) else { return true };
-                match act {
-                    shelf::Act::Leave => return false,
-                    shelf::Act::Accounts => self.show_accounts(),
-                    shelf::Act::Write => self.write(Draft::default(), None),
-                    shelf::Act::Folder(i) => self.open_folder(i),
-                    shelf::Act::Letter(i) => self.open_letter(i),
-                    shelf::Act::More => {}
-                    shelf::Act::Again => self.enter(self.which),
-                }
-            }
-            View::Read(r) => {
-                if let Some(act) = r.touch(&mut self.desk, g, t) {
-                    self.read(act);
-                }
-            }
-            View::Write(w) => match w.touch(&mut self.desk, g, t) {
-                Some(write::Act::Back) => self.show(View::Shelf),
-                Some(write::Act::Send) => {
-                    let (mut draft, answers) = (w.draft.clone(), w.answers);
-                    let a = self.account();
-                    draft.from = Person { name: a.name.clone(), address: a.address.clone() };
-                    let sent = sent_folder(a, &self.folders);
-                    self.ask(Ask::Send { draft: Box::new(draft), answers, sent });
-                }
-                None => {}
-            },
-            View::Enroll(e) => {
-                if let Some(act) = e.touch(&mut self.desk, g, t) {
-                    return self.enroll(act);
-                }
-            }
-        }
-        true
-    }
-
     fn enroll(&mut self, act: enroll::Act) -> bool {
         match act {
             enroll::Act::Back if self.accounts.is_empty() => return false,
@@ -574,6 +492,51 @@ impl Mail {
         let w = Writer::new(&mut self.desk, draft, answers, known);
         self.show(View::Write(Box::new(w)));
     }
+}
+
+impl Scene for Mail {
+    fn desk(&mut self) -> &mut Desk {
+        &mut self.desk
+    }
+
+    fn touch(&mut self, g: Gesture, t: u64) -> bool {
+        match &mut self.view {
+            View::Shelf => {
+                let Some(act) = self.shelf.touch(&mut self.desk, g, t) else { return true };
+                match act {
+                    shelf::Act::Leave => return false,
+                    shelf::Act::Accounts => self.show_accounts(),
+                    shelf::Act::Write => self.write(Draft::default(), None),
+                    shelf::Act::Folder(i) => self.open_folder(i),
+                    shelf::Act::Letter(i) => self.open_letter(i),
+                    shelf::Act::More => {}
+                    shelf::Act::Again => self.enter(self.which),
+                }
+            }
+            View::Read(r) => {
+                if let Some(act) = r.touch(&mut self.desk, g, t) {
+                    self.read(act);
+                }
+            }
+            View::Write(w) => match w.touch(&mut self.desk, g, t) {
+                Some(write::Act::Back) => self.show(View::Shelf),
+                Some(write::Act::Send) => {
+                    let (mut draft, answers) = (w.draft.clone(), w.answers);
+                    let a = self.account();
+                    draft.from = Person { name: a.name.clone(), address: a.address.clone() };
+                    let sent = sent_folder(a, &self.folders);
+                    self.ask(Ask::Send { draft: Box::new(draft), answers, sent });
+                }
+                None => {}
+            },
+            View::Enroll(e) => {
+                if let Some(act) = e.touch(&mut self.desk, g, t) {
+                    return self.enroll(act);
+                }
+            }
+        }
+        true
+    }
 
     fn typing(&self) -> bool {
         match &self.view {
@@ -583,7 +546,6 @@ impl Mail {
         }
     }
 
-    /// Fa passare il tempo, e dice quando richiamarlo se non succede altro.
     fn tick(&mut self, t: u64) -> u64 {
         while let Some(news) = self.courier.as_mut().and_then(Courier::turn) {
             self.news(news, t);
@@ -615,15 +577,17 @@ impl Mail {
         }
         next.min(self.look_at).min(self.courier.as_ref().map_or(u64::MAX, |c| c.next(t)))
     }
+
+    /// Il fattorino non si può spartire tra due fili: agli altri va solo ciò che si vede.
+    fn face(&self) -> impl Face {
+        Show(&self.desk, &self.shelf, &self.view)
+    }
 }
 
-/// Solo ciò che si disegna: lo fanno due fili insieme, e il fattorino non si può spartire.
 struct Show<'a>(&'a Desk, &'a Shelf, &'a View);
 
-impl rusty_sdk::Picture for Show<'_> {
-    fn paint(&self, rows: &mut [u16], width: usize, y: usize) {
-        let p = &mut Painter::new(rows, width, y as i32, &DARK);
-        p.fill(Rect::new(0, 0, 1024, 600), Color::Screen);
+impl Face for Show<'_> {
+    fn paint(&self, p: &mut Painter) {
         match self.2 {
             View::Shelf => self.1.paint(self.0, p),
             View::Read(r) => r.paint(self.0, p),
@@ -638,25 +602,7 @@ pub fn main(app: App) {
 }
 
 /// Come [`main`], fidandosi di chi si vuole: per provarla contro un server finto.
-pub fn run(mut app: App, trust: Trust) {
-    let mut mail = Mail::new(&app, trust);
-    let (mut pointer, mut buffers) = (Pointer::new(), Buffers::<{ abi::FRAMES }>::new());
-    // Il dito che ha aperto l'app non tocca niente di ciò che c'è dentro.
-    pointer.ignore(&input().0);
-    loop {
-        let t = now();
-        for g in pointer.update(&input().0, mail.typing()).into_iter().flatten() {
-            if !mail.touch(g, t) {
-                return;
-            }
-        }
-        let next = mail.tick(t);
-        let bands = buffers.plan(mail.desk.dirty.take(), app.screen.back_index());
-        if !bands.is_empty() {
-            app.screen.draw(&Show(&mail.desk, &mail.shelf, &mail.view), bands.iter());
-            app.screen.show();
-        } else {
-            wait_until(next);
-        }
-    }
+pub fn run(app: App, trust: Trust) {
+    let mail = Mail::new(&app, trust);
+    rusty_desk::run(app, mail);
 }

@@ -18,6 +18,7 @@ png = "0.17"
 [dev-dependencies]
 files = { path = "../apps/src/files" }
 mail = { path = "../apps/src/mail" }
+pdf = { path = "../apps/src/pdf" }
 rusty-mail = { path = "../crates/rusty-mail" }
 rusty-tls = { path = "../crates/rusty-tls" }
 rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12"] }

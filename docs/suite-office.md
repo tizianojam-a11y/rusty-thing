@@ -1,6 +1,6 @@
 # La suite Office: valutazione e divisione dei compiti
 
-Data: 2026-12-16. Stato: **proposta**, aspetta il via dell'utente. Parte dal suo documento "Suite Office per il tablet ESP32" (16/12/2026):
+Data: 2026-12-16. Stato: **in corso**, con il via dell'utente: fatti la posta e il lettore PDF. Parte dal suo documento "Suite Office per il tablet ESP32" (16/12/2026):
 quattro app (Scrittura, Fogli, Presentazioni, Lettore), tutto senza rete, file che si aprono su qualunque PC.
 
 ## Che cosa cambia rispetto al documento
@@ -44,7 +44,7 @@ di approvazioni e prove dell'utente.
 | O8 | **Archivi**: zip e XML letti a pezzi | nuovo `rusty-zip` | - | no | 1-2 |
 | O9 | **Lettore, ePub** | app | O1 O3 O8, disegno 👤 | sì | 2-3 |
 | O10 | **Presentazioni** | app | O1 O3, meglio con O4; disegno 👤 | sì | 2-3 |
-| O11 | **Lettore, PDF** | nuovo `rusty-pdf` | O1 O9 | sì | 5-10 |
+| O11 | ✅ **Lettore, PDF** | nuovo `rusty-pdf` | O1 O9 | sì | 5-10 |
 | O12 | **.docx .xlsx .pptx** in sola lettura | nelle app | O8 e le app | no | 3-5 |
 | O13 | **Sincronizzazione** | servizio di sistema | tappa D1 (TLS), dove 👤 | sì | dopo D1 |
 

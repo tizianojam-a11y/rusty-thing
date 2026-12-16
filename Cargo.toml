@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/rusty-abi", "crates/rusty-camera", "crates/rusty-catalog", "crates/rusty-compose", "crates/rusty-hal", "crates/rusty-hosted", "crates/rusty-demo", "crates/rusty-files", "crates/rusty-fs", "crates/rusty-image", "crates/rusty-kernel", "crates/rusty-loader", "crates/rusty-mail", "crates/rusty-mem", "crates/rusty-ppu", "crates/rusty-sdk", "crates/rusty-settings", "crates/rusty-time", "crates/rusty-tls", "crates/rusty-type", "crates/rusty-ui", "sim"]
+members = ["crates/rusty-abi", "crates/rusty-camera", "crates/rusty-catalog", "crates/rusty-compose", "crates/rusty-hal", "crates/rusty-hosted", "crates/rusty-demo", "crates/rusty-desk", "crates/rusty-files", "crates/rusty-fs", "crates/rusty-image", "crates/rusty-kernel", "crates/rusty-loader", "crates/rusty-mail", "crates/rusty-mem", "crates/rusty-pdf", "crates/rusty-ppu", "crates/rusty-sdk", "crates/rusty-settings", "crates/rusty-time", "crates/rusty-tls", "crates/rusty-type", "crates/rusty-ui", "sim"]
 # Le app hanno il loro insieme: qui ne entrerebbe anche il programma per la scheda.
-exclude = ["apps", "fw"]
+exclude = ["apps", "fw", "vendor"]
 
 [profile.release]
 debug = true
@@ -12,3 +12,7 @@ opt-level = 3
 
 [profile.dev]
 opt-level = 1
+
+# Le librerie PDF, senza sistema operativo: vedi vendor/README.md.
+[patch.crates-io]
+hayro-font = { path = "vendor/hayro-font" }

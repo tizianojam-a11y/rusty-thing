@@ -7,25 +7,7 @@ use rusty_sdk::files;
 use rusty_time::DateTime;
 use rusty_ui::strings::Lang;
 
-macro_rules! words {
-    ($($key:ident: $it:literal, $en:literal;)*) => {
-        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-        pub enum Word { $($key),* }
-
-        impl Word {
-            #[cfg(test)]
-            pub const ALL: &[Self] = &[$(Self::$key),*];
-
-            pub const fn get(self, lang: Lang) -> &'static str {
-                match (self, lang) {
-                    $((Self::$key, Lang::It) => $it, (Self::$key, Lang::En) => $en,)*
-                }
-            }
-        }
-    };
-}
-
-words! {
+rusty_desk::words! {
     Inbox: "In arrivo", "Inbox";
     Sent: "Spedite", "Sent";
     Drafts: "Bozze", "Drafts";
@@ -180,16 +162,6 @@ pub fn full(at: i64, lang: Lang) -> String {
     }
 }
 
-/// Come Windows: 1 MB sono 1024 KB.
-pub fn size(bytes: u32, lang: Lang) -> String {
-    let comma = if lang == Lang::It { ',' } else { '.' };
-    match bytes {
-        0..1024 => format!("{bytes} byte"),
-        1024..1_048_576 => format!("{} KB", bytes / 1024),
-        _ => format!("{}{comma}{} MB", bytes >> 20, (bytes >> 10 & 1023) * 10 / 1024),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,6 +176,5 @@ mod tests {
         assert_eq!(brief(at, now(60), Lang::It), "16/12/2026");
         assert_eq!(brief(at, None, Lang::It), "16/12/2026");
         assert_eq!(full(at, Lang::It), "16 dicembre 2026, 10:00");
-        assert_eq!((size(1_700_000, Lang::It).as_str(), size(900, Lang::It).as_str()), ("1,6 MB", "900 byte"));
     }
 }

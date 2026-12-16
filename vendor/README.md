@@ -18,3 +18,21 @@ Al 2026-12-15 il ramo `main` di esp-hal ha ancora questi difetti. Quando una ver
 la sezione `[patch.crates-io]` di `fw/system/Cargo.toml`.
 
 Per vedere le differenze: `git diff --no-index ~/.cargo/registry/src/*/esp-hal-1.3.0/src/sdmmc vendor/esp-hal/src/sdmmc`
+
+## hayro-interpret 0.10.0 e hayro-font 0.6.0 (Apache-2.0 oppure MIT, https://github.com/LaurenzV/hayro)
+
+Leggono i PDF e dicono che cosa disegnare; `crates/rusty-pdf` disegna. Copie dei pacchetti di crates.io, cambiate per girare senza libreria standard:
+
+1. **`#![no_std]`**, con `rusty-std` al posto di `std`: offre contenitori, puntatori contati e conti agli stessi nomi.
+2. **Colori CMYK**: il profilo ICC originale voleva una libreria intera. Al suo posto una griglia di 5x5x5x5 colori presa da quel profilo
+   (`assets/cmyk.bin`, licenza in `assets/CGATS_LICENSE.txt`). Scarto medio 1,64 su 255, massimo 39.
+3. **Altri profili ICC**: si guarda solo quanti colori hanno, e si trattano come grigio, RGB o CMYK comuni.
+4. `StencilImage::paint()`, per avere il colore di uno stampino senza scioglierlo.
+
+I caratteri di riserva (`vendor/hayro-font/assets`, Foxit) hanno la loro licenza accanto, `LICENSE_FOXIT`.
+
+`hayro-syntax`, `hayro-cmap` e i decodificatori delle immagini si usano come sono.
+
+## rusty-std (nostro)
+
+Il poco di libreria standard che serve alle due qui sopra.

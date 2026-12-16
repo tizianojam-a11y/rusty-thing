@@ -39,7 +39,7 @@ pub async fn look(path: String, room: Room) -> Preview {
     let Ok(file) = files::open(&path).await else { return Preview::Plain };
     let Ok((first, n)) = file.read(0, Buffer::new(8192)).await else { return Preview::Plain };
     let head = &first[..n];
-    let want = Want { width: room.side, height: room.side, under: room.under };
+    let want = Want { width: room.side, height: room.side, under: room.under, as_is: false };
     if let Some(decoder) = Decoder::new(head, want) {
         return picture(file, head.to_vec(), decoder).await.map_or(Preview::Plain, Preview::Picture);
     }

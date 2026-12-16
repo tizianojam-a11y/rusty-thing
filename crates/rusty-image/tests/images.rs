@@ -4,7 +4,7 @@ use image::{DynamicImage, ImageFormat, Rgb, RgbImage, RgbaImage};
 use rusty_image::*;
 use std::io::Cursor;
 
-const WANT: Want = Want { width: 400, height: 400, under: [16, 16, 16] };
+const WANT: Want = Want { width: 400, height: 400, under: [16, 16, 16], as_is: false };
 
 /// Sfumature, bordi netti e un po' di rumore: ciò che mette in difficoltà.
 fn scene(w: u32, h: u32) -> RgbImage {

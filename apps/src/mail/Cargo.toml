@@ -6,6 +6,7 @@ publish = false
 description = "Rusty-M4il: la posta di Google, di Microsoft e di chiunque parli IMAP."
 
 [dependencies]
+rusty-desk = { path = "../../../crates/rusty-desk" }
 rusty-mail = { path = "../../../crates/rusty-mail" }
 rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc"] }
 rusty-time = { path = "../../../crates/rusty-time" }

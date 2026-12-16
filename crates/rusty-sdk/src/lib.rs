@@ -28,6 +28,8 @@ extern crate std;
 extern crate alloc;
 
 #[cfg(feature = "alloc")]
+pub mod aside;
+#[cfg(feature = "alloc")]
 pub mod files;
 #[cfg(all(feature = "alloc", target_os = "none"))]
 mod heap;
@@ -230,11 +232,23 @@ unsafe impl Sync for Handover {}
 extern "C" fn helper(_: usize) -> ! {
     // SAFETY: il filo parte una volta sola, dopo che `Screen::new` ha scritto.
     let room = unsafe { (*SECOND.0.get()).take() }.expect("secondo filo partito due volte");
-    let mut seen = 0;
-    loop {
-        if !CREW.help(&mut seen, room, &mut Copies) {
-            Threads::park();
+    #[cfg(feature = "alloc")]
+    aside::Side::new(room).run();
+    #[cfg(not(feature = "alloc"))]
+    {
+        let mut seen = 0;
+        loop {
+            if !CREW.help(&mut seen, room, &mut Copies) {
+                Threads::park();
+            }
         }
+    }
+}
+
+/// Fa partire il secondo filo, la prima volta che serve.
+fn launch() {
+    if !STARTED.swap(true, Ordering::Relaxed) {
+        sys::thread(helper);
     }
 }
 
@@ -278,14 +292,17 @@ impl Screen {
     /// # Panics
     /// Se una fascia non esiste o si ripete.
     pub fn draw(&mut self, picture: &dyn Picture, bands: impl Iterator<Item = usize>) {
-        if !STARTED.swap(true, Ordering::Relaxed) {
-            sys::thread(helper);
-        }
+        launch();
         let len = self.width * self.height;
         // SAFETY: framebuffer dell'app, in RGB565; `self` è in prestito esclusivo, e il sistema non manda a schermo quello in
         // cui si disegna.
         let fb = unsafe { core::slice::from_raw_parts_mut(self.frames[self.back], len) };
-        CREW.compose(picture, fb, self.width, bands, self.room, &mut Copies, Some(1));
+        let (width, room) = (self.width, &mut *self.room);
+        let compose = |helper| CREW.compose(picture, fb, width, bands, room, &mut Copies, helper);
+        #[cfg(feature = "alloc")]
+        aside::compose(compose);
+        #[cfg(not(feature = "alloc"))]
+        compose(Some(1));
     }
 
     /// Manda a schermo ciò che si è disegnato, al prossimo quadro del pannello. Aspetta solo se quello prima non è ancora
