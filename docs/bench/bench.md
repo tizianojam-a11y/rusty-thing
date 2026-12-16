@@ -137,5 +137,13 @@
 | 2026-12-16 | dopo 3a4d15c | PDF, scansione già sciolta: una striscia larga 912 / 1024 ingrandita | 15 / 50 ms, prima 150 / 366 | le immagini dritte calcolano le colonne una volta sola |
 | 2026-12-16 | dopo 3a4d15c | PDF, sciogliere il JPEG della scansione (489 KB) | 1,8 s | nella CPU: è il lavoro per il decodificatore del chip |
 | 2026-12-16 | dopo 3a4d15c | PDF, pila usata | 20 KB su 64 | `pages` |
+| 2026-12-16 | dopo 09aca93 | JPEG del chip, il solo chip: 640 x 400 a 4:4:4 / 4:2:2 / 4:2:0 / grigia | 4,5 / 3,1 / 2,3 / 1,6 ms | a fasce di 32 righe il risultato è identico, byte per byte, anche con 3 ms di attesa a fascia |
+| 2026-12-16 | dopo 09aca93 | JPEG del chip, il solo chip: 4000 x 3000 | **107 ms** | app `photos`, due fasce da 250 KB |
+| 2026-12-16 | dopo 09aca93 | foto 4000 x 3000 in 400 x 300 / 1024 x 768: chip / programma | 488 e 702 / 503 e 1657 ms | il resto è leggere 24 MB dalla PSRAM col processore |
+| 2026-12-16 | dopo 09aca93 | foto 640 x 400 a misura piena / in 400 x 250: chip / programma | 10 e 42 / 125 e 119 ms | `photos` |
+| 2026-12-16 | dopo 09aca93 | anteprima in Sfoglia di un JPEG da 4000 x 3072, 3,4 MB, dalla microSD | 0,79 s, prima 1,06 | `album` |
+| 2026-12-16 | dopo 09aca93 | PDF, prima striscia di una scansione (489 KB), immagine compresa | 0,63 s, prima 1,8 | `pages` |
+| 2026-12-16 | dopo 09aca93 | colori del chip contro i nostri, scarto medio su 255: numeri di ESP-IDF / JFIF | 10,7 / 2,3 | i numeri di ESP-IDF sono per i video, da 16 a 235 |
+| 2026-12-16 | dopo 09aca93 | 400 JPEG rovinati a caso | nessun blocco; 184 con un'immagine, 216 rifiutati, il più lento 154 ms | `photos`, poi la foto buona viene uguale a prima |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

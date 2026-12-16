@@ -13,11 +13,14 @@ extern crate alloc;
 
 mod bmp;
 mod jpeg;
+pub mod plan;
 mod png;
 mod shrink;
+mod strips;
 
 use alloc::{boxed::Box, vec::Vec};
 use shrink::Shrink;
+pub use strips::Strips;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {

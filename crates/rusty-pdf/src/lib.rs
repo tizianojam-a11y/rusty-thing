@@ -24,6 +24,7 @@ mod pen;
 mod sheet;
 
 use alloc::vec::Vec;
+pub use image::{Photos, photos_by};
 pub use cells::Area;
 use core::sync::atomic::AtomicBool;
 pub use hayro_interpret::hayro_syntax::{Pdf, PdfData};

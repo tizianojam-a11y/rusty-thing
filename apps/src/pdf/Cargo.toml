@@ -10,6 +10,6 @@ libm = "0.2"
 rusty-desk = { path = "../../../crates/rusty-desk" }
 rusty-hal = { path = "../../../crates/rusty-hal" }
 rusty-pdf = { path = "../../../crates/rusty-pdf" }
-rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc"] }
+rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["jpeg"] }
 rusty-type = { path = "../../../crates/rusty-type" }
 rusty-ui = { path = "../../../crates/rusty-ui" }

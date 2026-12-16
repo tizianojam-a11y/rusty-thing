@@ -8,6 +8,8 @@ description = "Rusty-thing: ciò che serve a scrivere un'app. Sulla scheda chiam
 [features]
 # `Vec`, `Box` e compagni, presi dalla memoria dell'app. Basta accenderla.
 alloc = ["dep:rlsf"]
+# Le foto JPEG sciolte dal chip.
+jpeg = ["alloc", "dep:rusty-image"]
 
 [target.'cfg(not(target_os = "none"))'.dependencies]
 rusty-files = { path = "../rusty-files", features = ["std"] }
@@ -17,6 +19,7 @@ getrandom = "0.4"
 rusty-abi = { path = "../rusty-abi" }
 rusty-compose = { path = "../rusty-compose" }
 rusty-hal = { path = "../rusty-hal" }
+rusty-image = { path = "../rusty-image", optional = true }
 
 [target.'cfg(target_os = "none")'.dependencies]
 rlsf = { version = "0.2", optional = true, default-features = false }

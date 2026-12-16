@@ -7,6 +7,7 @@ pub mod backlight;
 pub mod cache;
 pub mod camera;
 pub mod i2c;
+pub mod jpeg;
 pub mod pixels;
 pub mod diag;
 pub mod dice;

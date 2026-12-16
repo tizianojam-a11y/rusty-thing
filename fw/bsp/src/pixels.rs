@@ -17,7 +17,7 @@ use embassy_sync::waitqueue::AtomicWaker;
 use esp_hal::{
     Blocking, handler,
     interrupt::{self, InterruptHandler},
-    peripherals::{DMA2D_RX_CH0, DMA2D_RX_CH1, DMA2D_TX_CH0, DMA2D_TX_CH1, Interrupt, PPA},
+    peripherals::{DMA2D_RX_CH1, DMA2D_RX_CH2, DMA2D_TX_CH1, DMA2D_TX_CH2, Interrupt, PPA},
     ppa::srm::Srm,
     ram,
 };
@@ -55,12 +55,12 @@ impl Image {
 }
 
 /// Gli avvisi del lato che scrive (`dma2d_ll.h`): fine, e i tre errori.
-const ENDED: u32 = 1 << 1;
+pub(crate) const ENDED: u32 = 1 << 1;
 const FAILED: u32 = 1 << 2 | 1 << 3 | 1 << 10;
 
-static WAITING: [AtomicWaker; 2] = [const { AtomicWaker::new() }; 2];
+static WAITING: [AtomicWaker; 3] = [const { AtomicWaker::new() }; 3];
 
-fn dma() -> &'static dma2d::RegisterBlock {
+pub(crate) fn dma() -> &'static dma2d::RegisterBlock {
     // SAFETY: indirizzo del PAC, sempre mappato. Ogni [`Channel`] tocca solo i registri del suo canale.
     unsafe { &*DMA2D::PTR }
 }
@@ -77,8 +77,13 @@ fn arrived<const CH: usize>() {
 }
 
 #[handler]
-fn arrived_0() {
+pub(crate) fn arrived_0() {
     arrived::<0>();
+}
+
+#[handler]
+fn arrived_2() {
+    arrived::<2>();
 }
 
 #[handler]
@@ -117,11 +122,11 @@ impl Area {
 /// I due descrittori di ogni canale. Non passano dalla cache: il DMA legge quello che c'è scritto, e
 /// non serve la pulizia, che è un circuito solo per i due core e si fa a interruzioni spente.
 #[ram(unstable(uncached))]
-static mut LINKS: [[[u32; 8]; 2]; 2] = [[[0; 8]; 2]; 2];
+static mut LINKS: [[[u32; 8]; 2]; 3] = [[[0; 8]; 2]; 3];
 
 /// Dove il DMA vede un descrittore. La CPU scrive dalla porta senza cache (0x8FF0_0000, manuale tabella
 /// 9.3-1); lui conosce solo quella normale della stessa memoria (0x4FF0_0000), e l'altra la rifiuta.
-fn for_dma(link: *const [u32; 8]) -> u32 {
+pub(crate) fn for_dma(link: *const [u32; 8]) -> u32 {
     link as u32 - 0x4000_0000
 }
 
@@ -135,7 +140,7 @@ pub struct Fault {
 }
 
 /// Un canale che legge e uno che scrive, con lo stesso numero.
-struct Channel<const CH: usize>;
+pub(crate) struct Channel<const CH: usize>;
 
 /// Un lavoro in corso. Se chi aspetta rinuncia, il canale si ferma prima di restituire la memoria.
 struct Running<const CH: usize>;
@@ -153,7 +158,7 @@ impl<const CH: usize> Channel<CH> {
     }
 
     /// `Channels::reset` di esp-hal, meno ciò che qui non si usa.
-    fn reset() {
+    pub(crate) fn reset() {
         let d = dma();
         d.out_link_conf_ch(CH).modify(|_, w| w.outlink_stop_ch().set_bit());
         d.in_link_conf_ch(CH).modify(|_, w| w.inlink_stop_ch().set_bit());
@@ -226,20 +231,31 @@ impl<const CH: usize> Channel<CH> {
         d.out_link_conf_ch(CH).modify(|_, w| w.outlink_start_ch().set_bit());
         d.in_link_conf_ch(CH).modify(|_, w| w.inlink_start_ch().set_bit());
         begin();
-        let seen = poll_fn(|cx| {
-            WAITING[CH].register(cx.waker());
-            let seen = d.in_int_raw_ch(CH).read().bits();
-            if seen & (ENDED | FAILED) != 0 {
-                return Poll::Ready(seen);
-            }
-            // SAFETY: i soli avvisi scelti sopra.
-            d.in_int_ena_ch(CH).write(|w| unsafe { w.bits(ENDED | FAILED) });
-            Poll::Pending
-        })
-        .await;
-        let fault = Fault { write: seen, read: d.out_int_raw_ch(CH).read().bits(), bus: d.axi_err().read().bits() };
+        let seen = Self::wait(ENDED | FAILED).await;
+        let fault = Self::fault(seen);
         drop(running);
         if seen & FAILED != 0 { Err(fault) } else { Ok(()) }
+    }
+
+    /// Dorme finché il lato che scrive non segnala uno di `what`, e dice tutto ciò che ha segnalato.
+    pub(crate) async fn wait(what: u32) -> u32 {
+        let d = dma();
+        poll_fn(|cx| {
+            WAITING[CH].register(cx.waker());
+            let seen = d.in_int_raw_ch(CH).read().bits();
+            if seen & what != 0 {
+                return Poll::Ready(seen);
+            }
+            // SAFETY: i soli avvisi chiesti.
+            d.in_int_ena_ch(CH).write(|w| unsafe { w.bits(what) });
+            Poll::Pending
+        })
+        .await
+    }
+
+    pub(crate) fn fault(seen: u32) -> Fault {
+        let d = dma();
+        Fault { write: seen, read: d.out_int_raw_ch(CH).read().bits(), bus: d.axi_err().read().bits() }
     }
 }
 
@@ -266,13 +282,13 @@ const _: () = assert!(loses_tail(1288, 728) && !loses_tail(1280, 720));
 pub struct Shrink {
     /// Tiene accesi PPA e 2D-DMA.
     _power: Srm<'static, Blocking>,
-    channel: Channel<0>,
+    channel: Channel<2>,
 }
 
 impl Shrink {
     /// Le sue interruzioni saranno del core che chiama.
-    pub fn new(ppa: PPA<'static>, tx: DMA2D_TX_CH0<'static>, rx: DMA2D_RX_CH0<'static>) -> Self {
-        Self { _power: Srm::new(ppa, tx, rx), channel: Channel::new(Interrupt::DMA2D_IN_CH0, arrived_0) }
+    pub fn new(ppa: PPA<'static>, tx: DMA2D_TX_CH2<'static>, rx: DMA2D_RX_CH2<'static>) -> Self {
+        Self { _power: Srm::new(ppa, tx, rx), channel: Channel::new(Interrupt::DMA2D_IN_CH2, arrived_2) }
     }
 
     pub async fn half(&mut self, from: &Image, to: &mut Image, mirror: bool) -> Result<(), Fault> {

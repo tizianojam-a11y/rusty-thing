@@ -1225,6 +1225,7 @@ dependencies = [
  "log",
  "portable-atomic",
  "rand_chacha",
+ "rusty-abi",
  "rusty-camera",
  "rusty-hal",
  "rusty-kernel",

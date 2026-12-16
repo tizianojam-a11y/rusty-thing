@@ -6,6 +6,7 @@ use core::mem::take;
 use rusty_image::{Decoder, Picture, Step, Want};
 use rusty_sdk::{
     files::{self, Buffer, Error, File, Task, poll},
+    jpeg::{Photo, Ready, Refusal, Strips},
     now,
 };
 use rusty_ui::font::SMALL;
@@ -32,6 +33,8 @@ const PIECE: usize = 64 * 1024;
 const LOW: usize = 32 * 1024;
 /// Un passo che vuole più di così è di un file rovinato.
 const MOST: usize = 1 << 20;
+/// Una foto più grande di così non si tiene tutta in memoria: la scioglie il programma, a pezzi.
+const WHOLE: u64 = 6 << 20;
 /// Dopo questo tempo si lascia fare il giro all'app, che deve sentire le dita.
 const TURN_US: u64 = 6_000;
 
@@ -41,7 +44,7 @@ pub async fn look(path: String, room: Room) -> Preview {
     let head = &first[..n];
     let want = Want { width: room.side, height: room.side, under: room.under, as_is: false };
     if let Some(decoder) = Decoder::new(head, want) {
-        return picture(file, head.to_vec(), decoder).await.map_or(Preview::Plain, Preview::Picture);
+        return picture(file, head.to_vec(), decoder, want).await.map_or(Preview::Plain, Preview::Picture);
     }
     match text(head, n as u64 == file.size) {
         Some(t) => Preview::Text(wrap(&printable(&t), &SMALL, room.width, room.lines)),
@@ -101,10 +104,44 @@ impl Ahead {
     }
 }
 
-async fn picture(file: File, mut have: Vec<u8>, mut decoder: Decoder) -> Option<Picture> {
+/// Una foto che il chip sa sciogliere: la si legge tutta, e ci pensa lui. `have` resta l'inizio del file, e se qui non
+/// viene niente si continua da lì.
+async fn photo(ahead: &mut Ahead, have: &mut Vec<u8>, want: &Want) -> Option<Picture> {
+    let size = ahead.file.size;
+    if size > WHOLE || have.first_chunk() != Some(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let ready = loop {
+        match Ready::new(have) {
+            Ok(ready) => break ready,
+            Err(Refusal::Short) if have.len() < MOST && ahead.next < size => ahead.add(have).await?,
+            Err(_) => return None,
+        }
+    };
+    have.try_reserve_exact(size as usize + PIECE - have.len()).ok()?;
+    while ahead.next < size {
+        ahead.add(have).await?;
+    }
+    let mut photo = Photo::open(have, &ready).ok()?;
+    let mut strips = Strips::of(&ready, want);
+    let mut since = now();
+    while let Some(rows) = photo.next().ok()? {
+        strips.push(rows);
+        if now() - since > TURN_US {
+            files::breathe().await;
+            since = now();
+        }
+    }
+    Some(strips.finish())
+}
+
+async fn picture(file: File, mut have: Vec<u8>, mut decoder: Decoder, want: Want) -> Option<Picture> {
     let size = file.size;
     let mut ahead = Ahead { file: Rc::new(file), next: have.len() as u64, task: None, ready: None };
     ahead.start(Buffer::new(PIECE));
+    if let Some(p) = photo(&mut ahead, &mut have, &want).await {
+        return Some(p);
+    }
     // `have` comincia `at` byte prima di ciò che serve, e finisce dove nel file comincia `ahead.next`.
     let (mut at, mut need, mut since) = (0, LOW, now());
     loop {

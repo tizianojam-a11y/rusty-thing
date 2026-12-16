@@ -30,6 +30,7 @@ fn used(low: usize) -> usize {
 }
 
 fn main(_: App) {
+    rusty_pdf::photos_by(rusty_sdk::jpeg::decode);
     let low = mark();
     let go = AtomicBool::new(false);
     for (name, bytes) in PAPERS {

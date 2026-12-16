@@ -652,8 +652,9 @@ fn main() -> ! {
     let (mut panel, mut psram) = panel::init(p.MIPI_DSI, p.VDMA_CH0, p.PSRAM, p.GPIO0);
     let bus = i2c::bus(p.I2C0, p.GPIO7, p.GPIO8);
     let touch = Gt911::new(bus, p.GPIO21, p.GPIO22);
-    let shrink = Shrink::new(p.PPA, p.DMA2D_TX_CH0, p.DMA2D_RX_CH0);
+    let shrink = Shrink::new(p.PPA, p.DMA2D_TX_CH2, p.DMA2D_RX_CH2);
     let stamp = Stamp::new(p.DMA2D_TX_CH1, p.DMA2D_RX_CH1, &shrink);
+    rusty_bsp::jpeg::install(p.JPEG, p.DMA2D_TX_CH0, p.DMA2D_RX_CH0);
     let (camera, mut preview) = eye::new(bus, p.VDMA_CH1, shrink, stamp, &mut psram);
     let mut lane = Lane::new(ROOM0.take(), MEM0.take(), p.DMA_AXI_CH0).expect("DMA del core 0");
     let mut other = Lane::new(ROOM1.take(), MEM1.take(), p.DMA_AXI_CH1).expect("DMA del core 1");
@@ -856,7 +857,7 @@ fn main() -> ! {
         };
         macro_rules! go_with {
             ($p:literal, $card:expr) => {
-                open(($p, program!($p)), $card, 8 << 10)
+                open(($p, program!($p)), $card, 12 << 10)
             };
         }
         macro_rules! go {
@@ -864,6 +865,7 @@ fn main() -> ! {
                 go_with!($p, false)
             };
         }
+        info!("prova: foto, {:?}", open(("photos", program!("photos")), false, 14 << 10));
         info!("prova: PDF, {:?}", open(("pages", program!("pages")), false, 14 << 10));
         info!("prova: posta, {:?}", go!("letters"));
         // Un gesto per apertura, dai due core: solo il primo di ogni giro è lecito. Vedi `jail.rs`.
@@ -883,6 +885,11 @@ fn main() -> ! {
             }
         });
         let kill_after = |us: u64| critical_section::with(|cs| KILL_AT.borrow(cs).set(rt::now() + us));
+        // Chiusa mentre il chip scrive nella sua memoria.
+        for n in 0..6 {
+            kill_after(200_000 + n * 71_000);
+            info!("prova: foto, chiusa a metà, {:?}", open(("photos", program!("photos")), false, 14 << 10));
+        }
         let t = rt::now();
         let good = (0..100).filter(|_| matches!(go!("quick"), Ok(app::End::Well))).count();
         info!("prova: {good} aperture buone su 100, in {} ms", (rt::now() - t) / 1000);

@@ -12,7 +12,7 @@ use alloc::{boxed::Box, vec, vec::Vec};
 
 /// Le 64 frequenze, dalla più bassa: dove stanno nel blocco.
 #[rustfmt::skip]
-const ZIGZAG: [u8; 64] = [
+pub(crate) const ZIGZAG: [u8; 64] = [
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
     12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
     35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
@@ -859,7 +859,7 @@ fn turns<const N: usize>(block: &mut [i32; 64], to: &mut [u8], stride: usize, tu
 }
 
 /// Com'era girata la macchina fotografica: il valore 0x0112 di EXIF.
-fn turn(b: &[u8]) -> Option<u8> {
+pub(crate) fn turn(b: &[u8]) -> Option<u8> {
     let b = b.strip_prefix(b"Exif\0\0")?;
     let small = b.starts_with(b"II");
     let n = |at: usize, len: usize| {

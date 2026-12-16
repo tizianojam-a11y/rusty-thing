@@ -1933,6 +1933,7 @@ dependencies = [
  "image",
  "jpeg-encoder",
  "miniz_oxide 0.8.9",
+ "rusty-abi",
 ]
 
 [[package]]
@@ -1971,6 +1972,7 @@ dependencies = [
  "libm",
  "rustc-hash",
  "rusty-image",
+ "spin",
 ]
 
 [[package]]
@@ -1987,6 +1989,7 @@ dependencies = [
  "rusty-compose",
  "rusty-files",
  "rusty-hal",
+ "rusty-image",
 ]
 
 [[package]]

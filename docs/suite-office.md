@@ -37,7 +37,7 @@ di approvazioni e prove dell'utente.
 | O1 | **Caratteri**: più corpi, grassetto, corsivo, altri alfabeti, dai contorni e non da immagini | nuovo `rusty-type` | alfabeti 👤 | no | 2-3 |
 | O2 | **Testo**: piece table, a capo, cursore, selezione, annulla | nuovo `rusty-text` | O1 per le larghezze | no | 2-3 |
 | O3 | **Apri e salva**: Sfoglia apre un file nell'app giusta; tastiera per le app; chi si chiude ritrova il suo stato | `rusty-abi` `rusty-sdk` Sfoglia | - | sì | 2-3 |
-| O4 | **JPEG del chip** | driver, chiamata di sistema | - | sì | 2-4 |
+| O4 | ✅ **JPEG del chip** | driver, chiamata di sistema | - | sì | 2-4 |
 | O5 | **Scrittura** | app | O1 O2 O3, disegno 👤 | sì | 2-4 |
 | O6 | **Conti**: celle, formule, ordinamento, CSV | nuovo `rusty-calc` | formato 👤 | no | 2-3 |
 | O7 | **Fogli** | app | O3 O6, disegno 👤 | sì | 2-3 |

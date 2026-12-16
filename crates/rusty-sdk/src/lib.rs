@@ -33,6 +33,8 @@ pub mod aside;
 pub mod files;
 #[cfg(all(feature = "alloc", target_os = "none"))]
 mod heap;
+#[cfg(feature = "jpeg")]
+pub mod jpeg;
 pub mod net;
 #[cfg(not(target_os = "none"))]
 pub mod pc;

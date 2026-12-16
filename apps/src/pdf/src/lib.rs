@@ -495,6 +495,7 @@ impl Face for Sight<'_> {
 }
 
 pub fn main(app: App) {
+    rusty_pdf::photos_by(rusty_sdk::jpeg::decode);
     let reader = Reader::new(&app);
     rusty_desk::run(app, reader);
 }

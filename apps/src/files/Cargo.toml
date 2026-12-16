@@ -6,6 +6,6 @@ publish = false
 description = "Sfoglia: le cartelle e i file della microSD."
 
 [dependencies]
-rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc"] }
+rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["jpeg"] }
 rusty-ui = { path = "../../../crates/rusty-ui" }
 rusty-image = { path = "../../../crates/rusty-image" }

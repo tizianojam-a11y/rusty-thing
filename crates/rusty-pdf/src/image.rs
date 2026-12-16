@@ -14,6 +14,16 @@ use hayro_interpret::{
     },
 };
 
+/// Chi scioglie una foto JPEG, grande quanto serve; `None` se non ci riesce.
+pub type Photos = fn(&[u8], rusty_image::Want) -> Option<rusty_image::Picture>;
+
+static PHOTOS: spin::Once<Photos> = spin::Once::new();
+
+/// Da adesso le foto le scioglie `how`, che magari ha un chip apposta. Vale la prima volta.
+pub fn photos_by(how: Photos) {
+    PHOTOS.call_once(|| how);
+}
+
 /// I colori di un'immagine.
 pub enum Dots {
     Color(Vec<u16>),
@@ -146,7 +156,11 @@ fn photo(stream: &Stream<'_>, w: usize, h: usize) -> Option<Bitmap> {
         return None;
     }
     let want = rusty_image::Want { width: w as u32, height: h as u32, under: [255; 3], as_is: true };
-    let p = rusty_image::decode(&stream.raw_data(), want).ok()?;
+    let data = stream.raw_data();
+    let p = match PHOTOS.get() {
+        Some(how) => how(&data, want)?,
+        None => rusty_image::decode(&data, want).ok()?,
+    };
     Some(Bitmap { width: p.width, height: p.height, dots: Dots::Color(p.pixels), alpha: None })
 }
 

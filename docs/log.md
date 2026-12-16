@@ -1,5 +1,12 @@
 # Log delle sessioni
 
+## 2026-12-16 (le foto JPEG le scioglie il chip)
+- **Driver nostro per il decodificatore JPEG del P4**: 12 megapixel in 107 ms, a fasce, con pochi KB di memoria. `docs/adr/0019`.
+- Lo usano Sfoglia e Rusty-PDF, e ogni app con `rusty_sdk::jpeg`. Se il chip non sa leggere una foto, o è rovinata, ci pensa il programma come prima.
+- **Trovato un quinto difetto di esp-hal**: l'interruzione del terzo canale 2D-DMA non veniva riconosciuta, e bloccava i core. `vendor/README.md`.
+- Anche il rimpicciolimento delle immagini è stato riscritto: ora il limite è quanto il processore legge dalla PSRAM.
+- Prossimo: Rusty-W0rd.
+
 ## 2026-12-16 (il lettore PDF)
 - **Rusty-PDF**: apre i PDF della microSD, anche con parola d'ordine. Si scorre, si ingrandisce con due dita o due tocchi, e ogni documento si riapre dov'era.
 - Chi capisce il formato è `hayro`, adattato a girare senza sistema operativo (`vendor/`); chi disegna è nostro, `rusty-pdf`, a strisce e in RGB565.

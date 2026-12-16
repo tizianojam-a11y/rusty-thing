@@ -241,6 +241,15 @@ mod outside {
     pub static STAND_INS: Mutex<Vec<(&'static str, u16, u16)>> = Mutex::new(Vec::new());
     pub static KEPT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
+    /// Sul PC quel chip non c'è: le foto le scioglie il programma.
+    pub unsafe fn jpeg(_plan: Option<&rusty_abi::jpeg::Plan>) -> Result<(u32, u32), Error> {
+        Err(Error::Unknown)
+    }
+
+    pub fn band() -> Result<u32, Error> {
+        Err(Error::Unknown)
+    }
+
     pub fn random(to: &mut [u8]) {
         getrandom::fill(to).expect("numeri a caso del PC");
     }

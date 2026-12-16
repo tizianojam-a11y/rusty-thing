@@ -26,6 +26,7 @@ use log::{info, warn};
 use rusty_abi::{self as abi, Error, FRAMES, Finger, Input, Span, Start, call, file};
 use rusty_bsp::{
     backlight::Backlight,
+    jpeg,
     panel::{self, Panel},
 };
 use rusty_bundle::{Launch, Quota};
@@ -119,6 +120,8 @@ struct Door<'a, 's, E: Mem2MemEngine> {
     blits: Blits<'a, E>,
     front: Option<Front<'s>>,
     screen: Task,
+    /// La foto che questo filo sta sciogliendo. Si lascia prima che la memoria dell'app torni libera.
+    photo: Option<jpeg::Work>,
 }
 
 fn over(end: sockets::End) -> Error {
@@ -372,6 +375,45 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
         Ok(n as u32)
     }
 
+    /// Le intestazioni le ha lette l'app: qui contano le misure, che dicono al chip dove scrivere.
+    #[inline(never)]
+    fn photo(&mut self, at: u32, len: u32) -> Result<(u32, u32), Error> {
+        self.photo = None;
+        if (at, len) == (0, 0) {
+            return Ok((0, 0));
+        }
+        if len as usize != size_of::<abi::jpeg::Plan>() {
+            return Err(Error::Value);
+        }
+        let (bytes, _) = self.read::<{ size_of::<abi::jpeg::Plan>() }>(at, len)?;
+        // SAFETY: `Plan` è fatto solo di numeri senza buchi, e i byte ci sono tutti.
+        let plan = unsafe { bytes.as_ptr().cast::<abi::jpeg::Plan>().read_unaligned() };
+        if !self.memory.holds(plan.data.start, plan.data.len, false) || !self.memory.holds(plan.bands.start, plan.bands.len, true) {
+            return Err(Error::Pointer);
+        }
+        // SAFETY: memoria dell'app, controllata qui sopra, che resta mappata finché c'è `Door`. Se l'app la usa intanto
+        // rovina solo la sua foto.
+        let (work, rows, step) = unsafe { jpeg::Work::begin(&plan) }.map_err(|e| match e {
+            jpeg::Refusal::Value => Error::Value,
+            jpeg::Refusal::Busy => Error::Busy,
+        })?;
+        self.photo = Some(work);
+        Ok((rows, step))
+    }
+
+    fn band(&mut self) -> Result<u32, Error> {
+        /// Una fascia è al massimo mezzo mega, e il chip ci mette pochi millesimi: oltre, i dati sono finiti prima.
+        const LATE_US: u64 = 100_000;
+        let work = self.photo.as_mut().ok_or(Error::Busy)?;
+        match rt::block_on_until(work.next(), rt::now() + LATE_US) {
+            Some(Ok(rows)) => Ok(rows),
+            _ => {
+                self.photo = None;
+                Err(Error::Device)
+            }
+        }
+    }
+
     fn filed(&mut self, at: u32, len: u32) -> Result<u32, Error> {
         let len = len.min(size_of::<file::Answer>() as u32);
         if self.front.is_none() {
@@ -454,6 +496,8 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
             }
             call::KEEP => one(self.keep(a, b)),
             call::KEPT => one(self.kept(a, b)),
+            call::JPEG => self.photo(a, b),
+            call::BAND => one(self.band()),
             call::SHOW => one(self.front.as_mut().ok_or(Error::Busy)?.show()),
             _ => Err(Error::Unknown),
         }
@@ -481,7 +525,7 @@ impl<E: Mem2MemEngine> System for Door<'_, '_, E> {
 /// Ospita il secondo filo, se un'app l'ha chiesto. Lo chiama il task "aiuto" quando non ha un quadro da comporre.
 pub fn second<E: Mem2MemEngine>(lane: &mut Lane<E>) -> bool {
     let Some(part) = critical_section::with(|cs| PART.borrow_ref_mut(cs).take()) else { return false };
-    let mut door = Door { memory: &part.memory, space: &part.space, blits: lane.blits(), front: None, screen: part.screen };
+    let mut door = Door { memory: &part.memory, space: &part.space, blits: lane.blits(), front: None, screen: part.screen, photo: None };
     let exit = user::run(&part.space, part.entry as usize, part.sp, part.arg as usize, &mut door);
     drop(door);
     match exit {
@@ -722,6 +766,7 @@ impl Hall {
             blits: lane.blits(),
             front: Some(Front { stage, helper, sp: stack_2 + pile, card: quota.card, net: quota.net, id: name, held, frames: 0 }),
             screen: Task::current(),
+            photo: None,
         };
         OPEN.store(true, Ordering::Release);
         if quota.card {

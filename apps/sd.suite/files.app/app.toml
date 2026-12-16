@@ -5,5 +5,5 @@ version = 0.1.0
 main = bin/files
 card = yes
 stack = 24
-# Una foto progressiva tiene da parte fino a 4 MB di conti, e un elenco lungo ne vuole altri.
-memory = 8192
+# Una foto da 12 megapixel sta tutta in memoria mentre il chip la scioglie; una progressiva tiene da parte 4 MB di conti.
+memory = 12288

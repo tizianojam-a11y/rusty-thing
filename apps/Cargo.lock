@@ -1306,6 +1306,7 @@ name = "rusty-image"
 version = "0.0.1"
 dependencies = [
  "miniz_oxide",
+ "rusty-abi",
 ]
 
 [[package]]
@@ -1329,6 +1330,7 @@ dependencies = [
  "libm",
  "rustc-hash",
  "rusty-image",
+ "spin",
 ]
 
 [[package]]
@@ -1345,6 +1347,7 @@ dependencies = [
  "rusty-compose",
  "rusty-files",
  "rusty-hal",
+ "rusty-image",
 ]
 
 [[package]]
@@ -1634,6 +1637,7 @@ dependencies = [
  "files",
  "mail",
  "rusty-desk",
+ "rusty-image",
  "rusty-mail",
  "rusty-pdf",
  "rusty-sdk",

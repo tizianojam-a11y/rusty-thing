@@ -13,8 +13,8 @@
 #![no_std]
 
 /// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD. 3: aprire un file con un'altra app. 4: internet,
-/// numeri a caso, l'ora, e ciò che l'app vuole ritrovare.
-pub const VERSION: u32 = 4;
+/// numeri a caso, l'ora, e ciò che l'app vuole ritrovare. 5: le foto JPEG sciolte dal chip.
+pub const VERSION: u32 = 5;
 
 /// I numeri delle chiamate.
 pub mod call {
@@ -76,6 +76,91 @@ pub mod call {
     pub const KEEP: u32 = 20;
     /// `(dove, byte) -> byte`. Ciò che aveva affidato. [`Error::NotFound`](super::Error) se niente. Solo il primo filo.
     pub const KEPT: u32 = 21;
+    /// `(dove, byte) -> (righe, passo)`. Il chip comincia a sciogliere un JPEG, descritto da un [`Plan`](super::jpeg::Plan).
+    /// Le righe vanno a fasce di `righe` nella memoria `bands`, la prima all'inizio, la seconda dopo `passo` byte, la terza di
+    /// nuovo all'inizio. `(0, 0)` smette. [`Error::Busy`](super::Error) se il decodificatore ce l'ha l'altro filo.
+    pub const JPEG: u32 = 22;
+    /// `() -> righe`. Aspetta la prossima fascia e dice quante righe ha, zero quando sono finite. Quella di prima torna al chip,
+    /// che intanto riempie. [`Error::Device`](super::Error) se il file è rovinato.
+    pub const BAND: u32 = 23;
+}
+
+/// Le foto JPEG, che il chip scioglie da solo. Intestazioni e tabelle le legge l'app: il sistema controlla solo le misure.
+pub mod jpeg {
+    use super::Span;
+
+    /// 4:4:4, 4:2:2, 4:2:0, e un solo colore.
+    pub const FULL: u8 = 0;
+    pub const HALF: u8 = 1;
+    pub const QUARTER: u8 = 2;
+    pub const GRAY: u8 = 3;
+
+    /// Il lato più grande.
+    pub const MOST: u32 = 0x3FFF;
+
+    /// I punti che copre insieme un quadretto di ogni colore: in larghezza e in altezza.
+    pub const fn unit(sampling: u8) -> (u32, u32) {
+        match sampling {
+            HALF => (16, 8),
+            QUARTER => (16, 16),
+            _ => (8, 8),
+        }
+    }
+
+    /// Una tabella di Huffman come la vuole il chip: per ogni lunghezza quanti codici ci sono fin lì, e il più piccolo
+    /// allineato in alto a 16 bit, o 0xFFFF se non ce ne sono.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    #[repr(C)]
+    pub struct Codes {
+        pub total: [u16; 16],
+        pub least: [u16; 16],
+        pub values: [u8; 256],
+    }
+
+    /// Un colore: il suo nome, quanti quadretti per unità in orizzontale e in verticale, e la sua tabella in `quant`.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+    #[repr(C)]
+    pub struct Part {
+        pub id: u8,
+        pub h: u8,
+        pub v: u8,
+        pub quant: u8,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    #[repr(C)]
+    pub struct Plan {
+        /// Dal segno SOS in poi.
+        pub data: Span,
+        /// Dove vanno le due fasce, multipli di 128. Le righe sono larghe un numero intero di unità, in RGB565, o un byte per
+        /// punto se è grigia.
+        pub bands: Span,
+        /// I punti veri.
+        pub width: u16,
+        pub height: u16,
+        /// Ogni quante unità si riparte puliti, o zero.
+        pub restart: u16,
+        pub sampling: u8,
+        pub zero: u8,
+        pub parts: [Part; 3],
+        /// Le tabelle dei quadretti, riga per riga.
+        pub quant: [[u8; 64]; 4],
+        /// Continue 0 e 1, alternate 0 e 1.
+        pub codes: [Codes; 4],
+    }
+
+    impl Plan {
+        /// Quanto è larga una riga e quante ne escono, a unità intere.
+        pub const fn whole(&self) -> (u32, u32) {
+            let (w, h) = unit(self.sampling);
+            ((self.width as u32).next_multiple_of(w), (self.height as u32).next_multiple_of(h))
+        }
+
+        /// Byte di una riga.
+        pub const fn line(&self) -> u32 {
+            self.whole().0 * if self.sampling == GRAY { 1 } else { 2 }
+        }
+    }
 }
 
 /// I file della microSD.
@@ -353,6 +438,7 @@ mod tests {
         assert_eq!(core::mem::offset_of!(Input, buttons), 44);
         assert_eq!((size_of::<file::Request>(), align_of::<file::Request>()), (40, 8));
         assert_eq!((size_of::<file::Answer>(), align_of::<file::Answer>()), (24, 8));
+        assert_eq!((size_of::<jpeg::Plan>(), align_of::<jpeg::Plan>()), (1572, 4));
         let e = file::Entry { size: 0x1234_5678_9ABC, changed: 77, flags: 3, name: 400 };
         assert_eq!(file::Entry::from_bytes(&e.to_bytes()), e);
     }

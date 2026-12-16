@@ -78,6 +78,24 @@ pub unsafe fn copy(to: *mut u8, from: *const u8, len: usize) {
     sure(unsafe { ask(call::COPY, [to as u32, from as u32, len as u32, 0]) }.0);
 }
 
+/// Comincia a sciogliere una foto, o smette.
+///
+/// # Safety
+/// `data` si può leggere e `bands` è dell'app, e nessuno le usa se non come dice [`call::BAND`], finché non si smette.
+#[cfg(feature = "jpeg")]
+pub unsafe fn jpeg(plan: Option<&rusty_abi::jpeg::Plan>) -> Result<(u32, u32), Error> {
+    let (at, len) = plan.map_or((0, 0), |p| (&raw const *p as u32, size_of::<rusty_abi::jpeg::Plan>() as u32));
+    // SAFETY: lo promette chi chiama.
+    let (a, b) = unsafe { ask(call::JPEG, [at, len, 0, 0]) };
+    Error::check(a).map(|rows| (rows, b))
+}
+
+#[cfg(feature = "jpeg")]
+pub fn band() -> Result<u32, Error> {
+    // SAFETY: non ha puntatori; la memoria è quella data a [`jpeg`].
+    Error::check(unsafe { ask(call::BAND, [0; 4]) }.0)
+}
+
 pub fn sync() {
     // SAFETY: non ha puntatori.
     unsafe { ask(call::SYNC, [0; 4]) };

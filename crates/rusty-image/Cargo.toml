@@ -6,6 +6,7 @@ publish = false
 description = "Rusty-thing: JPEG, PNG e BMP letti a pezzi e rimpiccioliti mentre si leggono."
 
 [dependencies]
+rusty-abi = { path = "../rusty-abi" }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 
 [dev-dependencies]
