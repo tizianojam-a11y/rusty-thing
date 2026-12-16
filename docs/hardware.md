@@ -19,6 +19,9 @@ Scheda Guition JC1060P470C_I_W_Y, revisione V3. Audit del 2026-12-15 via USB con
 
 Bus I2C comune: SDA GPIO7, SCL GPIO8. Indirizzi visti: 0x14, 0x18, 0x32, 0x36, 0x5D.
 
+## Guasti
+- **Flash da 16 MB, 2026-12-16**: legge e scrive, non cancella più, e nei primi MB un bit ogni 128 byte resta a 1. La scheda non si avvia. Prove in `docs/log.md`.
+
 ## Non accertati
 | componente | cosa sappiamo | come si verifica |
 | --- | --- | --- |

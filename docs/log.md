@@ -4,8 +4,15 @@
 - **Rusty-Pr3z**: apre, scrive, salva e mostra a tutto schermo `.pptx`. Testi, forme, foto, colori, oggetti da spostare, allargare e girare, miniature, annulla. `docs/adr/0022`.
 - Sulla scheda 20 diapositive si aprono in 50 ms, una si dipinge in 15-35, una lettera arriva in 18-30.
 - Con questa la suite Office c'è tutta: PDF, W0rd, Xc3l, Pr3z, più la posta. **Nessuna ancora usata a mano.**
-- **Scheda ferma**: caricando il sistema normale la comunicazione si è interrotta. Da allora la flash dice «occupata» (stato `03 82`, con il bit di cancellazione sospesa) e l'identità `1f ffff` invece di `68 4018`. Non sentono né «riprendi» (7Ah) né il riavvio (66h 99h). Causa non accertata.
-- Prossimo: togliere corrente alla scheda, rileggere l'identità della flash, ricaricare il sistema normale.
+- **Scheda ferma**: caricando il sistema normale la comunicazione si è interrotta. Da allora la flash dice «occupata» (stato `03 82`, con il bit di cancellazione sospesa) e l'identità `1f ffff` invece di `68 4018`. Non sentono né «riprendi» (7Ah) né il riavvio (66h 99h). È un guasto del chip, vedi sotto.
+
+### La flash è guasta
+- Staccando il cavo la flash torna a leggere e a scrivere, ma **ogni cancellazione la blocca**: 4 KB (`20h`) a 0xFE0000 e 64 KB (`D8h`) a 0xFC0000, zone vuote. Stesso esito con espflash, con esptool e con comandi elementari, su due porte USB del PC.
+- **Un bit ogni 128 byte (posizione 0x27, bit 5) legge sempre 1** nei primi 2 MB, e a 0x300027 non si riesce a scriverlo a 0. Da 8 MB in su legge giusto. È una colonna rotta dentro al chip: i 109 errori nel programma di avvio sono tutti lì.
+- Il primo caricamento ha scritto fino a 0x1F8000 e cancellato fin verso 8 MB, poi il chip si è fermato.
+- La tensione a 3,3 V non è stata misurata. VO1 del P4 non alimenta questa flash: spento, non cambia niente.
+- Il bit «sospesa» visto all'inizio lo accendono i comandi di riavvio: era una conseguenza.
+- Prossimo: scegliere fra avvio dal PC via USB, chip nuovo (16 MB, 3,3 V, identità `68 4018`) e scheda nuova. Prima di dare via la scheda, coprire di zeri le impostazioni: cancellarle non si può.
 
 ## 2026-12-16 (i fogli di calcolo)
 - **Rusty-Xc3l**: apre, scrive e salva `.xlsx`, e legge e scrive CSV. Formule in italiano, celle toccate nella formula, formati, colori, bordi, ordinamento, più fogli, riquadri bloccati. `docs/adr/0021`.
