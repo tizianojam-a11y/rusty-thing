@@ -5,6 +5,10 @@ edition = "2024"
 publish = false
 description = "Supporto per la scheda Guition JC1060P470C V3: log, pannello, touch, luminosità."
 
+[features]
+# L'avvio dal PC, con la flash guasta: vedi docs/avvio-usb.md.
+usb-boot = ["esp-hal/usb-boot"]
+
 [dependencies]
 rusty-abi = { path = "../../crates/rusty-abi" }
 rusty-camera = { path = "../../crates/rusty-camera" }

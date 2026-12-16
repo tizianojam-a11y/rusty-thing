@@ -252,6 +252,8 @@ rustdoc-args = [
 ]
 
 [features]
+# rusty-thing: see src/psram/usb_boot.rs.
+usb-boot = []
 __bluetooth = []
 __ethernet = [
     "dep:embassy-net-driver-02",

@@ -1,5 +1,12 @@
 # Log delle sessioni
 
+## 2026-12-16 (il tablet riparte, dal PC)
+- **Il sistema gira senza flash**: lo manda il PC via USB in 27 secondi, e parte tutto, compresi radio, microSD, camera e tocco. `docs/avvio-usb.md`, `tools/usbboot.py`.
+- Mancavano quattro cose che fa il programma d'avvio di Espressif: clock, tensione, interruzioni, watchdog.
+- **La porta USB del PC non dà abbastanza corrente** per luce all'80% e radio insieme: la scheda si spegne per un istante. Ora la luce sale dopo la radio, e dal PC si ferma al 35%.
+- Trovato come avviare dalla microSD: spegnendo solo bit, il vecchio programma d'avvio diventa un salto a 0xF30000, zona sana (51 istruzioni, 135 byte). Solo calcolato, **non ancora provato**.
+- Prossimo: il programma che legge il sistema dalla microSD, e la prova del salto in RAM prima di scrivere la flash.
+
 ## 2026-12-16 (le presentazioni, e la suite è completa)
 - **Rusty-Pr3z**: apre, scrive, salva e mostra a tutto schermo `.pptx`. Testi, forme, foto, colori, oggetti da spostare, allargare e girare, miniature, annulla. `docs/adr/0022`.
 - Sulla scheda 20 diapositive si aprono in 50 ms, una si dipinge in 15-35, una lettera arriva in 18-30.

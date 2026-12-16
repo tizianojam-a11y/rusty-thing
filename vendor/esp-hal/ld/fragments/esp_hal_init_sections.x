@@ -7,7 +7,11 @@
 {
   KEEP(*(.init));
   . = ALIGN(4);
+#IF CARGO_FEATURE("usb-boot")
+} > RAM
+#ELSE
 } > BOOT_FLASH
+#ENDIF
 
 /* `_start_rust` and `hal_main`. `hal_main` calls `.text` after the copy, so the `.init` link check
    does not cover this section. */
@@ -15,5 +19,9 @@
 {
   KEEP(*(.init.rust));
   . = ALIGN(4);
+#IF CARGO_FEATURE("usb-boot")
+} > RAM
+#ELSE
 } > BOOT_FLASH
+#ENDIF
 #ENDIF

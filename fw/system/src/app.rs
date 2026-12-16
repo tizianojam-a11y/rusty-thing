@@ -676,10 +676,11 @@ impl Hall {
             return Err(Trouble::Memory);
         }
         // Chi chiede quasi tutta la memoria si accontenta di quella che c'è, se non manca più di un quarto: quanta ne resta
-        // dipende anche da quanto è grande il suo programma.
+        // dipende anche da quanto è grande il suo programma. Con l'avvio dal PC i programmi stanno in PSRAM, e basta la metà della metà.
+        let least = if cfg!(feature = "usb-boot") { 1 } else { 3 };
         let (want, align) = (quota.memory as usize * 1024, elf.align() as usize);
         let room = match self.psram.take(APP, size + want, align) {
-            Err(rusty_mem::Error::Full { largest }) if largest >= size + want / 4 * 3 + align => {
+            Err(rusty_mem::Error::Full { largest }) if largest >= size + want / 4 * least + align => {
                 let less = (largest - align) & !(GRAIN - 1);
                 info!("{name}: voleva {} KB, ne ha {}", want / 1024, (less - size) / 1024);
                 self.psram.take(APP, less, align)

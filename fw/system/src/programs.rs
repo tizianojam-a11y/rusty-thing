@@ -3,6 +3,7 @@
 //! La flash non risponde mentre la si scrive: chi legge un programma e chi salva le impostazioni si aspettano.
 
 use core::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(feature = "usb-boot"))]
 use esp_hal::{Blocking, flash::Flash};
 use rusty_rt as rt;
 
@@ -11,7 +12,15 @@ unsafe extern "C" {
     static _apps_end: u8;
 }
 
+/// Con l'avvio dal PC i programmi sono già in PSRAM, ai loro indirizzi.
+#[cfg(feature = "usb-boot")]
+pub fn map() {
+    READY.store(true, Ordering::Release);
+    log::info!("programmi delle app: {} KB, in PSRAM", (&raw const _apps_end as usize - &raw const _apps_start as usize) / 1024);
+}
+
 /// Rimette i programmi ai loro indirizzi. All'avvio, con un core solo.
+#[cfg(not(feature = "usb-boot"))]
 pub fn map(flash: &mut Flash<'static, Blocking>) {
     let span = (&raw const _apps_start) as u32..(&raw const _apps_end) as u32;
     let len = span.len();

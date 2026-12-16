@@ -15,7 +15,9 @@ pub mod fate;
 pub mod gt911;
 pub mod jd9165;
 pub mod panel;
+#[cfg_attr(feature = "usb-boot", path = "settings_ram.rs")]
 pub mod settings;
+#[cfg(not(feature = "usb-boot"))]
 pub mod shelf;
 pub mod stack;
 pub mod usb_log;

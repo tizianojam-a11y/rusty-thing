@@ -634,6 +634,20 @@ fn misbehave() -> ! {
     panic!("errore fatto apposta");
 }
 
+/// Accendendosi, il chip radio chiede un picco di corrente. Con la luce all'80% una porta USB debole non regge, e il tablet
+/// si spegne per un istante e riparte (misurato: 0,97 s dopo l'avvio, registri LP azzerati come all'accensione). Perciò la
+/// luce resta bassa finché la radio non è partita, e poi sale durante l'apertura.
+const CALM: core::ops::Range<u64> = 1_500_000..2_500_000;
+
+/// Avviato dal PC prende corrente da una porta USB: con l'80% cade anche dopo, mentre il Wi-Fi cerca le reti (2,36 s).
+const MOST_LIGHT: u8 = if cfg!(feature = "usb-boot") { 35 } else { 100 };
+
+/// La luce da dare `age` microsecondi dopo l'avvio, se quella voluta è `want`.
+fn calm_light(want: u8, age: u64) -> u8 {
+    let risen = age.clamp(CALM.start, CALM.end) - CALM.start;
+    want.min(MOST_LIGHT).min(5 + (95 * risen / (CALM.end - CALM.start)) as u8)
+}
+
 #[main]
 fn main() -> ! {
     let p = rusty_bsp::init();
@@ -815,7 +829,7 @@ fn main() -> ! {
         unsafe { psram.align_to_mut::<MaybeUninit<Splash>>() }
     };
     let splash = room.first_mut().expect("PSRAM finita").write(Splash::new());
-    while splash.advance(rt::now()) && critical_section::with(|cs| FINGERS.borrow(cs).get()).0.count == 0 {
+    while splash.advance(rt::now()) && (rt::now() - born < CALM.end || critical_section::with(|cs| FINGERS.borrow(cs).get()).0.count == 0) {
         let bands = buffers.plan(splash.take_dirty(), panel.back_index());
         if !bands.is_empty() {
             let t = rt::now();
@@ -826,7 +840,7 @@ fn main() -> ! {
             }
             report.frame(bands.len(), painted - t, rt::now() - painted, None);
             // La luce si accende quando il primo quadro è già a schermo.
-            light.set(screen.settings.brightness());
+            light.set(calm_light(screen.settings.brightness(), rt::now() - born));
         }
         // A ogni quadro del pannello, o al prossimo fotogramma se è più lontano.
         rt::park_until(splash.next().max(rt::now() + 1_000));
@@ -1026,9 +1040,10 @@ fn main() -> ! {
             }
         }
         // Dopo il quadro, così riaccendendosi non si vede quello vecchio.
+        let want = screen.settings.brightness().min(MOST_LIGHT);
         light.set(match lit {
-            Light::Dim => screen.settings.brightness().div_ceil(4),
-            _ => screen.settings.brightness(),
+            Light::Dim => want.div_ceil(4),
+            _ => want,
         });
         if before == Light::Off {
             info!("schermo: riacceso {} us dopo il tocco", rt::now().saturating_sub(at));

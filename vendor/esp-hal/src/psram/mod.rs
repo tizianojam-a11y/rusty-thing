@@ -70,6 +70,9 @@ cfg_select! {
 
 #[cfg(code_in_psram)]
 pub(crate) mod code_in_psram;
+// rusty-thing:
+#[cfg(feature = "usb-boot")]
+pub(crate) mod usb_boot;
 
 pub use implem::*;
 use portable_atomic::{AtomicUsize, Ordering};
@@ -168,6 +171,9 @@ pub(crate) fn adopt_started_psram() {
     let code_end = EXTMEM_ORIGIN + code_in_psram::CODE_SIZE.load(Ordering::Relaxed);
     let used = code_end.max(bss_end);
     let start = used.next_multiple_of(PAGE);
+    // rusty-thing: the app programs are above.
+    #[cfg(feature = "usb-boot")]
+    let end = end.min(usb_boot::top());
     info!("PSRAM size: {} MB", size / 1_024 / 1_024);
     if crate::efuse::flash_encryption() {
         warn!("The code copied to PSRAM is plaintext: esp-hal does not encrypt PSRAM");

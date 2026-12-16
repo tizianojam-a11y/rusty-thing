@@ -1,4 +1,5 @@
 target/
+target-usb/
 factory/*.bin
 *.log
 .vscode/

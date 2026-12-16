@@ -180,8 +180,10 @@ pub(crate) fn addr_in_range(addr: usize, range: Range<usize>) -> bool {
 #[unsafe(link_section = ".init.rust")]
 fn hal_main(a0: usize, a1: usize, a2: usize) -> ! {
     unsafe { setup_stack_guard() };
-    #[cfg(code_in_psram)]
+    #[cfg(all(code_in_psram, not(feature = "usb-boot")))]
     crate::psram::code_in_psram::start();
+    #[cfg(feature = "usb-boot")] // rusty-thing
+    crate::psram::usb_boot::start();
     start_main(a0, a1, a2)
 }
 
@@ -198,12 +200,16 @@ fn start_main(a0: usize, a1: usize, a2: usize) -> ! {
 
     #[cfg(code_in_psram)]
     {
+        #[cfg(not(feature = "usb-boot"))] // rusty-thing: nobody mapped it.
         crate::psram::code_in_psram::unmap_flash();
         // The interrupt handlers are in `.text`, so the trap vector is `_pre_init_trap` until here.
         crate::interrupt::setup_interrupts();
     }
 
     unsafe {
+        // rusty-thing: `_usb_boot_entry` turned them off. A normal start gets here with them on.
+        #[cfg(feature = "usb-boot")]
+        riscv::interrupt::enable();
         __esp_bootloader_init();
         main(a0, a1, a2);
     }

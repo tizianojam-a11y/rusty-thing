@@ -30,6 +30,8 @@ mute-test = ["fault"]
 fault = []
 # Due task si svegliano di continuo, uno per core, e dicono chi fa tardare le interruzioni.
 latency-test = ["rusty-rt/latency"]
+# Il PC manda il sistema nella RAM via USB, e la flash non si usa: `tools/usbboot.py`.
+usb-boot = ["rusty-bsp/usb-boot"]
 # Scrive nel log ogni pacchetto scambiato col dispositivo Bluetooth.
 bluetooth-trace = ["rusty-hosted/trace"]
 

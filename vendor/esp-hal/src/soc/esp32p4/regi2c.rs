@@ -59,7 +59,17 @@ define_regi2c! {
             field: I2C_SAR_ADC_DTEST_VDD_GRP1(3..0)
         }
     }
-    master: REGI2C_BIAS(0x6a, 0) {}
+    master: REGI2C_BIAS(0x6a, 0) {
+        reg: I2C_BIAS_REG0(0) {
+            field: I2C_BIAS_DREG_1P1(7..4)
+        }
+        reg: I2C_BIAS_REG1(1) {
+            field: I2C_BIAS_DREG_1P1_PVT(3..0)
+        }
+        reg: I2C_BIAS_REG4(4) {
+            field: I2C_BIAS_OR_FORCE_XPD(3..0)
+        }
+    }
     master: REGI2C_DIG_REG(0x6d, 0) {
         reg: I2C_DIG_REG9(9) {
             field: I2C_DIG_REG_OR_EN_CONT_CAL(7..7)

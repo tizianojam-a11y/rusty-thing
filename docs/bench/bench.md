@@ -166,3 +166,4 @@ Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che s
 | 2026-12-16 | dopo 460bcbd | un riquadro tirato per un angolo: rifare la scena | 9,8 ms | a ogni mossa del dito |
 | 2026-12-16 | dopo 460bcbd | presentazioni, pila usata | 11,9 KB su 64 | `slides` |
 | 2026-12-16 | dopo 460bcbd | immagine del sistema nella flash, con tutta la suite | 13,0 MB su 16,4 | 79%; il PDF da solo ne prende 3,9 |
+| 2026-12-16 | dopo fcc5ad5 | avvio dal PC: 12,3 MB in PSRAM via USB, controllati | 25,5 s (493 KB/s) | `tools/usbboot.py`, CPU a 100 MHz |

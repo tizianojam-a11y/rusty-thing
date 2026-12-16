@@ -9,10 +9,9 @@ use core::{
 };
 use crate::programs::{self, Turn};
 use critical_section::Mutex;
-use esp_hal::{
-    flash::{Config, Flash},
-    peripherals::FLASH,
-};
+#[cfg(not(feature = "usb-boot"))]
+use esp_hal::flash::{Config, Flash};
+use esp_hal::peripherals::FLASH;
 use log::{error, info, warn};
 use rusty_bsp::settings::Region;
 use rusty_hosted::peer::Bond;
@@ -27,7 +26,16 @@ static SAVER: Mutex<Cell<Option<rt::Task>>> = Mutex::new(Cell::new(None));
 /// Chi trascina un cursore cambia un valore decine di volte al secondo: si salva quando ha finito.
 const CALM: u64 = 500_000;
 
+/// Avvio dal PC: la flash non si tocca, e si parte ogni volta dalle impostazioni di partenza.
+#[cfg(feature = "usb-boot")]
+pub fn open(_: FLASH<'static>) -> Option<Journal<Region>> {
+    programs::map();
+    warn!("avvio dal PC: le impostazioni si perdono spegnendo");
+    Journal::open(Region::blank()).ok()
+}
+
 /// Legge le impostazioni salvate, all'avvio. Senza flash si va avanti con quelle di partenza.
+#[cfg(not(feature = "usb-boot"))]
 pub fn open(flash: FLASH<'static>) -> Option<Journal<Region>> {
     let t = rt::now();
     let flash = Flash::new(flash, Config::default()).inspect_err(|e| error!("flash: {e:?}")).ok().map(|mut f| {

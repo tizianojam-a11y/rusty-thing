@@ -11,6 +11,9 @@
 //! The bootloader contract: the last flash MMU entry maps the app's first page. The start-up reads
 //! the segment table of the image there, and copies each segment that is linked in PSRAM.
 
+// rusty-thing: `usb_boot` uses a part of this module.
+#![cfg_attr(feature = "usb-boot", allow(dead_code))]
+
 use portable_atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use super::implem as chip;
@@ -220,6 +223,7 @@ impl FlashReader<'_> {
 }
 
 /// Starts PSRAM and copies the code into it.
+#[cfg(not(feature = "usb-boot"))] // rusty-thing: `usb_boot::start` takes its place.
 #[unsafe(link_section = ".init")]
 #[inline(never)]
 pub(crate) fn start() {
@@ -271,6 +275,7 @@ pub(crate) fn unmap_flash() {
     }
 }
 
+#[cfg(not(feature = "usb-boot"))]
 /// Copies each image segment that is linked in the PSRAM window from flash to its address.
 #[inline(always)]
 fn copy_segments(flash: &mut FlashReader<'_>, app: u32, size: u32) {
@@ -297,6 +302,12 @@ fn copy_segments(flash: &mut FlashReader<'_>, app: u32, size: u32) {
         offset = add(offset, len);
         n = add(n, 1);
     }
+    finish(start, code_end, end);
+}
+
+/// rusty-thing: the end of `copy_segments`, which `usb_boot` uses too.
+#[inline(always)]
+pub(super) fn finish(start: u32, code_end: u32, end: u32) {
     let copied = sub(code_end, start);
     // `start_main` is in PSRAM. Without a copied segment, it is not there.
     if copied == 0 {
