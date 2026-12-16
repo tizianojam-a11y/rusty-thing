@@ -86,6 +86,10 @@ strings! {
     CameraNote: "Accesa solo qui. L'immagine resta sulla scheda.", "On only here. The image stays on the board.";
     Ready: "Pronta", "Ready";
     Fell: "Si è chiusa per un errore", "It stopped after an error";
+    FlawNoCard: "Manca app.toml", "app.toml is missing";
+    FlawCard: "app.toml non si legge", "app.toml cannot be read";
+    FlawNoProgram: "Manca il programma", "The program is missing";
+    FlawTwin: "C'è già un'app con lo stesso id", "Another app has the same id";
     ToBuild: "Da costruire", "To be built";
     NeedsDriver: "Manca il driver", "Needs a driver";
     NeedsSpeaker: "Serve la cassa", "Needs a speaker";

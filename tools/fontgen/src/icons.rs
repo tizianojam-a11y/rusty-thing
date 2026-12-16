@@ -365,7 +365,6 @@ pub fn apps() -> Vec<(&'static str, Image)> {
         ("games.suite/alleycat.app", cat),
         ("sd.suite", card),
         ("sd.suite/files.app", folder),
-        ("sd.suite/install.app", install),
     ];
     shapes.map(|(folder, shape)| (folder, draw(shape, APP_SIZE))).into()
 }

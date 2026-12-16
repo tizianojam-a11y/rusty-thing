@@ -12,8 +12,8 @@
 
 #![no_std]
 
-/// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD.
-pub const VERSION: u32 = 2;
+/// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD. 3: aprire un file con un'altra app.
+pub const VERSION: u32 = 3;
 
 /// I numeri delle chiamate.
 pub mod call {
@@ -48,6 +48,13 @@ pub mod call {
     /// `(dove, byte)`. La risposta all'ultima [`FILE`], una [`Answer`](super::file::Answer); [`Error::Busy`](super::Error)
     /// se non è ancora pronta o se non c'era niente da aspettare.
     pub const FILED: u32 = 11;
+    /// `(percorso, byte, dove, byte) -> byte`. Come si chiama l'app che apre questo file, in UTF-8;
+    /// [`Error::NotFound`](super::Error) se non ce n'è una. Solo il primo filo.
+    pub const OPENER: u32 = 12;
+    /// `(percorso, byte, stato, byte)`. Passa la mano: questa app finisce, e il file lo apre chi sa farlo. Quando l'utente esce
+    /// da lì questa riparte, e ritrova lo stato, al massimo [`STATE`](super::STATE) byte, in [`Start`](super::Start). Torna
+    /// solo se non si può. La vuole il permesso `card = yes`. Solo il primo filo.
+    pub const HAND: u32 = 13;
 }
 
 /// I file della microSD.
@@ -244,6 +251,9 @@ pub const PANIC: u32 = 101;
 /// Il codice di un'app più nuova del sistema.
 pub const TOO_OLD: u32 = 102;
 
+/// Byte di [`call::HAND`] che un'app ritrova quando riparte.
+pub const STATE: usize = 1024;
+
 /// Quanti framebuffer ha lo schermo.
 pub const FRAMES: usize = 3;
 
@@ -267,6 +277,10 @@ pub struct Start {
     pub back: u32,
     /// 0 italiano, 1 inglese.
     pub lang: u32,
+    /// Il percorso del file da aprire, se la si è aperta per quello; altrimenti vuoto. Dalla versione 3, come il prossimo.
+    pub document: Span,
+    /// Ciò che aveva lasciato con [`call::HAND`], se sta ripartendo dopo.
+    pub state: Span,
 }
 
 pub const FINGERS: usize = 5;
@@ -303,7 +317,7 @@ mod tests {
     /// Le misure fanno parte del patto: cambiarle rompe le app già scritte.
     #[test]
     fn layout() {
-        assert_eq!((size_of::<Start>(), align_of::<Start>()), (56, 4));
+        assert_eq!((size_of::<Start>(), align_of::<Start>()), (72, 4));
         assert_eq!((size_of::<Input>(), align_of::<Input>()), (48, 4));
         assert_eq!(core::mem::offset_of!(Input, buttons), 44);
         assert_eq!((size_of::<file::Request>(), align_of::<file::Request>()), (40, 8));

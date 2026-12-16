@@ -8,12 +8,12 @@ use rusty_abi::{Error, Input, Span, call};
 /// # Safety
 /// Gli argomenti rispettano ciò che dice [`call`] di quella chiamata.
 #[inline(always)]
-unsafe fn ask(number: u32, args: [u32; 3]) -> (u32, u32) {
+unsafe fn ask(number: u32, args: [u32; 4]) -> (u32, u32) {
     let (a, b);
     // SAFETY: il sistema torna qui con pila e registri com'erano, tranne quelli dichiarati.
     unsafe {
         asm!("ecall", in("a7") number, inlateout("a0") args[0] => a, inlateout("a1") args[1] => b, inlateout("a2") args[2] => _,
-             clobber_abi("C"))
+             inlateout("a3") args[3] => _, clobber_abi("C"))
     };
     (a, b)
 }
@@ -34,40 +34,40 @@ pub fn pointer<T>(at: u32) -> *mut T {
 pub fn exit(code: u32) -> ! {
     loop {
         // SAFETY: non ha puntatori.
-        unsafe { ask(call::EXIT, [code, 0, 0]) };
+        unsafe { ask(call::EXIT, [code, 0, 0, 0]) };
     }
 }
 
 pub fn log(text: &[u8]) {
     // SAFETY: `text` è della lunghezza detta.
-    unsafe { ask(call::LOG, [text.as_ptr() as u32, text.len() as u32, 0]) };
+    unsafe { ask(call::LOG, [text.as_ptr() as u32, text.len() as u32, 0, 0]) };
 }
 
 pub fn now() -> u64 {
     // SAFETY: non ha puntatori.
-    let (low, high) = unsafe { ask(call::NOW, [0; 3]) };
+    let (low, high) = unsafe { ask(call::NOW, [0; 4]) };
     low as u64 | (high as u64) << 32
 }
 
 pub fn park_until(deadline: u64) {
     // SAFETY: non ha puntatori.
-    unsafe { ask(call::PARK, [deadline as u32, (deadline >> 32) as u32, 0]) };
+    unsafe { ask(call::PARK, [deadline as u32, (deadline >> 32) as u32, 0, 0]) };
 }
 
 pub fn unpark(thread: u32) {
     // SAFETY: non ha puntatori.
-    sure(unsafe { ask(call::UNPARK, [thread, 0, 0]) }.0);
+    sure(unsafe { ask(call::UNPARK, [thread, 0, 0, 0]) }.0);
 }
 
 pub fn thread(f: extern "C" fn(usize) -> !) {
     // SAFETY: `f` non torna mai, e il sistema le dà una pila.
-    sure(unsafe { ask(call::THREAD, [f as usize as u32, 0, 0]) }.0);
+    sure(unsafe { ask(call::THREAD, [f as usize as u32, 0, 0, 0]) }.0);
 }
 
 pub fn input() -> Input {
     let mut input = Input::default();
     // SAFETY: il sistema scrive al massimo i byte detti.
-    sure(unsafe { ask(call::INPUT, [&raw mut input as u32, size_of::<Input>() as u32, 0]) }.0);
+    sure(unsafe { ask(call::INPUT, [&raw mut input as u32, size_of::<Input>() as u32, 0, 0]) }.0);
     input
 }
 
@@ -75,12 +75,12 @@ pub fn input() -> Input {
 /// Vedi [`rusty_compose::Copier::start`].
 pub unsafe fn copy(to: *mut u8, from: *const u8, len: usize) {
     // SAFETY: lo promette chi chiama, e il sistema controlla che la memoria sia nostra.
-    sure(unsafe { ask(call::COPY, [to as u32, from as u32, len as u32]) }.0);
+    sure(unsafe { ask(call::COPY, [to as u32, from as u32, len as u32, 0]) }.0);
 }
 
 pub fn sync() {
     // SAFETY: non ha puntatori.
-    unsafe { ask(call::SYNC, [0; 3]) };
+    unsafe { ask(call::SYNC, [0; 4]) };
 }
 
 /// Comincia un'operazione sui file. `data`: la memoria, quanta, e se è il sistema a riempirla.
@@ -92,7 +92,7 @@ pub unsafe fn file(op: u32, file: u32, at: u64, path: &str, to: &str, data: (*mu
     let text = |s: &str| Span { start: s.as_ptr() as u32, len: s.len() as u32 };
     let ask = rusty_abi::file::Request { op, file, path: text(path), to: text(to), data: Span { start: data.0 as u32, len: data.1 as u32 }, at };
     // SAFETY: il sistema copia richiesta e percorsi prima di tornare; di `data` risponde chi chiama.
-    Error::check(unsafe { self::ask(call::FILE, [&raw const ask as u32, size_of_val(&ask) as u32, 0]) }.0).map(|_| ())
+    Error::check(unsafe { self::ask(call::FILE, [&raw const ask as u32, size_of_val(&ask) as u32, 0, 0]) }.0).map(|_| ())
 }
 
 /// La risposta all'ultima [`file`], se è pronta.
@@ -100,7 +100,7 @@ pub unsafe fn file(op: u32, file: u32, at: u64, path: &str, to: &str, data: (*mu
 pub fn filed() -> Option<rusty_abi::file::Answer> {
     let mut answer = rusty_abi::file::Answer::default();
     // SAFETY: il sistema scrive al massimo i byte detti.
-    match Error::check(unsafe { ask(call::FILED, [&raw mut answer as u32, size_of_val(&answer) as u32, 0]) }.0) {
+    match Error::check(unsafe { ask(call::FILED, [&raw mut answer as u32, size_of_val(&answer) as u32, 0, 0]) }.0) {
         Err(Error::Busy) => None,
         r => (sure(r.map_or_else(Error::code, |n| n)), Some(answer)).1,
     }
@@ -108,11 +108,27 @@ pub fn filed() -> Option<rusty_abi::file::Answer> {
 
 pub fn show() -> u32 {
     // SAFETY: non ha puntatori.
-    sure(unsafe { ask(call::SHOW, [0; 3]) }.0)
+    sure(unsafe { ask(call::SHOW, [0; 4]) }.0)
 }
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
     crate::log!("{info}");
     exit(rusty_abi::PANIC)
+}
+
+/// Come si chiama l'app che apre questo file, scritto in `to`.
+#[cfg(feature = "alloc")]
+pub fn opener(path: &str, to: &mut [u8]) -> Option<usize> {
+    // SAFETY: il sistema legge il percorso e scrive al massimo i byte detti.
+    let (n, _) = unsafe { ask(call::OPENER, [path.as_ptr() as u32, path.len() as u32, to.as_mut_ptr() as u32, to.len() as u32]) };
+    Error::check(n).ok().map(|n| n as usize)
+}
+
+/// Passa la mano a chi apre questo file. Torna solo se non si può.
+#[cfg(feature = "alloc")]
+pub fn hand(path: &str, state: &[u8]) -> Error {
+    // SAFETY: il sistema legge i byte detti, e poi l'app è finita.
+    let (n, _) = unsafe { ask(call::HAND, [path.as_ptr() as u32, path.len() as u32, state.as_ptr() as u32, state.len() as u32]) };
+    Error::check(n).err().unwrap_or(Error::Unknown)
 }

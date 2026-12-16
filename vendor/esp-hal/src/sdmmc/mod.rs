@@ -827,6 +827,10 @@ impl EngineSession {
         }
 
         let mut dma = DmaAlignedMut::new(buf)?;
+        // rusty-thing: as `Bounce::read_dma_setup` does. Invalidating only afterwards lets a
+        // dirty line be evicted during the transfer, over the bytes the DMA has just written.
+        #[cfg(any(soc_internal_memory_cached, dma_can_access_psram))]
+        dma.invalidate();
         let ptr = dma_ptr(dma.reborrow())?;
         let total = dma.len();
         let resp = self

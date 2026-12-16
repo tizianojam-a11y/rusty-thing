@@ -69,8 +69,10 @@ pub async fn breathe() {
 }
 
 #[derive(Clone, Copy)]
-#[repr(C, align(64))]
-struct Line([u8; 64]);
+#[repr(C, align(128))]
+struct Line([u8; LINE]);
+/// Una riga della cache che sta davanti alla PSRAM: così il DMA scrive tutto da sé, senza copiare i bordi.
+const LINE: usize = 128;
 
 /// Memoria per leggere e scrivere, allineata come la vuole il DMA.
 pub struct Buffer(Vec<Line>);
@@ -79,24 +81,24 @@ impl Buffer {
     /// Il più che si può chiedere in una volta: 256 KB.
     pub const MOST: usize = file::MOST as usize;
 
-    /// Almeno `bytes`, a zero, fino al prossimo multiplo di 64 e al massimo [`Buffer::MOST`].
+    /// Almeno `bytes`, a zero, fino al prossimo multiplo di 128 e al massimo [`Buffer::MOST`].
     pub fn new(bytes: usize) -> Self {
-        Self(vec![Line([0; 64]); bytes.clamp(1, Self::MOST).div_ceil(64)])
+        Self(vec![Line([0; LINE]); bytes.clamp(1, Self::MOST).div_ceil(LINE)])
     }
 }
 
 impl Deref for Buffer {
     type Target = [u8];
     fn deref(&self) -> &[u8] {
-        // SAFETY: `Line` sono 64 byte senza buchi, uno dietro l'altro.
-        unsafe { core::slice::from_raw_parts(self.0.as_ptr().cast(), self.0.len() * 64) }
+        // SAFETY: `Line` sono 128 byte senza buchi, uno dietro l'altro.
+        unsafe { core::slice::from_raw_parts(self.0.as_ptr().cast(), self.0.len() * LINE) }
     }
 }
 
 impl DerefMut for Buffer {
     fn deref_mut(&mut self) -> &mut [u8] {
         // SAFETY: come sopra, e ogni byte va bene.
-        unsafe { core::slice::from_raw_parts_mut(self.0.as_mut_ptr().cast(), self.0.len() * 64) }
+        unsafe { core::slice::from_raw_parts_mut(self.0.as_mut_ptr().cast(), self.0.len() * LINE) }
     }
 }
 
@@ -443,3 +445,16 @@ pub async fn rename(path: &str, to: &str) -> Result<(), Error> {
 }
 
 const _: () = assert!(Buffer::MOST % 64 == 0 && abi::VERSION >= 2);
+
+/// Il nome dell'app che apre questo file, se c'è: a chi sceglie un file si può offrire di usarla, con [`hand`].
+pub fn opener(path: &str) -> Option<String> {
+    let mut name = [0; 64];
+    let n = sys::opener(path, &mut name)?;
+    Some(String::from_utf8_lossy(&name[..n]).into_owned())
+}
+
+/// Passa la mano all'app che apre questo file. Questa finisce; quando l'utente esce dall'altra riparte, e trova `state` in
+/// [`App::state`](crate::App::state). Torna solo se non si può.
+pub fn hand(path: &str, state: &[u8]) -> Error {
+    sys::hand(path, &state[..state.len().min(abi::STATE)])
+}

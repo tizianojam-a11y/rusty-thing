@@ -35,6 +35,8 @@ words! {
     Free: "liberi", "free";
     Hint: "Tieni premuto un file per copiarlo, spostarlo, rinominarlo o eliminarlo.", "Press and hold a file to copy, move, rename or delete it.";
     Folder: "Cartella", "Folder";
+    OpenWith: "Apri con", "Open with";
+    NoApp: "Nessuna app lo apre, per ora.", "No app opens it yet.";
     Copy: "Copia", "Copy";
     Move: "Sposta", "Move";
     Rename: "Rinomina", "Rename";

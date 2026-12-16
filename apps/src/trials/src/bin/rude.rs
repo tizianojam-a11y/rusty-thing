@@ -11,9 +11,13 @@ use rusty_sdk::{
 rusty_sdk::app!(main);
 
 fn ask(n: u32, a: u32, b: u32, c: u32) -> Result<u32, Error> {
+    ask4(n, a, b, c, 0)
+}
+
+fn ask4(n: u32, a: u32, b: u32, c: u32, d: u32) -> Result<u32, Error> {
     let r;
     // SAFETY: il sistema controlla tutto: è la prova.
-    unsafe { asm!("ecall", in("a7") n, inlateout("a0") a => r, inlateout("a1") b => _, inlateout("a2") c => _, clobber_abi("C")) };
+    unsafe { asm!("ecall", in("a7") n, inlateout("a0") a => r, inlateout("a1") b => _, inlateout("a2") c => _, inlateout("a3") d => _, clobber_abi("C")) };
     Error::check(r)
 }
 
@@ -23,11 +27,21 @@ fn files(mine: u32, code: u32, end: u32, want: &mut impl FnMut(&str, Result<u32,
     let send = |r: &Request| ask(call::FILE, r as *const Request as u32, size_of::<Request>() as u32, 0);
     let path = |start, len| Request { op: file::OPEN, path: Span { start, len }, ..Request::default() };
     let read = |op, start, len| Request { op, data: Span { start, len }, ..Request::default() };
+    for far in [0, 0x4FF0_0000, 0xFFFF_FFC0, end] {
+        want("chi apre, percorso fuori", ask4(call::OPENER, far, 8, mine, 8), Pointer);
+        want("chi apre, nome fuori", ask4(call::OPENER, mine, 8, far, 8), Pointer);
+    }
+    want("chi apre, sul codice", ask4(call::OPENER, mine, 8, code, 8), Pointer);
+    want("chi apre, percorso lungo", ask4(call::OPENER, mine, 1025, mine, 8), Value);
+    want("chi apre, nessuno", ask4(call::OPENER, mine, 8, mine, 8), NotFound);
     if send(&path(0, 2000)) == Err(Denied) {
+        want("passa senza permesso", ask4(call::HAND, mine, 8, mine, 8), Denied);
         want("senza permesso, anche giusta", send(&path(mine, 1)), Denied);
         return;
     }
     for far in [0, 0x4000_0000, 0x4FF0_0000, 0x500A_5000, 0xFFFF_FFC0, end] {
+        want("passa un percorso fuori", ask4(call::HAND, far, 8, mine, 8), Pointer);
+        want("passa uno stato fuori", ask4(call::HAND, mine, 8, far, 8), Pointer);
         want("richiesta fuori", ask(call::FILE, far, 40, 0), Pointer);
         want("risposta fuori", ask(call::FILED, far, 24, 0), Pointer);
         want("percorso fuori", send(&path(far, 8)), Pointer);
@@ -35,6 +49,9 @@ fn files(mine: u32, code: u32, end: u32, want: &mut impl FnMut(&str, Result<u32,
         want("legge verso fuori", send(&read(file::READ, far, 4096)), Pointer);
         want("scrive da fuori", send(&read(file::WRITE, far, 4096)), Pointer);
     }
+    want("passa un percorso lungo", ask4(call::HAND, mine, 1025, mine, 0), Value);
+    want("passa uno stato lungo", ask4(call::HAND, mine, 8, mine, 1025), Value);
+    want("passa a nessuno", ask4(call::HAND, mine, 8, mine, 8), NotFound);
     want("legge sul codice", send(&read(file::READ, code, 64)), Pointer);
     want("elenco sul codice", send(&read(file::NEXT, code, 64)), Pointer);
     want("legge storto", send(&read(file::READ, mine + 4, 64)), Value);
@@ -78,7 +95,7 @@ fn main(app: App) {
     want("filo nel kernel", ask(call::THREAD, 0x4800_0000, 0, 0), Pointer);
     want("filo nei dati", ask(call::THREAD, mine, 0, 0), Pointer);
     files(mine, code, end, &mut want);
-    for n in [12, 100, 0x8000_0000, u32::MAX] {
+    for n in [14, 100, 0x8000_0000, u32::MAX] {
         want("chiamata che non c'è", ask(n, mine, mine, mine), Unknown);
     }
     rusty_sdk::exit(bad);

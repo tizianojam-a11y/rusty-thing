@@ -28,6 +28,12 @@ pub struct Stage {
     /// La scheda è piena e l'app sta per partire.
     pub ready: bool,
     pub over: bool,
+    /// Ciò che l'app ritrova quando parte.
+    pub state: Vec<u8>,
+    /// I tipi di file che un'altra app sa aprire.
+    pub opens: &'static [&'static str],
+    /// A chi ha passato la mano, e con quale stato.
+    pub handed: Option<(String, Vec<u8>)>,
 }
 
 #[derive(Clone)]
@@ -50,6 +56,16 @@ impl pc::Board for Robot {
     fn reader(&mut self) -> Option<Reader> {
         READER.get().cloned()
     }
+    fn start(&mut self) -> (String, Vec<u8>) {
+        (String::new(), self.0.lock().unwrap().state.clone())
+    }
+    fn opener(&mut self, path: &str) -> Option<String> {
+        let opens = self.0.lock().unwrap().opens;
+        opens.iter().any(|k| path.ends_with(k)).then(|| "Rusty-PDF".into())
+    }
+    fn hand(&mut self, path: &str, state: &[u8]) {
+        self.0.lock().unwrap().handed = Some((path.into(), state.into()));
+    }
 }
 
 impl Robot {
@@ -60,8 +76,13 @@ impl Robot {
 
     /// Mette la scheda nel lettore e fa partire l'app; torna quando `main` dice che la scheda è pronta.
     pub fn start(reader: Reader, english: bool, main: fn(App)) -> (Self, thread::JoinHandle<u32>) {
+        Self::resume(reader, english, main, b"", &[])
+    }
+
+    /// Come se l'app ripartisse, con questo stato, e un'altra aprisse i file `opens`.
+    pub fn resume(reader: Reader, english: bool, main: fn(App), state: &[u8], opens: &'static [&'static str]) -> (Self, thread::JoinHandle<u32>) {
         assert!(READER.set(reader).is_ok());
-        let stage = Stage { finger: None, frame: vec![0; 1024 * 600], shown: Instant::now(), frames: 0, ready: false, over: false };
+        let stage = Stage { finger: None, frame: vec![0; 1024 * 600], shown: Instant::now(), frames: 0, ready: false, over: false, state: state.into(), opens, handed: None };
         let robot = Self(Arc::new(Mutex::new(stage)));
         assert!(STAGE.set(robot.clone()).is_ok());
         let board = Box::new(robot.clone());

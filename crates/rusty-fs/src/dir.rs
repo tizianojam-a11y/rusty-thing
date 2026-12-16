@@ -20,7 +20,7 @@ pub struct Name {
 impl Name {
     pub const EMPTY: Self = Self { units: [0; 255], len: 0 };
 
-    pub fn chars(&self) -> impl Iterator<Item = char> + '_ {
+    pub fn chars(&self) -> impl Iterator<Item = char> + Clone + '_ {
         char::decode_utf16(self.units[..self.len as usize].iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
     }
 

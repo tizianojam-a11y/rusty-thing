@@ -77,6 +77,30 @@ struct Files {
     free: Option<Task<Result<u64, Error>>>,
     job: Option<Job>,
     carried: Option<(Item, bool)>,
+    /// Dov'era chi torna da un'altra app: la si ritrova una volta, se la scheda c'è ancora.
+    resume: Option<Place>,
+}
+
+/// Un file in una cartella, da ritrovare: ciò che resta di Sfoglia mentre un'altra app è aperta.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Place {
+    folder: String,
+    name: String,
+    scroll: i32,
+}
+
+impl Place {
+    /// Nei nomi non ci può essere un a capo. Se è troppo lungo per [`files::hand`], si ricomincia dalla radice.
+    fn write(&self) -> String {
+        let text = format!("{}\n{}\n{}", self.scroll, self.folder, self.name);
+        if text.len() > rusty_sdk::abi::STATE { String::new() } else { text }
+    }
+
+    fn read(state: &[u8]) -> Option<Self> {
+        let mut parts = core::str::from_utf8(state).ok()?.split('\n');
+        let (scroll, folder, name) = (parts.next()?.parse().ok()?, parts.next()?, parts.next()?);
+        Some(Self { folder: folder.into(), name: name.into(), scroll })
+    }
 }
 
 /// La scheda, se non è quella che si conosce già, e i suoi volumi.
@@ -111,6 +135,7 @@ impl Files {
             free: None,
             job: None,
             carried: None,
+            resume: None,
         }
     }
 
@@ -152,6 +177,8 @@ impl Files {
                 let Opening { trail, then, .. } = self.opening.take().expect("c'era");
                 match list {
                     Ok(list) => self.arrive(trail, list, then),
+                    // Ciò che si ritrovava non c'è più: si ricomincia da capo.
+                    Err(Error::NotFound) if self.trail.is_empty() => (self.card, self.look_at) = (None, now),
                     Err(e) => self.fail(e, now),
                 }
             } else if now >= opening.since + SLOW_US {
@@ -182,11 +209,39 @@ impl Files {
         self.lose(Slot::Looking);
         (self.card, self.volumes) = (Some(id), volumes);
         self.face.set_slot(Slot::In);
+        if let Some(place) = self.resume.take() {
+            let trail = self.follow(&place);
+            return self.open(trail, Some(place.name), now);
+        }
         let first = match self.volumes.len() {
             1 => self.root(0),
             _ => Level { path: String::new(), name: Word::Card.get(self.face.lang).into(), place: 0 },
         };
         self.open(Vec::from([first]), None, now);
+    }
+
+    /// Le cartelle da attraversare per arrivarci.
+    fn follow(&self, place: &Place) -> Vec<Level> {
+        let mut trail = Vec::new();
+        if self.volumes.len() != 1 {
+            trail.push(Level { path: String::new(), name: Word::Card.get(self.face.lang).into(), place: 0 });
+        }
+        for part in place.folder.split('/').filter(|p| !p.is_empty()) {
+            trail.push(match trail.last().filter(|l: &&Level| !l.path.is_empty()) {
+                Some(l) => Level { path: join(&l.path, part), name: part.into(), place: 0 },
+                None => match part.parse::<usize>().ok().filter(|n| (1..=self.volumes.len()).contains(n)) {
+                    Some(n) => self.root(n - 1),
+                    None => break,
+                },
+            });
+        }
+        if trail.is_empty() {
+            trail.push(self.root(0));
+        }
+        if let Some(last) = trail.last_mut() {
+            last.place = place.scroll;
+        }
+        trail
     }
 
     /// La scheda non c'è più: ogni lavoro in corso è perso, e non ha lasciato niente a metà.
@@ -267,6 +322,8 @@ impl Files {
             let path = join(self.here(), &r.entry.name);
             Box::pin(preview::look(path, ROOM)) as Task<_>
         });
+        let file = self.face.chosen().filter(|r| !r.entry.folder).map(|r| join(self.here(), &r.entry.name));
+        self.face.set_program(file.and_then(|f| files::opener(&f)).as_deref());
     }
 
     /// Ciò che si sta portando, e se qui si può posare.
@@ -336,6 +393,12 @@ impl Files {
                 trail.push(level);
                 self.open(trail, None, now);
             }
+            Act::Launch => {
+                let Some(row) = self.face.chosen() else { return true };
+                let place = Place { folder: self.here().into(), name: row.entry.name.clone(), scroll: self.face.place() };
+                let e = files::hand(&join(&place.folder, &place.name), place.write().as_bytes());
+                self.fail(e, now);
+            }
             Act::Take { moving } => {
                 let item = self.chosen();
                 self.carried = item.map(|item| (item, moving));
@@ -388,6 +451,7 @@ impl rusty_sdk::Picture for View<'_> {
 
 pub fn main(mut app: App) {
     let mut files = Files::new(if app.english { Lang::En } else { Lang::It });
+    files.resume = Place::read(app.state);
     let (mut pointer, mut buffers) = (Pointer::new(), Buffers::<{ rusty_sdk::abi::FRAMES }>::new());
     // Il dito che ha aperto l'app non tocca niente di ciò che c'è dentro.
     pointer.ignore(&input().0);

@@ -19,7 +19,7 @@ use core::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicBool, Ordering},
 };
-use crate::files;
+use crate::{files, trip::{Baton, Note}};
 use critical_section::Mutex;
 use esp_hal::dma::Mem2MemEngine;
 use log::{info, warn};
@@ -28,7 +28,7 @@ use rusty_bsp::{
     backlight::Backlight,
     panel::{self, Panel},
 };
-use rusty_bundle::Quota;
+use rusty_bundle::{Launch, Quota};
 use rusty_gfx::{Blits, Lane, MAX_COPY, Room};
 use rusty_hal::{Display, SCREEN_H, SCREEN_W, TouchState};
 use rusty_loader::{self as loader, Elf};
@@ -102,6 +102,10 @@ pub struct Stage<'a> {
     /// La luce scelta dall'utente.
     pub brightness: u8,
     pub english: bool,
+    /// Come si chiama l'app che apre il file con questo nome.
+    pub opener: &'a dyn Fn(&str) -> Option<&'static str>,
+    /// Dove l'app scrive a chi passa la mano.
+    pub baton: Baton<'a>,
 }
 
 /// Chi risponde alle chiamate di un filo.
@@ -213,6 +217,42 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
         Ok(0)
     }
 
+    fn opener(&self, at: u32, len: u32, to: u32, room: u32) -> Result<u32, Error> {
+        let front = self.front.as_ref().ok_or(Error::Busy)?;
+        if len as usize > file::PATH {
+            return Err(Error::Value);
+        }
+        if !self.memory.holds(to, room, true) {
+            return Err(Error::Pointer);
+        }
+        let (path, n) = self.read::<{ file::PATH }>(at, len)?;
+        let name = core::str::from_utf8(&path[..n]).ok().and_then(front.stage.opener).ok_or(Error::NotFound)?;
+        // Se non ci sta, la si taglia tra due lettere.
+        let n = name.floor_char_boundary(room as usize);
+        // SAFETY: memoria dell'app, controllata qui sopra.
+        unsafe { name.as_ptr().copy_to_nonoverlapping(to as *mut u8, n) };
+        Ok(n as u32)
+    }
+
+    /// L'app passa la mano: da qui può solo finire.
+    #[inline(never)]
+    fn hand(&mut self, [path, long, state, size, ..]: [u32; 6]) -> Result<(), Error> {
+        if !self.front.as_ref().ok_or(Error::Busy)?.card {
+            return Err(Error::Denied);
+        }
+        if long as usize > file::PATH || size as usize > abi::STATE {
+            return Err(Error::Value);
+        }
+        let (path, n) = self.read::<{ file::PATH }>(path, long)?;
+        let path = &path[..n];
+        let (state, n) = self.read::<{ abi::STATE }>(state, size)?;
+        if core::str::from_utf8(path).ok().and_then(self.front.as_ref().ok_or(Error::Busy)?.stage.opener).is_none() {
+            return Err(Error::NotFound);
+        }
+        let front = self.front.as_mut().ok_or(Error::Busy)?;
+        if front.stage.baton.pass(path, &state[..n]) { Ok(()) } else { Err(Error::Name) }
+    }
+
     fn file(&mut self, at: u32, len: u32) -> Result<u32, Error> {
         if !self.front.as_ref().ok_or(Error::Busy)?.card {
             return Err(Error::Denied);
@@ -255,7 +295,7 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
         Ok(0)
     }
 
-    fn answer(&mut self, number: u32, [a, b, c, ..]: [u32; 6]) -> Result<(u32, u32), Error> {
+    fn answer(&mut self, number: u32, [a, b, c, d, ..]: [u32; 6]) -> Result<(u32, u32), Error> {
         let one = |r: Result<u32, Error>| r.map(|a| (a, 0));
         match number {
             call::LOG => one(self.log(a, b)),
@@ -302,6 +342,7 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
             }
             call::FILE => one(self.file(a, b)),
             call::FILED => one(self.filed(a, b)),
+            call::OPENER => one(self.opener(a, b, c, d)),
             call::SHOW => one(self.front.as_mut().ok_or(Error::Busy)?.show()),
             _ => Err(Error::Unknown),
         }
@@ -312,6 +353,12 @@ impl<E: Mem2MemEngine> System for Door<'_, '_, E> {
     fn call(&mut self, number: u32, args: [u32; 6]) -> Reply {
         if number == call::EXIT {
             return Reply::Exit(args[0]);
+        }
+        if number == call::HAND {
+            return match self.hand(args) {
+                Ok(()) => Reply::Exit(0),
+                Err(e) => Reply::Back(e.code(), 0),
+            };
         }
         match self.answer(number, args) {
             Ok((a, b)) => Reply::Back(a, b),
@@ -377,6 +424,10 @@ pub enum End {
     Badly,
 }
 
+/// Di chi è un pezzo di memoria.
+const APP: rusty_mem::Owner = 1;
+const FILE: rusty_mem::Owner = 2;
+
 /// Dove stanno le app.
 pub struct Hall {
     psram: Regions<4, 4096>,
@@ -397,14 +448,42 @@ impl Hall {
     }
 
     /// Apre il programma `file` e torna quando l'app è finita, comunque sia finita. `name` serve al registro.
-    pub fn open<E: Mem2MemEngine>(&mut self, name: &str, file: &[u8], quota: Quota, stage: Stage, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
-        const APP: rusty_mem::Owner = 1;
-        let end = self.host(APP, name, file, quota, stage, lane, helper);
+    pub fn open<E: Mem2MemEngine>(&mut self, name: &str, file: &[u8], quota: Quota, stage: Stage, note: &Note, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
+        let end = self.host(APP, name, file, quota, stage, note, lane, helper);
         self.psram.release(APP);
         end
     }
 
-    fn host<E: Mem2MemEngine>(&mut self, owner: rusty_mem::Owner, name: &str, file: &[u8], quota: Quota, stage: Stage, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
+    /// Come [`Hall::open`], col programma nella cartella dell'app sulla microSD.
+    pub fn open_card<E: Mem2MemEngine>(&mut self, launch: &Launch, stage: Stage, note: &Note, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
+        let t = rt::now();
+        let mut path = heapless::String::<{ file::PATH }>::new();
+        for part in [launch.place, "/", launch.file] {
+            path.push_str(part).map_err(|_| Trouble::File)?;
+        }
+        let psram = &mut self.psram;
+        let read = files::load(&path, |size| {
+            let room = psram.take(FILE, size.max(1), 128).ok()?;
+            // SAFETY: la regione è presa adesso da memoria data a `Hall` per sempre, e si lascia qui sotto, quando non la usa
+            // più nessuno.
+            Some(unsafe { core::slice::from_raw_parts_mut(room.start as *mut u8, room.len) })
+        });
+        let end = match read {
+            Ok((file, size)) => {
+                info!("{}: {} KB letti in {} us", launch.id, size / 1024, rt::now() - t);
+                self.open(launch.id, &file[..size], launch.quota, stage, note, lane, helper)
+            }
+            Err(e) => {
+                log::error!("{}: il programma non si legge, {e:?}", launch.id);
+                Err(Trouble::File)
+            }
+        };
+        self.psram.release(FILE);
+        end
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn host<E: Mem2MemEngine>(&mut self, owner: rusty_mem::Owner, name: &str, file: &[u8], quota: Quota, stage: Stage, note: &Note, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
         let begin = rt::now();
         let bad = |e: loader::Error| {
             log::error!("{name}: il programma non va, {e:?}");
@@ -443,7 +522,19 @@ impl Hall {
         let fast_end = (self.fast.start + self.fast.len) as usize;
         let back = stage.panel.back_index();
         let frames = stage.panel.frames();
-        let after = (heap.as_ptr() as usize).next_multiple_of(64) + size_of::<Start>().next_multiple_of(64);
+        // In cima alla memoria libera: `Start`, e ciò che l'app deve trovare.
+        let card = (heap.as_ptr() as usize).next_multiple_of(64);
+        let (document, state) = (note.path().as_bytes(), note.state());
+        let texts = card + size_of::<Start>();
+        let after = (texts + document.len() + state.len()).next_multiple_of(64);
+        if after >= room.end() {
+            return Err(Trouble::Memory);
+        }
+        // SAFETY: memoria dell'app, che non è ancora partita; ci stanno, per il controllo qui sopra.
+        unsafe {
+            document.as_ptr().copy_to_nonoverlapping(texts as *mut u8, document.len());
+            state.as_ptr().copy_to_nonoverlapping((texts + document.len()) as *mut u8, state.len());
+        }
         let start = Start {
             version: abi::VERSION,
             heap: Span { start: after as u32, len: (room.end() - after) as u32 },
@@ -454,9 +545,10 @@ impl Hall {
             height: SCREEN_H as u32,
             back: back as u32,
             lang: stage.english as u32,
+            document: Span { start: texts as u32, len: document.len() as u32 },
+            state: Span { start: (texts + document.len()) as u32, len: state.len() as u32 },
         };
         const { assert!(FRAMES == panel::BUFFERS && abi::ROOM == size_of::<Room>()) };
-        let card = after - size_of::<Start>().next_multiple_of(64);
         // SAFETY: in cima alla memoria libera dell'app, allineato a 64.
         unsafe { (card as *mut Start).write(start) };
 

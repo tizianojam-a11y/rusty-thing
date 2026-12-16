@@ -10,6 +10,10 @@ Copia del pacchetto di crates.io, cambiata **solo** in `src/sdmmc/mod.rs` (più 
 2. **Un tratto riempito in ritardo non è un errore**: il DMA si ferma e riparte, come in ESP-IDF.
 3. **La maschera delle interruzioni cambia sotto un solo blocco.** Con i due slot usati da due core, una modifica poteva cancellare l'altra.
 
+4. **Prima di una lettura si buttano le righe di cache del buffer.** Il ramo per i buffer allineati lo faceva solo dopo: una riga appena
+   scritta dal processore poteva uscire dalla cache durante il trasferimento, sopra i dati del DMA. Visto sulla scheda il 2026-12-16:
+   zeri al posto di 5-7 righe da 128 byte su 8 MB, e rileggendo era tutto giusto.
+
 Al 2026-12-15 il ramo `main` di esp-hal ha ancora questi difetti. Quando una versione pubblicata li corregge: si toglie questa cartella e
 la sezione `[patch.crates-io]` di `fw/system/Cargo.toml`.
 

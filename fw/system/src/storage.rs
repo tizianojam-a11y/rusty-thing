@@ -1,6 +1,6 @@
 //! Il task della microSD: riconosce la scheda, racconta che cosa c'è, e la formatta quando l'utente l'ha confermato.
 
-use crate::files;
+use crate::{catalog::Halves, files};
 use core::{cell::Cell, sync::atomic::{AtomicBool, AtomicU32, Ordering}};
 use critical_section::Mutex;
 use log::{info, warn};
@@ -21,19 +21,23 @@ pub static PAUSED: AtomicBool = AtomicBool::new(false);
 /// Ogni quanto si controlla se la scheda c'è ancora, o se ne è arrivata una. Solo a pagina aperta: il
 /// connettore non ha un contatto che lo dica, e chiedere costa.
 const CHECK: u64 = 1_000_000;
+/// Lo stesso con la schermata iniziale davanti, dove compaiono le app appena copiate.
+const GLANCE: u64 = 2_000_000;
 
 /// Che cosa vuole chi sta davanti allo schermo.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Wish {
     /// La pagina della memoria è aperta.
     watched: bool,
+    /// Si vede la schermata iniziale, o una pagina del sistema.
+    home: bool,
     /// Ha chiesto di togliere la scheda.
     out: bool,
     /// Ha confermato di cancellare tutto. Vale una volta, per la scheda che ha visto.
     erase: bool,
 }
 
-static WISH: Mutex<Cell<Wish>> = Mutex::new(Cell::new(Wish { watched: false, out: false, erase: false }));
+static WISH: Mutex<Cell<Wish>> = Mutex::new(Cell::new(Wish { watched: false, home: false, out: false, erase: false }));
 static TASK: Mutex<Cell<Option<rt::Task>>> = Mutex::new(Cell::new(None));
 static STATE: Mutex<Cell<State>> = Mutex::new(Cell::new(State::Looking));
 static REVISION: AtomicU32 = AtomicU32::new(0);
@@ -51,9 +55,9 @@ fn wish(change: impl FnOnce(&mut Wish)) {
     }
 }
 
-/// Si può chiamare a ogni quadro dello schermo.
-pub fn watch(on: bool) {
-    wish(|w| w.watched = on);
+/// Chi guarda che cosa c'è sulla scheda: la pagina della memoria, la schermata iniziale. Si può chiamare a ogni quadro.
+pub fn watch(page: bool, home: bool) {
+    wish(|w| (w.watched, w.home) = (page, home));
 }
 
 pub fn obey(action: Action) {
@@ -90,11 +94,11 @@ static DESK: ConstStaticCell<Desk> = ConstStaticCell::new(Desk::new());
 /// I file che l'app in primo piano ha aperto.
 static SHELF: ConstStaticCell<Shelf> = ConstStaticCell::new(Shelf::new());
 
-pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8]) -> ! {
+pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8], mut halves: Halves) -> ! {
     let desk = DESK.take();
     critical_section::with(|cs| TASK.borrow(cs).set(Some(rt::Task::current())));
     if cfg!(feature = "sd-test") {
-        measure(&mut card, screen, space, desk);
+        measure(&mut card, space);
     }
     if cfg!(feature = "sd-format-test") {
         match renewed(&mut card, space, desk) {
@@ -103,14 +107,14 @@ pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8]) -> ! {
         }
     }
     // Una volta all'avvio, perché la scheda sia già pronta per chi la usa.
-    let mut inside = look(&mut card, screen, space, desk);
+    let mut inside = look(&mut card, screen, space, desk, &mut halves, true);
     let shelf = SHELF.take();
     // Cresce a ogni scheda riconosciuta per un'app: così chi la usa si accorge che è un'altra.
     let mut id = 1;
     loop {
         if let Some(mut app) = files::Session::open(screen) {
             wish(|w| w.out = false);
-            let known = inside && matches!(state(), State::In(_));
+            let known = inside && matches!(state(), State::In(_) | State::Looking);
             if attend(&mut card, known, &mut id, desk, shelf, space, &mut app) {
                 // I conti di prima non valgono più: si rifanno quando qualcuno apre la pagina.
                 inside = false;
@@ -118,33 +122,38 @@ pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8]) -> ! {
             }
             continue;
         }
-        let Wish { watched, out, erase } = wanted();
+        let Wish { watched, home, out, erase } = wanted();
         if erase {
             wish(|w| w.erase = false);
             // Se nel frattempo l'hanno cambiata, quella nuova non risponde: non è lei che si voleva cancellare.
             if inside && matches!(state(), State::In(_)) && card.is_there() {
-                inside = wipe(&mut card, screen, space, desk);
+                halves.clear(screen);
+                inside = !wipe(&mut card, screen, space) || look(&mut card, screen, space, desk, &mut halves, true);
             }
             continue;
         }
         if out && inside && matches!(state(), State::In(_)) {
             // Non c'è niente da chiudere: i volumi si aprono e si richiudono ogni volta. Da qui nessuno la usa più.
             tell(State::Out, screen);
+            halves.clear(screen);
         }
-        if !watched {
+        if !watched && !home {
             rt::park();
             continue;
         }
         if inside && !card.is_there() {
             info!("microSD: non c'è più");
             inside = false;
+            halves.clear(screen);
             // Tolta: ciò che si era chiesto è fatto, e la prossima che entra si usa.
             wish(|w| w.out = false);
         }
         if !inside || !wanted().out && matches!(state(), State::Out | State::Unfinished) {
-            inside = look(&mut card, screen, space, desk);
+            inside = look(&mut card, screen, space, desk, &mut halves, watched);
+        } else if watched && matches!(state(), State::Looking) {
+            tell(survey(&mut card, space, desk).map_or(State::Faulty, State::In), screen);
         }
-        rt::park_until(rt::now() + CHECK);
+        rt::park_until(rt::now() + if watched { CHECK } else { GLANCE });
     }
 }
 
@@ -177,8 +186,9 @@ fn attend(card: &mut Sd, known: bool, id: &mut u32, desk: &mut Desk, shelf: &mut
     }
 }
 
-/// Riconosce la scheda e racconta che cosa c'è. `true` se c'è una scheda che risponde.
-fn look(card: &mut Sd, screen: rt::Task, space: &mut [u8], desk: &mut Desk) -> bool {
+/// Riconosce la scheda e cerca le app che contiene; se `count`, ne misura anche i volumi, che è lungo. `true` se c'è una
+/// scheda che risponde.
+fn look(card: &mut Sd, screen: rt::Task, space: &mut [u8], desk: &mut Desk, halves: &mut Halves, count: bool) -> bool {
     let t = rt::now();
     if let Err(e) = card.open() {
         // Nessuno risponde al primo comando: lo slot è vuoto. Un altro errore viene da una scheda.
@@ -190,27 +200,28 @@ fn look(card: &mut Sd, screen: rt::Task, space: &mut [u8], desk: &mut Desk) -> b
         return false;
     }
     info!("microSD: {} MB a {} MHz, riconosciuta in {} us", card.blocks() >> 11, card.hz() / 1_000_000, rt::now() - t);
-    tell(survey(card, space, desk).map_or(State::Faulty, State::In), screen);
+    halves.look(card, desk, screen);
+    tell(if count { survey(card, space, desk).map_or(State::Faulty, State::In) } else { State::Looking }, screen);
     true
 }
 
 /// Cancella tutta la scheda e la rifà vuota, in exFAT. `true` se la scheda c'è ancora.
 #[inline(never)]
-fn wipe(card: &mut Sd, screen: rt::Task, space: &mut [u8], desk: &mut Desk) -> bool {
+fn wipe(card: &mut Sd, screen: rt::Task, space: &mut [u8]) -> bool {
     tell(State::Formatting, screen);
     let t = rt::now();
     let done = renew(card, Blank { label: "RUSTY", serial: t as u32, cluster: 0 }, space);
     match done {
         Ok(_) => {
             info!("microSD: formattata in {} ms", (rt::now() - t) / 1000);
-            look(card, screen, space, desk)
+            true
         }
         Err(e) => {
             warn!("microSD: formattazione fermata, {e:?}");
             // Finché non lo si chiede non si riprova da soli: l'utente deve vedere com'è andata.
             wish(|w| w.out = true);
             tell(State::Unfinished, screen);
-            true
+            false
         }
     }
 }
@@ -347,9 +358,9 @@ fn renewed(card: &mut Sd, space: &mut [u8], desk: &mut Desk) -> Result<(), Fault
 }
 
 /// Legge i primi 16 MB a pezzi di varie misure, e controlla che tornino sempre uguali.
-fn measure(card: &mut Sd, screen: rt::Task, space: &mut [u8], desk: &mut Desk) -> ! {
+fn measure(card: &mut Sd, space: &mut [u8]) -> ! {
     rt::sleep(3_000_000);
-    while !look(card, screen, space, desk) {
+    while card.open().is_err() {
         rt::sleep(1_000_000);
     }
     let sum = |data: &[u8]| data.as_chunks::<4>().0.iter().fold(0u32, |s, w| s.rotate_left(5) ^ u32::from_le_bytes(*w));

@@ -62,6 +62,30 @@ pub struct Manifest<'a> {
     pub version: &'a str,
     pub main: Main<'a>,
     pub quota: Quota,
+    pub opens: Opens<'a>,
+}
+
+/// `opens = pdf epub`: i tipi di file che l'app sa aprire, come finiscono i loro nomi.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Opens<'a>(pub &'a str);
+
+impl Opens<'_> {
+    /// Apre il file con questo nome. Maiuscole e minuscole sono la stessa cosa.
+    pub fn file(&self, name: &str) -> bool {
+        let kind = name.rsplit('/').next().and_then(|n| n.rsplit_once('.')).map_or("", |(_, kind)| kind);
+        !kind.is_empty() && self.0.split_ascii_whitespace().any(|k| k.eq_ignore_ascii_case(kind))
+    }
+}
+
+/// Ciò che serve per far partire un'app.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Launch<'a> {
+    pub id: &'a str,
+    pub quota: Quota,
+    /// La sua cartella sulla microSD, da `1/App`; vuota se il programma è nel sistema.
+    pub place: &'a str,
+    /// Il programma, nella cartella.
+    pub file: &'a str,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -91,6 +115,7 @@ struct Fields<'a> {
     stack: Option<&'a str>,
     memory: Option<&'a str>,
     card: Option<&'a str>,
+    opens: Option<&'a str>,
 }
 
 /// Un numero di KB, o `usual` se la chiave non c'è.
@@ -117,6 +142,7 @@ impl<'a> Fields<'a> {
                 "stack" => f.stack = value,
                 "memory" => f.memory = value,
                 "card" => f.card = value,
+                "opens" => f.opens = value,
                 "needs" => f.needs = value,
                 "needs.en" => f.needs_en = value,
                 _ => {}
@@ -136,6 +162,7 @@ impl<'a> Manifest<'a> {
             name_en: f.name_en,
             version: f.version.ok_or(Error::Missing("version"))?,
             main,
+            opens: Opens(f.opens.unwrap_or_default()),
             quota: Quota {
                 stack: kilobytes("stack", f.stack, Quota::USUAL.stack)?,
                 memory: kilobytes("memory", f.memory, Quota::USUAL.memory)?,
@@ -204,6 +231,23 @@ pub struct Package<'a> {
     pub manifest: &'a str,
     pub icon: &'a [u8; ICON_BYTES],
     pub files: &'a [File<'a>],
+    /// Dove sta sulla microSD, da `1/App`; vuoto se fa parte del sistema.
+    pub place: &'a str,
+    /// Perché non può partire, se non può.
+    pub flaw: Option<Flaw>,
+}
+
+/// Che cosa non va in una cartella copiata sulla microSD.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Flaw {
+    /// Manca `app.toml`.
+    NoCard,
+    /// `app.toml` non si legge.
+    Card,
+    /// Il programma di cui parla la scheda non c'è.
+    NoProgram,
+    /// Un'altra app ha lo stesso `id`.
+    Twin,
 }
 
 impl Package<'_> {
@@ -241,7 +285,7 @@ mod tests {
     #[test]
     fn a_manifest_is_read_whole() {
         let m = Manifest::parse(GOOD).unwrap();
-        assert_eq!(m, Manifest { id: "it.prova", name: "Orologio", name_en: Some("Clock"), version: "1.2.0", main: Main::File("bin/orologio"), quota: Quota::USUAL });
+        assert_eq!(m, Manifest { id: "it.prova", name: "Orologio", name_en: Some("Clock"), version: "1.2.0", main: Main::File("bin/orologio"), quota: Quota::USUAL, opens: Opens("") });
         assert_eq!(Manifest::parse("id=a\nname=b\nversion=1\nmain=system:wifi").unwrap().main, Main::System("wifi"));
     }
 
@@ -260,6 +304,18 @@ mod tests {
         let card = |more: &str| Manifest::parse(&["id = a\nname = b\nversion = 1\nmain = x\n", more].concat()).map(|m| m.quota.card);
         assert_eq!((card(""), card("card = no"), card("card = yes")), (Ok(false), Ok(false), Ok(true)));
         assert_eq!(card("card = forse"), Err(Error::Choice("card")));
+    }
+
+    #[test]
+    fn an_app_says_which_files_it_opens() {
+        let m = Manifest::parse("id = a\nname = b\nversion = 1\nmain = x\nopens = pdf  epub").unwrap();
+        for good in ["1/Libri/a.PDF", "b.epub", "c.tar.pdf", ".pdf"] {
+            assert!(m.opens.file(good), "{good}");
+        }
+        for bad in ["pdf", "a.pdfx", "a.", "1/x.pdf/a", "", "a.pdf epub"] {
+            assert!(!m.opens.file(bad), "{bad}");
+        }
+        assert!(!Opens("").file("a."));
     }
 
     #[test]

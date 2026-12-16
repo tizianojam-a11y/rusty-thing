@@ -11,9 +11,11 @@
 
 mod app;
 mod camera;
+mod catalog;
 mod files;
 mod memory;
 mod storage;
+mod trip;
 
 use core::{cell::Cell, mem::MaybeUninit};
 use critical_section::Mutex;
@@ -29,6 +31,7 @@ use esp_hal::{
     time::Duration,
 };
 use log::info;
+use rusty_bundle::Launch;
 use rusty_bsp::{
     backlight::Backlight,
     camera as eye,
@@ -249,6 +252,53 @@ fn robot(screen: Task) -> ! {
     }
 }
 
+/// Ciò che serve per ospitare le app, una dopo l'altra.
+struct Hosts<'a, E: esp_hal::dma::Mem2MemEngine> {
+    hall: &'a mut app::Hall,
+    trip: &'a mut trip::Trip,
+    panel: &'a mut panel::Panel,
+    light: &'a mut Backlight,
+    idle: &'a mut Idle,
+    lane: &'a mut Lane<E>,
+    helper: Task,
+}
+
+impl<E: esp_hal::dma::Mem2MemEngine> Hosts<'_, E> {
+    /// Apre un'app, e quelle a cui passa la mano, finché non si torna alla schermata iniziale. Dice l'ultima che si è vista, e
+    /// se si è chiusa per un errore.
+    fn travel(&mut self, first: Launch<'static>, programs: &[(&str, &[u8])], screen: &HomeScreen) -> (&'static str, bool) {
+        self.trip.start(first);
+        loop {
+            let (brightness, english) = (screen.settings.brightness(), screen.settings.lang() == Lang::En);
+            let (launch, note, baton) = self.trip.now();
+            let opener = |path: &str| screen.opener(path).map(|o| o.1);
+            let stage = app::Stage { panel: &mut *self.panel, light: &mut *self.light, idle: &mut *self.idle, brightness, english, opener: &opener, baton };
+            let end = match programs.iter().find(|p| launch.place.is_empty() && p.0 == launch.id) {
+                Some((_, file)) => self.hall.open(launch.id, file, launch.quota, stage, note, self.lane, self.helper),
+                None => self.hall.open_card(&launch, stage, note, self.lane, self.helper),
+            };
+            match end {
+                Ok(app::End::Well) if self.trip.next(|path| screen.opener(path).map(|o| o.0)) => {}
+                // Chi chiude con due dita vuole la schermata iniziale, da qualunque app.
+                end => return (launch.id, !matches!(end, Ok(app::End::Well | app::End::Closed))),
+            }
+        }
+    }
+}
+
+/// Aspetta che l'app della prova compaia tra quelle installate, o sparisca.
+#[cfg(feature = "app-test")]
+fn until(screen: &mut HomeScreen, there: bool) {
+    let t = rt::now();
+    storage::watch(false, true);
+    while screen.opener("a.prova").is_some() != there && rt::now() < t + 10_000_000 {
+        rt::park_until(rt::now() + 10_000);
+        catalog::take(screen);
+    }
+    storage::watch(false, false);
+    info!("prova: app installata {} dopo {} ms", screen.opener("a.prova").is_some(), (rt::now() - t) / 1000);
+}
+
 /// Un dito finto apre un'app dalla schermata iniziale, la lascia andare e la chiude con due dita agli angoli; due volte.
 /// Poi apre Sfoglia, entra nella prima voce e scorre. Non tiene mai premuto: sui file della scheda non si può fare niente.
 #[cfg(feature = "app-test")]
@@ -265,7 +315,7 @@ fn robot(screen: Task) -> ! {
         rt::sleep(10_000);
     };
     // Prima le prove che partono da sole, in `main`.
-    rt::sleep(72_000_000);
+    rt::sleep(80_000_000);
     for turn in 0..2 {
         let mut tap = |x, y| {
             (0..5).for_each(|_| put(&[(x, y)]));
@@ -492,7 +542,7 @@ fn obey(action: settings::Action) {
         settings::Action::ForgetGamepad => return send(Some(Command::ForgetGamepad)),
         settings::Action::SearchBluetooth(on) => return send(Some(Command::SearchBluetooth(on))),
         // La schermata iniziale se la tiene per sé.
-        settings::Action::Close | settings::Action::Launch { .. } => return,
+        settings::Action::Close | settings::Action::Launch(_) => return,
         settings::Action::Wifi(action) => action,
     };
     send(match action {
@@ -612,6 +662,9 @@ fn main() -> ! {
     service::notify(Task::current());
     let storage = STORAGE.take();
     let space = psram.split_off_mut(..storage::SPACE).expect("PSRAM finita");
+    let halves = psram.split_off_mut(..2 * catalog::HALF).and_then(|m| m.try_into().ok()).expect("PSRAM finita");
+    let halves = catalog::Halves::new(halves);
+    let trip = trip::Trip::new(psram.split_off_mut(..16 * 1024).expect("PSRAM finita"));
     let screen = Task::current();
     // Il driver del controller si crea dentro il task: le sue interruzioni sono del core che lo usa.
     // Dopo troppi errori di fila si parte senza radio, microSD e camera: almeno lo schermo risponde.
@@ -641,7 +694,7 @@ fn main() -> ! {
                 .with_data3(p.GPIO17)
                 .into_async();
             let card = Sd::new(card, rusty_net::turns::give_way);
-            rt::spawn("archivio", PRIO_STORE, Cpu::AppCpu, STORE.take(), move || storage::run(card, screen, space));
+            rt::spawn("archivio", PRIO_STORE, Cpu::AppCpu, STORE.take(), move || storage::run(card, screen, space, halves));
             service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage, memory::remember, memory::remember_gamepad)
         });
     }
@@ -761,6 +814,8 @@ fn main() -> ! {
         // A ogni quadro del pannello, o al prossimo fotogramma se è più lontano.
         rt::park_until(splash.next().max(rt::now() + 1_000));
     }
+    #[cfg(feature = "app-test")]
+    let guest = psram.split_off_mut(..512 * 1024).expect("PSRAM finita");
     // L'apertura è finita: tutta la PSRAM che avanza è delle app.
     let mut hall = app::Hall::new(psram, fast, rooms);
     let mut idle = Idle::new(None, rt::now());
@@ -771,10 +826,26 @@ fn main() -> ! {
                 ($name, include_bytes!(concat!(env!("APPS"), "/", $name)).as_slice())
             };
         }
-        let mut open = |(name, file): (&str, &[u8]), card: bool, memory: u32| {
+        // Un'app installata copiandone la cartella: la si trova, apre un file per conto di un'altra, e si torna indietro.
+        {
+            let program = include_bytes!(concat!(env!("APPS"), "/guest")).as_slice();
+            let relay = [program!("relay")];
+            let launch = Launch { id: relay[0].0, quota: rusty_bundle::Quota { stack: 24, memory: 4 << 10, card: true }, place: "", file: "" };
+            let mut hosts = Hosts { hall: &mut hall, trip: &mut *trip, panel: &mut panel, light: &mut light, idle: &mut idle, lane: &mut lane, helper };
+            info!("prova: prepara, {:?}", hosts.travel(launch, &relay, screen));
+            // Grande come un'app vera, per misurare quanto ci mette ad aprirsi.
+            let wrote = files::store("1/rusty-prova/App/ospite.app/bin/app", program, &mut guest[..]);
+            info!("prova: programma da {} KB scritto, {wrote:?}", guest.len() / 1024);
+            until(screen, true);
+            info!("prova: andata e ritorno, {:?}", hosts.travel(launch, &relay, screen));
+            until(screen, false);
+        }
+        let mut open = |(name, file): (&'static str, &[u8]), card: bool, memory: u32| {
             let quota = rusty_bundle::Quota { stack: 24, memory, card };
-            let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, english: false };
-            let end = hall.open(name, file, quota, stage, &mut lane, helper);
+            trip.start(rusty_bundle::Launch { id: name, quota, place: "", file: "" });
+            let (_, note, baton) = trip.now();
+            let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, english: false, opener: &|_| None, baton };
+            let end = hall.open(name, file, quota, stage, note, &mut lane, helper);
             // Il registro ha 4 KB, e li scrive chi resta indietro.
             rt::sleep(20_000);
             end
@@ -854,7 +925,7 @@ fn main() -> ! {
             // Al buio non si disegna niente: ciò che cambia resta segnato per quando si riaccende.
             light.set(0);
             camera::want(None);
-            storage::watch(false);
+            storage::watch(false, false);
             if before != Light::Off {
                 info!("schermo: spento");
             }
@@ -866,17 +937,11 @@ fn main() -> ! {
         if let Some(action) = screen.handle(&fingers, rt::now()) {
             match action {
                 settings::Action::Restart => restart = Some(rt::now() + RESTART_US),
-                settings::Action::Launch { id, quota } => {
+                settings::Action::Launch(first) => {
                     camera::want(None);
-                    storage::watch(false);
-                    let fell = match PROGRAMS.iter().find(|p| p.0 == id) {
-                        Some((_, file)) => {
-                            let (brightness, english) = (screen.settings.brightness(), screen.settings.lang() == Lang::En);
-                            let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness, english };
-                            !matches!(hall.open(id, file, quota, stage, &mut lane, helper), Ok(app::End::Well | app::End::Closed))
-                        }
-                        None => true,
-                    };
+                    storage::watch(false, false);
+                    let mut hosts = Hosts { hall: &mut hall, trip: &mut *trip, panel: &mut panel, light: &mut light, idle: &mut idle, lane: &mut lane, helper };
+                    let (id, fell) = hosts.travel(first, &PROGRAMS, screen);
                     screen.returned(id, fell, &critical_section::with(|cs| FINGERS.borrow(cs).get()).0);
                     report = Report::default();
                     continue;
@@ -892,7 +957,8 @@ fn main() -> ! {
         // L'immagine della camera non passa dal compositore: va sopra alle fasce, in ogni quadro mostrato.
         let window = screen.preview();
         camera::want(window.map(|_| screen.settings.look()));
-        storage::watch(screen.shows_storage());
+        storage::watch(screen.shows_storage(), true);
+        catalog::take(screen);
         let revision = storage::revision();
         if core::mem::replace(&mut stored, revision) != revision {
             screen.settings.set_storage(storage::state());

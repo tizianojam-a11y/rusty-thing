@@ -211,7 +211,7 @@ fn holding_shows_the_folder() {
 
 static ICON: [u8; rusty_bundle::ICON_BYTES] = [0x5A; rusty_bundle::ICON_BYTES];
 static MANY: [File; 12] = [File { path: "res/un nome di file davvero molto lungo che non ci sta.png", bytes: 1_234_567 }; 12];
-const APP: Package = Package { folder: "a.app", manifest: "id=a\nname=Un nome troppo lungo\nversion=1\nmain=bin/a", icon: &ICON, files: &MANY };
+const APP: Package = Package { folder: "a.app", manifest: "id=a\nname=Un nome troppo lungo\nversion=1\nmain=bin/a", icon: &ICON, files: &MANY, place: "", flaw: None };
 const BROKEN: Package = Package { manifest: "id=a", ..APP };
 static APPS: [Package; 20] = [APP; 20];
 static ODD: [Item; 4] = [

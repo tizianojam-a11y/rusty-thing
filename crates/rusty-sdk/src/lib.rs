@@ -73,6 +73,10 @@ pub struct App {
     pub fast: &'static mut [u8],
     /// L'utente ha scelto l'inglese.
     pub english: bool,
+    /// Il file da aprire, se la si è aperta per quello: un percorso come quelli di [`files`].
+    pub document: Option<&'static str>,
+    /// Ciò che aveva lasciato con [`files::hand`], se riparte dopo; altrimenti vuoto.
+    pub state: &'static [u8],
 }
 
 /// Prepara l'app e la esegue.
@@ -103,6 +107,8 @@ pub unsafe fn enter(start: *const Start, main: fn(App)) -> ! {
             ),
             fast: core::slice::from_raw_parts_mut(sys::pointer(start.fast.start), start.fast.len as usize),
             english: start.lang == 1,
+            document: core::str::from_utf8(core::slice::from_raw_parts(sys::pointer(start.document.start), start.document.len as usize)).ok().filter(|d| !d.is_empty()),
+            state: core::slice::from_raw_parts(sys::pointer(start.state.start), start.state.len as usize),
         }
     };
     main(app);

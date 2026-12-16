@@ -1,0 +1,10 @@
+[package]
+name = "rusty-catalog"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Rusty-thing: le app installate sulla microSD, lette dalla cartella App. no_std, la memoria la dà chi chiama."
+
+[dependencies]
+rusty-bundle = { path = "../rusty-bundle" }
+rusty-fs = { path = "../rusty-fs" }

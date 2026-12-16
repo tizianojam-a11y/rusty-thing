@@ -37,7 +37,7 @@ pub async fn write(path: &str, size: usize) -> Result<(), Error> {
 
 /// Toglie la cartella delle prove, se c'è.
 pub async fn clean() -> Result<(), Error> {
-    for folder in ["/a/b", "/a", "/b", ""] {
+    for folder in ["/App/ospite.app/bin", "/App/ospite.app", "/App", "/a/b", "/a", "/b", ""] {
         let folder = format!("{FOLDER}{folder}");
         match files::list(&folder).await {
             Err(Error::NotFound) => continue,

@@ -38,6 +38,8 @@ async fn work() -> Result<(), Error> {
     let file = files::open(&big).await?;
     let (mut room, mut spent, mut wrong) = (Buffer::new(Buffer::MOST), 0, 0);
     for at in (0..BIG << 20).step_by(Buffer::MOST) {
+        // Appena scritto dal processore: se la cache non si svuota prima, rovina ciò che arriva.
+        room.fill(0xA5);
         let t = now();
         let (back, n) = file.read(at as u64, room).await?;
         spent += now() - t;

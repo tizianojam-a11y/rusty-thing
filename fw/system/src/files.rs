@@ -111,6 +111,75 @@ pub fn answer() -> Option<Answer> {
     Some(answer)
 }
 
+/// Una richiesta del sistema, aspettando la risposta.
+///
+/// # Safety
+/// Come [`begin`].
+unsafe fn ask(ask: &Request, fill: bool) -> Result<Answer, Error> {
+    // SAFETY: lo promette chi chiama.
+    unsafe { begin(ask, fill) }?;
+    loop {
+        if let Some(a) = answer() {
+            return Error::check(a.error).map(|_| a);
+        }
+        rt::park_until(rt::now() + 100_000);
+    }
+}
+
+/// Legge un file intero, quando nessuna app usa i file. `room` dà la memoria: almeno i byte che le si chiedono, con inizio e
+/// lunghezza multipli di 64. Torna quanto è lungo il file.
+pub fn load(path: &str, room: impl FnOnce(usize) -> Option<&'static mut [u8]>) -> Result<(&'static [u8], usize), Error> {
+    if path.len() > file::PATH {
+        return Err(Error::Name);
+    }
+    open();
+    let read = || {
+        let span = |at: *const u8, len: usize| rusty_abi::Span { start: at as u32, len: len as u32 };
+        // SAFETY: il percorso si copia subito, e non c'è altra memoria.
+        let it = unsafe { ask(&Request { op: file::OPEN, path: span(path.as_ptr(), path.len()), ..Request::default() }, false) }?;
+        let size = usize::try_from(it.size).map_err(|_| Error::Full)?;
+        let to = room(size.next_multiple_of(64)).ok_or(Error::Full)?;
+        let mut at = 0;
+        while at < size {
+            let piece = &mut to[at..][..(size - at).next_multiple_of(64).min(file::MOST as usize)];
+            // SAFETY: la memoria è solo nostra, e fino alla risposta non la si tocca.
+            let got = unsafe { ask(&Request { op: file::READ, file: it.value, data: span(piece.as_ptr(), piece.len()), at: at as u64, ..Request::default() }, true) }?;
+            if got.value == 0 {
+                return Err(Error::Broken);
+            }
+            at += got.value as usize;
+        }
+        Ok((&*to, size))
+    };
+    let read = read();
+    close();
+    read
+}
+
+/// Scrive un file intero, per le prove. `room` è allineata a 64, e si scrive tutta: dopo i dati, zeri.
+#[cfg(feature = "app-test")]
+pub fn store(path: &str, data: &[u8], room: &mut [u8]) -> Result<(), Error> {
+    open();
+    room.fill(0);
+    room[..data.len()].copy_from_slice(data);
+    let size = room.len();
+    let span = |at: *const u8, len: usize| rusty_abi::Span { start: at as u32, len: len as u32 };
+    let path = span(path.as_ptr(), path.len());
+    let write = || {
+        // SAFETY: la memoria è solo nostra, e fino a ogni risposta non la si tocca.
+        unsafe {
+            let it = ask(&Request { op: file::CREATE, path, at: size as u64, ..Request::default() }, false)?.value;
+            for piece in room.chunks(file::MOST as usize) {
+                ask(&Request { op: file::WRITE, file: it, data: span(piece.as_ptr(), piece.len()), ..Request::default() }, false)?;
+            }
+            ask(&Request { op: file::COMMIT, file: it, path, ..Request::default() }, false).map(|_| ())
+        }
+    };
+    let wrote = write();
+    close();
+    wrote
+}
+
 /// Un'app che usa i file, vista dal task della microSD.
 pub struct Session {
     number: u32,

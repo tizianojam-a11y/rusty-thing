@@ -1,5 +1,0 @@
-id = rusty.sd.install
-name = Installa
-name.en = Install
-version = 0.1.0
-main = bin/install

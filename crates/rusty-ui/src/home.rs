@@ -27,7 +27,7 @@ use crate::{
     widgets::{Button, Line, SLOP, Style},
 };
 use core::fmt::Write;
-use rusty_bundle::{File, ICON_BYTES, ICON_SIDE, Item, Main, Manifest, Package, Quota, Suite, SuiteManifest};
+use rusty_bundle::{File, Flaw, ICON_BYTES, ICON_SIDE, Item, Launch, Main, Manifest, Package, Suite, SuiteManifest};
 use rusty_hal::{SCREEN_H, SCREEN_W, TouchState};
 use rusty_time::DateTime;
 
@@ -42,7 +42,7 @@ pub static SYSTEM: [Item; 6] = {
                 const CARD: &str = include_str!(concat!("../../../apps/", $suite, "/", $app, "/app.toml"));
                 static ICON: &[u8; ICON_BYTES] = include_bytes!(concat!("../../../apps/", $suite, "/", $app, "/icon.bin"));
                 static FILES: [File; 2] = own("app.toml", CARD);
-                Package { folder: $app, manifest: CARD, icon: ICON, files: &FILES }
+                Package { folder: $app, manifest: CARD, icon: ICON, files: &FILES, place: "", flaw: None }
             }),*];
             Item::Suite(Suite { folder: $suite, manifest: CARD, icon: ICON, files: &FILES, apps: APPS })
         }};
@@ -56,9 +56,12 @@ pub static SYSTEM: [Item; 6] = {
         suite!("house.suite", ["lights.app", "climate.app", "sensors.app"]),
         suite!("youtube.suite", ["search.app", "watch.app"]),
         suite!("games.suite", ["paratrooper.app", "alleycat.app"]),
-        suite!("sd.suite", ["files.app", "install.app"]),
+        suite!("sd.suite", ["files.app"]),
     ]
 };
+
+/// Il mondo dove vanno le app della microSD che non hanno una suite.
+const LOOSE_IN: &str = "rusty.sd";
 
 /// Quanti corpi può avere un'orbita.
 pub const MAX_ITEMS: usize = 12;
@@ -117,8 +120,13 @@ impl App {
 
     /// Che cosa parte, se si può.
     fn target(&self, programs: &[&str]) -> Option<Target> {
-        let id = self.manifest.id;
-        self.page().map(Target::Page).or_else(|| programs.contains(&id).then_some(Target::Program { id, quota: self.manifest.quota }))
+        self.page().map(Target::Page).or_else(|| self.program(programs).map(Target::Program))
+    }
+
+    /// Il suo programma, se c'è: quello del sistema, o quello nella sua cartella sulla microSD.
+    fn program(&self, programs: &[&str]) -> Option<Launch<'static>> {
+        let (Manifest { id, quota, main: Main::File(file), .. }, Package { place, flaw: None, .. }) = (self.manifest, *self.package) else { return None };
+        (!place.is_empty() || programs.contains(&id)).then_some(Launch { id, quota, place, file })
     }
 }
 
@@ -126,7 +134,7 @@ impl App {
 #[derive(Clone, Copy)]
 enum Target {
     Page(Page),
-    Program { id: &'static str, quota: Quota },
+    Program(Launch<'static>),
 }
 
 /// La pagina del sistema con questo nome.
@@ -200,6 +208,10 @@ pub struct HomeScreen {
     dirty: Bands,
     pointer: Pointer,
     worlds: Grid,
+    /// Quanti mondi sono del sistema: gli altri vengono dalla microSD.
+    own: usize,
+    /// Le app della microSD senza una suite.
+    loose: &'static [Package<'static>],
     /// Le app del mondo scelto, e quale è.
     apps: Grid,
     world: usize,
@@ -233,6 +245,8 @@ impl HomeScreen {
             dirty: Bands::ALL,
             pointer: Pointer::new(),
             worlds: [None; MAX_ITEMS],
+            own: 0,
+            loose: &[],
             apps: [None; MAX_ITEMS],
             world: 0,
             left: Orbit::new(Side::Left),
@@ -258,11 +272,52 @@ impl HomeScreen {
         let mut good = items.iter().filter_map(Shown::read);
         self.worlds = core::array::from_fn(|_| good.next());
         let count = self.worlds.iter().flatten().count();
+        (self.own, self.loose) = (count, &[]);
         self.left.load(count, 0);
         self.load_world(0);
         self.show(View::Space);
         self.tears.iter_mut().for_each(|t| t.follow(0, 0));
         items.len() - count
+    }
+
+    /// Le app trovate sulla microSD, al posto di quelle di prima: di quelle, quando torna, qui non c'è più traccia. Le suite
+    /// diventano mondi in fondo agli altri, le app sole stanno nel mondo SD.
+    pub fn set_card(&mut self, suites: &'static [Item<'static>], loose: &'static [Package<'static>]) {
+        self.worlds[self.own..].fill(None);
+        for (to, it) in self.worlds[self.own..].iter_mut().zip(suites.iter().filter_map(Shown::read)) {
+            *to = Some(it);
+        }
+        (self.loose, self.fell, self.opening) = (loose, None, None);
+        let count = self.worlds.iter().flatten().count();
+        // Si resta dov'era, se c'è ancora: i mondi del sistema non cambiano posto.
+        let (world, app) = if self.world < count { (self.world, self.right.focus()) } else { (0, 0) };
+        self.left.load(count, world);
+        self.load_world(world);
+        let apps = self.apps.iter().flatten().count();
+        self.right.load(apps, app.min(apps.saturating_sub(1)));
+        // Una pagina del sistema resta aperta; la cartella che si guardava può non esserci più.
+        if !matches!(self.view, View::Running(_)) {
+            self.show(View::Space);
+        }
+    }
+
+    /// Come si chiama l'app con questo `id`.
+    fn called(&self, id: &str) -> Option<&'static str> {
+        self.packages().filter_map(App::read).find(|a| a.manifest.id == id).map(|a| Shown::App(a).name(self.settings.lang()))
+    }
+
+    fn packages(&self) -> impl Iterator<Item = &'static Package<'static>> {
+        let inside = self.worlds.iter().flatten().flat_map(|w| match w {
+            Shown::Suite(s, _) => s.apps,
+            Shown::App(a) => core::slice::from_ref(a.package),
+        });
+        inside.chain(self.loose)
+    }
+
+    /// L'app che apre il file con questo nome, e come si chiama. Prima quelle del sistema.
+    pub fn opener(&self, name: &str) -> Option<(Launch<'static>, &'static str)> {
+        let lang = self.settings.lang();
+        self.packages().filter_map(App::read).filter(|a| a.manifest.opens.file(name)).find_map(|a| Some((a.program(self.programs)?, Shown::App(a).name(lang))))
     }
 
     /// Gli `id` delle app di cui il sistema ha il programma: le altre si vedono spente.
@@ -282,8 +337,9 @@ impl HomeScreen {
     fn load_world(&mut self, i: usize) {
         self.world = i;
         self.apps = [None; MAX_ITEMS];
-        if let Some(Shown::Suite(suite, _)) = self.worlds[i] {
-            let mut good = suite.apps.iter().filter_map(App::read).map(Shown::App);
+        if let Some(Shown::Suite(suite, m)) = self.worlds[i] {
+            let guests = if m.id == LOOSE_IN && i < self.own { self.loose } else { &[] };
+            let mut good = suite.apps.iter().chain(guests).filter_map(App::read).map(Shown::App);
             self.apps = core::array::from_fn(|_| good.next());
         }
         self.right.load(self.apps.iter().flatten().count(), 0);
@@ -410,7 +466,7 @@ impl HomeScreen {
         // Si entra e basta: nessun effetto, il dito vede subito la pagina.
         let (at, page) = match self.opening.take()? {
             (at, Target::Page(page)) => (at, page),
-            (_, Target::Program { id, quota }) => return Some(Action::Launch { id, quota }),
+            (_, Target::Program(launch)) => return Some(Action::Launch(launch)),
         };
         self.show(View::Running(at));
         self.settings.open(page, touch);
@@ -594,9 +650,17 @@ impl HomeScreen {
     /// A che punto è ciò che si guarda: dal vivo se funziona, altrimenti che cosa manca.
     fn paint_state(&self, p: &mut Painter, world: Option<&Shown>, app: Option<&Shown>, lang: Lang) {
         if let Some(Shown::App(app)) = app
-            && self.fell == Some(app.manifest.id)
+            && self.fell.is_some_and(|id| id == app.manifest.id || self.called(id).is_none())
         {
             return p.label(&SMALL, STATE_AT, Align::Center, Text::Fell.get(lang).chars(), Color::Error, Color::Screen);
+        }
+        // Un'altra app, aperta da quella che si guarda.
+        if let Some(name) = self.fell.and_then(|id| self.called(id)) {
+            let text = name.chars().chain(": ".chars()).chain(Text::Fell.get(lang).chars().flat_map(char::to_lowercase));
+            return p.label(&SMALL, STATE_AT, Align::Center, text, Color::Error, Color::Screen);
+        }
+        if let Some(Shown::App(App { package: Package { flaw: Some(flaw), .. }, .. })) = app {
+            return p.label(&SMALL, STATE_AT, Align::Center, tell(*flaw).get(lang).chars(), Color::Error, Color::Screen);
         }
         // Ciò che manca alla suite, se manca anche all'app.
         if !app.is_some_and(|a| a.ready(self.programs))
@@ -638,6 +702,7 @@ impl HomeScreen {
             Shown::App(a) => {
                 let ready = it.ready(self.programs);
                 let what = match a.manifest.main {
+                    _ if let Some(flaw) = a.package.flaw => tell(flaw).get(lang),
                     _ if !ready => Text::NotYet.get(lang),
                     Main::System(_) => Text::InSystem.get(lang),
                     Main::File(path) => path,
@@ -694,6 +759,16 @@ impl HomeScreen {
     }
 }
 
+/// Perché un'app copiata sulla microSD non parte.
+const fn tell(flaw: Flaw) -> Text {
+    match flaw {
+        Flaw::NoCard => Text::FlawNoCard,
+        Flaw::Card => Text::FlawCard,
+        Flaw::NoProgram => Text::FlawNoProgram,
+        Flaw::Twin => Text::FlawTwin,
+    }
+}
+
 /// Lato delle icone sui corpi, in sedicesimi di pixel: quello con cui sono disegnate, così restano nitide.
 const ICON: i32 = ICON_SIDE as i32 * 16;
 
@@ -743,14 +818,14 @@ fn paint_chip(p: &mut Painter, (x, y): (i32, i32), icon: &[u8], face: u16, ink: 
 mod tests {
     use super::*;
 
-    fn tap(home: &mut HomeScreen, (x, y): (i32, i32), now: &mut u64) -> Option<(&'static str, Quota)> {
+    fn tap(home: &mut HomeScreen, (x, y): (i32, i32), now: &mut u64) -> Option<Launch<'static>> {
         let mut down = TouchState { count: 1, ..TouchState::default() };
         down.points[0] = rusty_hal::TouchPoint { id: 0, x: x as u16, y: y as u16 };
         let mut asked = None;
         for touch in [down, down, TouchState::default(), TouchState::default()] {
             *now += 17_000;
-            if let Some(Action::Launch { id, quota }) = home.handle(&touch, *now) {
-                asked = Some((id, quota));
+            if let Some(Action::Launch(it)) = home.handle(&touch, *now) {
+                asked = Some(it);
             }
         }
         // Il tempo di finire di girare.
@@ -779,13 +854,40 @@ mod tests {
         assert!(matches!(home.view(), View::Folder(_)));
         home.show(View::Space);
         home.set_programs(&[TRY]);
-        let (id, quota) = tap(&mut home, at, &mut now).expect("non chiede di aprire");
-        assert_eq!((id, home.view()), (TRY, View::Space));
-        assert!(quota.stack >= 16);
+        let it = tap(&mut home, at, &mut now).expect("non chiede di aprire");
+        assert_eq!((it.id, it.place, home.view()), (TRY, "", View::Space));
+        assert!(it.quota.stack >= 16);
         home.returned(TRY, true, &TouchState::default());
         assert_eq!((home.fell, home.take_dirty().is_empty()), (Some(TRY), false));
         tap(&mut home, (W / 2, 300), &mut now);
         assert_eq!(home.fell, None);
+    }
+
+    #[test]
+    fn apps_on_the_card_come_and_go() {
+        static ICON: [u8; ICON_BYTES] = [0; ICON_BYTES];
+        const PDF: Package = Package { folder: "pdf.app", manifest: "id = a\nname = Lettore\nversion = 1\nmain = bin/a\nopens = pdf", icon: &ICON, files: &[], place: "1/App/pdf.app", flaw: None };
+        static LOOSE: [Package; 2] = [PDF, Package { flaw: Some(Flaw::NoProgram), manifest: "id = b\nname = Rotta\nversion = 1\nmain = bin/b\nopens = txt", ..PDF }];
+        static WORLDS: [Item; 1] = [Item::Suite(Suite { folder: "u.suite", manifest: "id = u\nname = Ufficio", icon: &ICON, files: &[], apps: &[PDF] })];
+        let mut home = HomeScreen::new(Lang::It, 80);
+        home.set_items(&SYSTEM);
+        assert!(home.opener("1/a.pdf").is_none());
+        let sd = home.worlds.iter().position(|w| w.as_ref().is_some_and(|w| w.name(Lang::It) == "SD")).unwrap();
+        home.left.load(SYSTEM.len(), sd);
+        home.load_world(sd);
+        let before = home.apps.iter().flatten().count();
+        home.set_card(&WORLDS, &LOOSE);
+        assert_eq!((home.world, home.apps.iter().flatten().count()), (sd, before + 2));
+        let (launch, name) = home.opener("1/Libri/a.PDF").unwrap();
+        assert_eq!((launch.place, launch.file, name), ("1/App/pdf.app", "bin/a", "Lettore"));
+        assert!(home.opener("1/a.txt").is_none(), "chi è rotto non apre niente");
+        // Guardando il mondo della scheda, la si toglie.
+        home.left.load(SYSTEM.len() + 1, SYSTEM.len());
+        home.load_world(SYSTEM.len());
+        home.show(View::Folder(At::World(SYSTEM.len())));
+        home.set_card(&[], &[]);
+        assert_eq!((home.world, home.view(), home.worlds.iter().flatten().count()), (0, View::Space, SYSTEM.len()));
+        assert!(home.opener("1/a.pdf").is_none());
     }
 
     #[test]
@@ -813,7 +915,7 @@ mod tests {
         }
         for lang in Lang::ALL {
             assert!(SMALL.width(Text::Fell.get(lang).chars()) <= STATE_AT.w);
-            for t in [Text::NotYet, Text::InSystem] {
+            for t in [Text::NotYet, Text::InSystem, Text::FlawNoCard, Text::FlawCard, Text::FlawNoProgram, Text::FlawTwin] {
                 assert!(SMALL.width(t.get(lang).chars()) <= CARD.w - 32, "{t:?} {lang:?}");
             }
             let longest = |names: &[&str]| names.iter().map(|n| SMALL.width(n.chars())).max().unwrap();

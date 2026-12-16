@@ -29,6 +29,8 @@ pub enum Act {
     Level(usize),
     /// Una riga dell'elenco: una cartella si apre, un file si guarda.
     Open(usize),
+    /// Aprire il file scelto con la sua app.
+    Launch,
     /// Prendere la riga scelta, per copiarla o spostarla.
     Take { moving: bool },
     /// Metterla nella cartella che si vede.
@@ -109,6 +111,8 @@ const BAR: i32 = 1008;
 /// Dove comincia il nome in una riga.
 const NAME: i32 = 56;
 const WIDE: Rect = Rect::new(CENTER.x, 440, CENTER.w, 76);
+/// Il pulsante che apre il file con la sua app, sotto il nome.
+const WITH: Rect = Rect::new(CENTER.x, 516, CENTER.w, 72);
 const LEFT: Rect = Rect::new(CENTER.x, 440, 192, 76);
 const RIGHT: Rect = Rect::new(CENTER.right() - 192, 440, 192, 76);
 const FIELD: Rect = Rect::new(24, 104, 976, 72);
@@ -141,6 +145,8 @@ pub struct Face {
     list: List,
     chosen: Option<usize>,
     preview: Option<Preview>,
+    /// «Apri con…», se c'è un'app per il file scelto.
+    with: Option<String>,
     /// Nome e dettagli della riga scelta, già a capo.
     name: Vec<String>,
     details: [String; 2],
@@ -154,6 +160,7 @@ pub struct Face {
     left: Button,
     right: Button,
     wide: Button,
+    open: Button,
     percent: Option<u32>,
     slow: bool,
     /// Il nome che si sta scrivendo, il suo tipo che resta com'è, e che cosa non va.
@@ -180,6 +187,7 @@ impl Face {
             list: List::new(LIST, ROW),
             chosen: None,
             preview: None,
+            with: None,
             name: Vec::new(),
             details: Default::default(),
             about: Default::default(),
@@ -190,6 +198,7 @@ impl Face {
             left: Button::new(LEFT),
             right: Button::new(RIGHT),
             wide: Button::new(WIDE),
+            open: Button::new(WITH),
             percent: None,
             slow: false,
             field: String::new(),
@@ -209,7 +218,7 @@ impl Face {
 
     /// Cambia ciò che si può fare: un dito già appoggiato non deve premere il pulsante nuovo.
     pub fn set_mode(&mut self, mode: Mode) {
-        for b in self.choices.iter_mut().chain([&mut self.back, &mut self.left, &mut self.right, &mut self.wide]) {
+        for b in self.choices.iter_mut().chain([&mut self.back, &mut self.left, &mut self.right, &mut self.wide, &mut self.open]) {
             b.cancel(&mut self.dirty);
         }
         if mode == Mode::Rename
@@ -293,13 +302,19 @@ impl Face {
 
     /// Sceglie una riga, o nessuna. L'anteprima arriva dopo.
     pub fn choose(&mut self, i: Option<usize>) {
-        (self.chosen, self.preview) = (i, None);
+        (self.chosen, self.preview, self.with) = (i, None, None);
         if let Some(e) = self.chosen().map(|r| r.entry.clone()) {
             self.name = wrap(&e.name, &BODY, CENTER.w, 2);
             let what = if e.folder { Word::Folder.get(self.lang).into() } else { names::size(e.size, self.lang) };
             self.details = [what, names::date(e.changed, self.lang)];
         }
         self.dirty = Bands::ALL;
+    }
+
+    /// L'app che apre il file scelto.
+    pub fn set_program(&mut self, name: Option<&str>) {
+        self.with = name.map(|n| shorten(&alloc::format!("{} {n}", Word::OpenWith.get(self.lang)), &BODY, WITH.w - 32));
+        self.dirty.mark(CENTER);
     }
 
     /// Porta in vista la riga scelta.
@@ -373,10 +388,10 @@ impl Face {
     }
 
     pub fn touch(&mut self, g: Gesture, now: u64) -> Option<Act> {
-        let d = &mut self.dirty;
         if let Mode::Work(_) = self.mode {
-            return self.wide.touch(g, d).then_some(Act::Stop);
+            return self.wide.touch(g, &mut self.dirty).then_some(Act::Stop);
         }
+        let d = &mut self.dirty;
         if self.back.touch(g, d) {
             return match self.mode {
                 Mode::Look => Some(Act::Back),
@@ -392,6 +407,10 @@ impl Face {
         }
         if let Some(i) = self.list.touch(g, now, d) {
             let folder = self.rows.get(i).is_some_and(|r| r.entry.folder);
+            // Toccare di nuovo il file che si guarda lo apre.
+            if self.chosen == Some(i) && self.with.is_some() && self.carried.is_none() && self.mode == Mode::Look {
+                return Some(Act::Launch);
+            }
             return (folder || self.carried.is_none()).then_some(Act::Open(i));
         }
         match self.mode {
@@ -420,7 +439,9 @@ impl Face {
             }
             Mode::Said(_) => self.leave(g),
             Mode::Look => {
-                let carried = self.carried.as_ref()?;
+                let Some(carried) = &self.carried else {
+                    return (self.with.is_some() && self.open.touch(g, &mut self.dirty)).then_some(Act::Launch);
+                };
                 let drop = self.left.touch(g, d);
                 if carried.fits && self.right.touch(g, d) {
                     return Some(Act::Put);
@@ -611,11 +632,20 @@ impl Face {
                 p.icon(icon, BOX, Color::Dim, Color::Panel);
             }
         }
+        let nothing = matches!(self.preview, Some(Preview::Plain)) && self.with.is_none();
+        if nothing && self.chosen().is_some_and(|r| !r.entry.folder) {
+            p.label(&SMALL, Rect::new(BOX.x, BOX.bottom() - 60, BOX.w, 32), Align::Center, Word::NoApp.get(self.lang).chars(), Color::Dim, Color::Panel);
+        }
+        // Sopra il pulsante ci stanno due righe: il nome viene prima dei dettagli.
+        let lines = if self.with.is_some() { 2 } else { 4 };
+        if let Some(with) = &self.with {
+            self.open.paint(p, with, None, Style::Primary, true, Color::Screen);
+        }
         for (i, l) in self.name.iter().enumerate() {
             p.label(&BODY, Rect::new(CENTER.x, 434 + 34 * i as i32, CENTER.w, 34), Align::Left, l.chars(), Color::Text, Color::Screen);
         }
         let y = 438 + 34 * self.name.len() as i32;
-        for (i, l) in self.details.iter().enumerate() {
+        for (i, l) in self.details.iter().take(lines - self.name.len()).enumerate() {
             p.label(&SMALL, Rect::new(CENTER.x, y + 30 * i as i32, CENTER.w, 30), Align::Left, l.chars(), Color::Dim, Color::Screen);
         }
     }
@@ -661,6 +691,7 @@ mod tests {
             [Word::Copying, Word::Moving, Word::Erasing].iter().for_each(|w| fits(*w, &TITLE, CENTER.w));
             [Word::EraseFile, Word::EraseFolder, Word::Missing, Word::Failed].iter().for_each(|w| fits(*w, &BODY, CENTER.w));
             fits(Word::Insert, &SMALL, CENTER.w);
+            fits(Word::NoApp, &SMALL, BOX.w - 2 * PAD);
         }
     }
 

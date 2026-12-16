@@ -1,5 +1,12 @@
 # Log delle sessioni
 
+## 2026-12-16 (installare le app, e aprire i file con la loro app)
+- **B3 fatto**: una cartella copiata in `App/` sulla microSD è un'app installata. Se manca qualcosa compare spenta e dice che cosa. `docs/adr/0016`.
+- **Sfoglia apre ogni file con la sua app**, se c'è: pulsante «Apri con…», o un secondo tocco sul nome. Uscendo si torna a Sfoglia, dov'era.
+- **Trovato e corretto un difetto serio di esp-hal**: leggendo dalla microSD, 5-7 righe da 128 byte su 8 MB potevano restare a zero. Vedi ADR 0016 e `vendor/README.md`.
+- Cercati sorgenti per posta e PDF: rustls e le librerie pimalaya per la posta, hayro per il PDF. Da compilare e misurare.
+- Prossimo: connessione sicura e client di posta; poi Rusty-PDF.
+
 ## 2026-12-16 (le app sono davvero chiuse? e la suite Office)
 - **Verificato sulla scheda**: nuova app di prova `jail`, un divieto per apertura. 60 risposte giuste su 60, sui due core: registri macchina, PMP, RAM e flash del kernel, PSRAM altrui, periferiche, eFuse.
 - Valutata la suite Office proposta dall'utente: `docs/suite-office.md`, tredici compiti. Si può fare; il pezzo duro è il PDF.

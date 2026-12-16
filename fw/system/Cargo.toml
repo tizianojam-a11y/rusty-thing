@@ -36,6 +36,7 @@ bluetooth-trace = ["rusty-hosted/trace"]
 [dependencies]
 rusty-abi = { path = "../../crates/rusty-abi" }
 rusty-bundle = { path = "../../crates/rusty-bundle" }
+rusty-catalog = { path = "../../crates/rusty-catalog" }
 rusty-loader = { path = "../../crates/rusty-loader" }
 rusty-mem = { path = "../../crates/rusty-mem" }
 rusty-camera = { path = "../../crates/rusty-camera" }

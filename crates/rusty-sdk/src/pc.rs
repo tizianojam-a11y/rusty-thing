@@ -36,6 +36,16 @@ pub trait Board: Send {
     fn reader(&mut self) -> Option<Reader> {
         None
     }
+    /// Il file con cui si apre l'app, e lo stato che deve ritrovare.
+    fn start(&mut self) -> (std::string::String, vec::Vec<u8>) {
+        Default::default()
+    }
+    /// Come si chiama l'app che apre questo file.
+    fn opener(&mut self, _path: &str) -> Option<std::string::String> {
+        None
+    }
+    /// L'app ha passato la mano per questo file, lasciando questo stato: finisce qui.
+    fn hand(&mut self, _path: &str, _state: &[u8]) {}
 }
 
 struct System {
@@ -64,12 +74,13 @@ struct Over(u32);
 
 /// Esegue l'app finché non finisce, e ne restituisce il codice.
 pub fn run(main: fn(crate::App), english: bool, mut board: Box<dyn Board>) -> u32 {
+    let (document, state) = board.start();
     let files = board.reader().map(|r| rusty_files::pc::Service::start(r, || unpark(0)));
     // I framebuffer e le stanze sono allineati come sulla scheda.
-    #[repr(C, align(64))]
+    #[repr(C, align(128))]
     #[derive(Clone, Copy)]
-    struct Line([u8; 64]);
-    let memory = |bytes: usize| vec![Line([0; 64]); bytes.div_ceil(64)].leak().as_mut_ptr() as usize;
+    struct Line([u8; 128]);
+    let memory = |bytes: usize| vec![Line([0; 128]); bytes.div_ceil(128)].leak().as_mut_ptr() as usize;
     let frames = memory(WIDTH * HEIGHT * 2 * FRAMES);
     assert!(
         SYSTEM
@@ -89,6 +100,8 @@ pub fn run(main: fn(crate::App), english: bool, mut board: Box<dyn Board>) -> u3
                     0,
                 ),
                 english,
+                document: Some(&*document.leak()).filter(|d| !d.is_empty()),
+                state: state.leak(),
             }
         };
         main(app);
@@ -166,6 +179,30 @@ pub unsafe fn file(op: u32, file: u32, at: u64, path: &str, to: &str, data: (*mu
 #[cfg(feature = "alloc")]
 pub fn filed() -> Option<rusty_abi::file::Answer> {
     system().files.as_ref()?.answer()
+}
+
+/// Come si chiama l'app che apre questo file, scritto in `to`.
+#[cfg(feature = "alloc")]
+pub fn opener(path: &str, to: &mut [u8]) -> Option<usize> {
+    let name = system().board.lock().unwrap().opener(path)?;
+    let n = name.floor_char_boundary(to.len());
+    to[..n].copy_from_slice(&name.as_bytes()[..n]);
+    Some(n)
+}
+
+#[cfg(feature = "alloc")]
+pub fn hand(path: &str, state: &[u8]) -> rusty_abi::Error {
+    let s = system();
+    if s.files.is_none() {
+        return rusty_abi::Error::Denied;
+    }
+    let mut board = s.board.lock().unwrap();
+    if board.opener(path).is_none() {
+        return rusty_abi::Error::NotFound;
+    }
+    board.hand(path, state);
+    drop(board);
+    exit(0)
 }
 
 pub fn show() -> u32 {
