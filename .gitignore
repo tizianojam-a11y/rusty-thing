@@ -1,5 +1,6 @@
 target/
 target-usb/
+target-save/
 factory/*.bin
 *.log
 .vscode/

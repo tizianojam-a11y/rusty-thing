@@ -639,13 +639,24 @@ fn misbehave() -> ! {
 /// luce resta bassa finché la radio non è partita, e poi sale durante l'apertura.
 const CALM: core::ops::Range<u64> = 1_500_000..2_500_000;
 
-/// Avviato dal PC prende corrente da una porta USB: con l'80% cade anche dopo, mentre il Wi-Fi cerca le reti (2,36 s).
-const MOST_LIGHT: u8 = if cfg!(feature = "usb-boot") { 35 } else { 100 };
+/// La luce più alta quando la corrente arriva da un PC: con l'80% cade anche dopo, mentre il Wi-Fi cerca le reti (2,36 s).
+const PC_LIGHT: u8 = 35;
+/// E mentre si entra in una rete: è il momento in cui la radio chiede di più.
+const JOIN_LIGHT: u8 = 12;
+
+/// La luce da dare, se quella voluta è `want`: con un alimentatore proprio quella.
+fn fed_light(want: u8, joining: bool) -> u8 {
+    match (rusty_bsp::pc::feeds_us(), joining) {
+        (false, _) => want,
+        (true, false) => want.min(PC_LIGHT),
+        (true, true) => want.min(JOIN_LIGHT),
+    }
+}
 
 /// La luce da dare `age` microsecondi dopo l'avvio, se quella voluta è `want`.
 fn calm_light(want: u8, age: u64) -> u8 {
     let risen = age.clamp(CALM.start, CALM.end) - CALM.start;
-    want.min(MOST_LIGHT).min(5 + (95 * risen / (CALM.end - CALM.start)) as u8)
+    fed_light(want, false).min(5 + (95 * risen / (CALM.end - CALM.start)) as u8)
 }
 
 #[main]
@@ -1040,7 +1051,7 @@ fn main() -> ! {
             }
         }
         // Dopo il quadro, così riaccendendosi non si vede quello vecchio.
-        let want = screen.settings.brightness().min(MOST_LIGHT);
+        let want = fed_light(screen.settings.brightness(), service::view(|v| matches!(v.phase, Phase::Joining)));
         light.set(match lit {
             Light::Dim => want.div_ceil(4),
             _ => want,

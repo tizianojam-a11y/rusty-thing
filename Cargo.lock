@@ -1870,6 +1870,10 @@ name = "rusty-abi"
 version = "0.0.1"
 
 [[package]]
+name = "rusty-boot"
+version = "0.0.1"
+
+[[package]]
 name = "rusty-bundle"
 version = "0.0.1"
 

@@ -11,6 +11,11 @@
 //! board -> PC   TAKEN, or WRONG and it stops   after each piece
 //! ```
 //!
+//! The pieces can also be in memory already: then who started this firmware leaves [`HANDED`] in
+//! `LP_STORE12`, the address of a list in `LP_STORE13`, and in `LP_STORE14` the size of PSRAM, or zero
+//! if PSRAM is still off. The list is a count, and then address, length, sum, and where the data is
+//! now, for each piece. A piece that is in its place is only checked. `fw/boot` uses both cases.
+//!
 //! The rules of `code_in_psram` apply: only inlined code, ROM functions, and `.rwtext.checked`.
 
 use core::sync::atomic::Ordering;
@@ -27,6 +32,10 @@ const GO: u32 = u32::from_le_bytes(*b"GO!1");
 const TAKEN: u32 = u32::from_le_bytes(*b"OK!1");
 const WRONG: u32 = u32::from_le_bytes(*b"BAD1");
 
+/// "Here is the list". A power-on clears these registers, and the ROM does not use them
+/// (`esp32p4/rom/rtc.h`).
+const HANDED: u32 = u32::from_le_bytes(*b"HND1");
+
 /// `cache_size_t` and `cache_line_size_t` of ESP-IDF `esp32p4/rom/cache.h`: 256 KB, 128 bytes. The
 /// linker script reserves 256 KB.
 const L2_256K: u32 = 10;
@@ -37,6 +46,9 @@ unsafe extern "C" {
     /// Where the app programs start. They are in PSRAM too, above the memory that the firmware
     /// shares out. `fw/system/apps-usb.x` sets it.
     static _usb_boot_top: u8;
+    /// Where the memory that the firmware shares out, and that DMA may use, ends. The same address
+    /// in the system; `fw/boot` uses the rest of PSRAM as a desk.
+    static _usb_boot_end: u8;
 
     fn ets_update_cpu_frequency(mhz: u32);
     fn Cache_WriteBack_All(map: u32);
@@ -60,7 +72,7 @@ core::arch::global_asm!(
 
 /// The end of the PSRAM that the firmware shares out.
 pub(crate) fn top() -> usize {
-    &raw const _usb_boot_top as usize
+    &raw const _usb_boot_end as usize
 }
 
 #[inline(always)]
@@ -217,6 +229,16 @@ fn set_voltage() {
 #[inline(always)]
 fn raise_clock() {
     let clocks = HP_SYS_CLKRST::regs();
+    let root = LP_AON_CLKRST::regs().lp_aonclkrst_hp_clk_ctrl();
+    // Who started us may have left the CPU on this PLL: 0 is the crystal. Then the PLL is powered, as
+    // `clk_ll_cpll_enable` does: bits 17, 23 and 27 are `PMU_TIE_HIGH_GLOBAL_CPLL_ICG`,
+    // `PMU_TIE_HIGH_XPD_CPLL_I2C` and `PMU_TIE_HIGH_XPD_CPLL` in `pmu_reg.h`.
+    unsafe {
+        root.modify(|_, w| w.lp_aonclkrst_hp_root_clk_src_sel().bits(0));
+        PMU::regs()
+            .imm_hp_ck_power()
+            .modify(|r, w| w.bits(r.bits() | 1 << 17 | 1 << 23 | 1 << 27));
+    }
     clocks
         .ana_pll_ctrl0()
         .modify(|_, w| w.cpu_pll_cal_stop().clear_bit());
@@ -250,9 +272,7 @@ fn raise_clock() {
             .modify(|_, w| w.cpu_clk_div_num().bits(3));
         update();
         // 1: the CPLL.
-        LP_AON_CLKRST::regs()
-            .lp_aonclkrst_hp_clk_ctrl()
-            .modify(|_, w| w.lp_aonclkrst_hp_root_clk_src_sel().bits(1));
+        root.modify(|_, w| w.lp_aonclkrst_hp_root_clk_src_sel().bits(1));
         ets_update_cpu_frequency(100);
     }
 }
@@ -275,15 +295,32 @@ pub(crate) fn start() {
     unsafe {
         Cache_WriteBack_All(CACHE_MAP_L1_DCACHE);
         Cache_Invalidate_All(CACHE_MAP_L1_ICACHE_0 | CACHE_MAP_L1_ICACHE_1);
-        Cache_Set_L2_Cache_Mode(L2_256K, 8, L2_LINE_128);
-        Cache_Invalidate_All(L2);
-        Cache_Enable_L2_Cache(0);
     }
-    stop_rom_watchdog();
-    set_voltage();
-    raise_clock();
-    let size = chip::start_psram();
+    let mail = LP_SYS::regs();
+    let handed = mail.lp_store12().read().bits() == HANDED;
+    let list = mail.lp_store13().read().bits();
+    let mut size = mail.lp_store14().read().bits() as usize;
+    // It counts once: a reset must not find it.
+    mail.lp_store12().write(|w| unsafe { w.bits(0) });
+    if !handed || size == 0 {
+        unsafe {
+            Cache_Set_L2_Cache_Mode(L2_256K, 8, L2_LINE_128);
+            Cache_Invalidate_All(L2);
+            Cache_Enable_L2_Cache(0);
+        }
+        stop_rom_watchdog();
+        set_voltage();
+        raise_clock();
+        size = chip::start_psram();
+    }
     boot::SIZE.store(size, Ordering::Relaxed);
+
+    let start = EXTMEM_ORIGIN as u32;
+    let end = add(start, size as u32);
+    if handed {
+        take_list(list, start, end);
+        return;
+    }
 
     // The PC may open the port late, and what it sent before that can be in the way.
     let mut last = 0;
@@ -299,8 +336,6 @@ pub(crate) fn start() {
         }
     }
 
-    let start = EXTMEM_ORIGIN as u32;
-    let end = add(start, size as u32);
     let top = &raw const _usb_boot_top as u32;
     let mut code_end = start;
     let mut left = word_in();
@@ -320,13 +355,7 @@ pub(crate) fn start() {
         }
         // From the cache to PSRAM, then the sum of what PSRAM gives back.
         chip::cache_writeback(to, len);
-        chip::cache_invalidate(to, len);
-        let mut sum = 0u32;
-        at = to;
-        while at < stop_at {
-            sum = sum.rotate_left(1) ^ unsafe { load_word(at as *const u32) };
-            at = add(at, 4);
-        }
+        let sum = sum_of(to, len);
         if sum != want {
             say(WRONG, sum);
             stop();
@@ -335,6 +364,57 @@ pub(crate) fn start() {
             code_end = stop_at;
         }
         say(TAKEN, sum);
+        left = sub(left, 1);
+    }
+    boot::finish(start, code_end, end);
+}
+
+/// The sum of what PSRAM, not the cache, holds.
+#[inline(always)]
+fn sum_of(from: u32, len: u32) -> u32 {
+    chip::cache_invalidate(from, len);
+    let (mut at, stop_at) = (from, add(from, len));
+    let mut sum = 0u32;
+    while at < stop_at {
+        sum = sum.rotate_left(1) ^ unsafe { load_word(at as *const u32) };
+        at = add(at, 4);
+    }
+    sum
+}
+
+/// Puts the pieces of the list in place. Stops on a wrong one: who made the list checked it.
+#[inline(always)]
+fn take_list(list: u32, start: u32, end: u32) {
+    let top = &raw const _usb_boot_top as u32;
+    let mut code_end = start;
+    let mut left = unsafe { load_word(list as *const u32) };
+    let mut entry = add(list, 4);
+    while left != 0 {
+        let word = |i: u32| unsafe { load_word(add(entry, i) as *const u32) };
+        let (to, len, want, from) = (word(0), word(4), word(8), word(12));
+        if (to | len | from) & 3 != 0 || to < start || to >= end || len > sub(end, to) {
+            say(WRONG, to);
+            stop();
+        }
+        let stop_at = add(to, len);
+        if from != to {
+            let (mut at, mut source) = (to, from);
+            while at < stop_at {
+                unsafe { store_word(at as *mut u32, load_word(source as *const u32)) };
+                at = add(at, 4);
+                source = add(source, 4);
+            }
+            chip::cache_writeback(to, len);
+        }
+        let sum = sum_of(to, len);
+        if sum != want {
+            say(WRONG, sum);
+            stop();
+        }
+        if to < top && stop_at > code_end {
+            code_end = stop_at;
+        }
+        entry = add(entry, 16);
         left = sub(left, 1);
     }
     boot::finish(start, code_end, end);

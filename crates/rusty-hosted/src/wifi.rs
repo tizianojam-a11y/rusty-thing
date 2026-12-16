@@ -7,6 +7,7 @@ pub mod command {
     pub const GET_MAC: u32 = 257;
     pub const SET_MODE: u32 = 260;
     pub const SET_POWER_SAVE: u32 = 270;
+    pub const SET_MAX_POWER: u32 = 275;
     pub const INIT: u32 = 278;
     pub const START: u32 = 280;
     pub const CONNECT: u32 = 282;

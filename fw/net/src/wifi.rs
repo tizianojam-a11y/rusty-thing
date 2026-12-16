@@ -48,6 +48,17 @@ impl<'d> Wifi<'d> {
                 return Err(Error::Timeout);
             }
         }
+        // 11 dBm invece di 20, in quarti di dBm (`esp_wifi_set_max_tx_power` in `esp_wifi.h`): a tutta potenza, entrando in
+        // una rete, la scheda si spegneva. Si può dire solo a radio accesa. Se il chip rifiuta si va avanti lo stesso.
+        rusty_bsp::pc::feeds_us();
+        rt::sleep(5_000);
+        if rusty_bsp::pc::feeds_us() {
+            match self.call(command::SET_MAX_POWER, ANSWER_TIME, |w| w.uint(1, 44), |_| ()) {
+                Ok(()) => log::info!("wifi: corrente da un PC, radio a 11 dBm"),
+                Err(Error::Refused { code, .. }) => log::warn!("wifi: la potenza non cambia, codice {code:#x}"),
+                Err(e) => return Err(e),
+            }
+        }
         Ok(())
     }
 

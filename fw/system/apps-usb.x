@@ -18,4 +18,5 @@ SECTIONS
 INSERT AFTER .init.rust;
 
 _usb_boot_top = ORIGIN(APPS_PSRAM);
+_usb_boot_end = ORIGIN(APPS_PSRAM);
 EXTERN(_usb_boot_entry);

@@ -64,9 +64,10 @@ def catch(port, patience=40):
             time.sleep(0.05)
 
 
-def boot(port, path):
-    """Carica e fa partire. Restituisce la porta seriale aperta."""
+def boot(port, path, more=()):
+    """Carica e fa partire, con altri pezzi di PSRAM se ce ne sono. Restituisce la porta seriale aperta."""
     parts, symbols = load(path)
+    parts += more
     inside = [p for p in parts if p[0] not in PSRAM]
     outside = [p for p in parts if p[0] in PSRAM]
     # Pezzi da 1 MB: se uno arriva rovinato si sa quale.
@@ -109,16 +110,11 @@ def boot(port, path):
     return com
 
 
-def main():
-    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("elf", nargs="?", default=ELF)
-    a.add_argument("--port", default="COM3")
-    a.add_argument("--seconds", type=float, default=60, help="quanto mostrare il registro")
-    a = a.parse_args()
-    com = boot(a.port, a.elf)
+def show(com, seconds):
+    """Il registro del tablet, per un po'."""
     print(flush=True)
     com.timeout = 0.2
-    end = time.time() + a.seconds
+    end = time.time() + seconds
     while time.time() < end:
         try:
             if not com.is_open:
@@ -133,6 +129,15 @@ def main():
         text = re.sub(rb"\x1b\[[0-9;]*m", b"", got)
         if text:
             print(text.decode("utf-8", "replace"), end="", flush=True)
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("elf", nargs="?", default=ELF)
+    a.add_argument("--port", default="COM3")
+    a.add_argument("--seconds", type=float, default=60, help="quanto mostrare il registro")
+    a = a.parse_args()
+    show(boot(a.port, a.elf), a.seconds)
 
 
 if __name__ == "__main__":

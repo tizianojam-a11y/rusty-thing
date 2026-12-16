@@ -9,7 +9,7 @@
 extern crate alloc;
 
 use alloc::{string::ToString, sync::Arc, vec::Vec};
-use core::{fmt, time::Duration};
+use core::{fmt, future::poll_fn, task::Poll, time::Duration};
 pub use rustls;
 use rustls::{
     CipherSuite, ClientConfig, NamedGroup, RootCertStore,
@@ -262,6 +262,9 @@ pub struct Stream {
     buffer: Vec<u8>,
 }
 
+/// Quanto si aspetta l'ora.
+const CLOCK_TIME: u64 = 15_000_000;
+
 /// Byte chiesti alla rete per volta: un pezzo di TLS.
 const BITE: usize = 16 * 1024;
 
@@ -271,7 +274,15 @@ impl Stream {
     }
 
     /// Cifra una presa già aperta, per i server che lo fanno solo dopo due parole in chiaro (`STARTTLS`).
-    pub async fn over(trust: &Trust, host: &str, net: net::Stream) -> Result<Self, Error> {
+    pub async fn over(trust: &Trust, host: &str, mut net: net::Stream) -> Result<Self, Error> {
+        // L'ora arriva poco dopo la rete. Intanto la presa dice se la rete manca: senza, "che ore sono" non è il guaio vero.
+        let deadline = rusty_sdk::now() + CLOCK_TIME;
+        poll_fn(|_| match net.try_write(&[]) {
+            Err(e) => Poll::Ready(Err(Error::Net(e))),
+            Ok(_) if rusty_sdk::clock().is_some() || rusty_sdk::now() >= deadline => Poll::Ready(Ok(())),
+            Ok(_) => Poll::Pending,
+        })
+        .await?;
         let mut s = Self { net, tls: Session::new(trust, host)?, buffer: alloc::vec![0; BITE] };
         while !s.tls.ready() {
             s.turn().await?;

@@ -1,0 +1,33 @@
+[package]
+name = "rusty-starter"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "L'unica cosa nella flash di Rusty-thing: legge il sistema dalla microSD e lo fa partire."
+
+[features]
+# Mette sulla microSD il file mandato dal PC. Nella flash non va: non ci sta, e lì non serve.
+save = []
+
+[dependencies]
+rusty-boot = { path = "../../crates/rusty-boot" }
+rusty-fs = { path = "../../crates/rusty-fs" }
+rusty-bsp = { path = "../bsp", features = ["usb-boot"] }
+rusty-rt = { path = "../rt" }
+rusty-sd = { path = "../sd" }
+esp-hal = { version = "1.3.0", features = ["esp32p4", "log-04", "unstable"] }
+esp32p4 = "0.5.0"
+esp-backtrace = { version = "0.21.0", features = ["esp32p4", "panic-handler", "log-04"] }
+esp-bootloader-esp-idf = { version = "0.7.0", features = ["esp32p4"] }
+log = "0.4"
+static_cell = "2"
+
+# Nella flash ci stanno 152 KB: conta la misura, e il tempo lo prende tutto la microSD.
+[profile.release]
+debug = true
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+
+[patch.crates-io]
+esp-hal = { path = "../../vendor/esp-hal" }
