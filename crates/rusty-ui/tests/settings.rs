@@ -33,7 +33,7 @@ const ERASE: (i32, i32) = (756, 380);
 
 /// Una microSD con un volume per ogni stato di salute dato.
 fn card(volumes: &[Health]) -> storage::State {
-    let mut card = storage::Card { size: 7600 << 20, volumes: [None; storage::SHOWN], more: 0 };
+    let mut card = storage::Card { size: 7600 << 20, volumes: [None; storage::SHOWN], more: 0, home: false };
     for (to, &health) in card.volumes.iter_mut().zip(volumes) {
         *to = Some(storage::Volume { name: Label::new(if health == Health::Broken { "" } else { "🚀 dell'estate" }.chars()), format: Format::ExFat, size: 7 << 30, health });
     }

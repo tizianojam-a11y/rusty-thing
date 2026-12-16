@@ -647,3 +647,19 @@ fn power_can_fail_while_formatting() {
     assert!(d == card.data && inspect(&d).unwrap().tree.is_empty());
     assert!(open(Card::new(d)).label().chars().eq("Nuova".chars()));
 }
+
+#[test]
+fn un_file_in_fila_si_riscrive_da_fuori() {
+    let mut v = open(Card::new(blank(64 * MB, 32768)));
+    let root = v.root();
+    v.put(&root, "prima", &noise(40_000, 3), NOW).unwrap();
+    v.put(&root, "fila", &noise(200_000, 4), NOW).unwrap();
+    let mut file = v.find(root, "fila").unwrap().file().unwrap();
+    let at = v.straight(&mut file).unwrap().expect("in fila");
+    let new = noise(1024, 5);
+    v.disk().write(at + 3, &new).unwrap();
+    let mut back = vec![0; 200_000];
+    assert_eq!(v.read(&mut file, 0, &mut back).unwrap(), back.len());
+    assert_eq!(back[3 * 512..][..1024], new);
+    assert_eq!(back[..3 * 512], noise(200_000, 4)[..3 * 512]);
+}

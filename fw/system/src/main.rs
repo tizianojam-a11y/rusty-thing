@@ -13,6 +13,8 @@ mod app;
 mod camera;
 mod catalog;
 mod files;
+#[cfg(feature = "usb-boot")]
+mod keep;
 mod memory;
 mod programs;
 mod storage;
@@ -103,7 +105,7 @@ static HELPER: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new())
 static TOUCH: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static CAMERA: ConstStaticCell<Stack<{ 6 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static NET: ConstStaticCell<Stack<{ 12 * 1024 }>> = ConstStaticCell::new(Stack::new());
-static MEMORY: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
+static MEMORY: ConstStaticCell<Stack<{ 6 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static STORE: ConstStaticCell<Stack<{ 16 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static GUARD: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
 static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
@@ -678,6 +680,9 @@ fn main() -> ! {
     let keeper = Keeper::new(Rtc::new(p.RTC_TIMER).rwdt, Duration::from_micros(MUTE_US));
     // L'orologio di `rt` non riparte da zero a ogni avvio.
     let born = rt::now();
+    #[cfg(feature = "usb-boot")]
+    programs::map();
+    #[cfg(not(feature = "usb-boot"))]
     let journal = memory::open(p.FLASH);
     let mut light = Backlight::new(p.RMT, p.RMT_CH0, p.GPIO23);
     let (mut panel, mut psram) = panel::init(p.MIPI_DSI, p.VDMA_CH0, p.PSRAM, p.GPIO0);
@@ -740,6 +745,9 @@ fn main() -> ! {
             service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage, wires, memory::remember, memory::remember_gamepad)
         });
     }
+    // Dalla microSD: le legge il suo task, appena partito.
+    #[cfg(feature = "usb-boot")]
+    let journal = memory::open(p.FLASH);
     if let Some(journal) = journal {
         rt::spawn("memoria", PRIO_MEMORY, Cpu::ProCpu, MEMORY.take(), move || memory::run(journal));
     }
@@ -1005,7 +1013,8 @@ fn main() -> ! {
             }
             obey(action);
         }
-        if restart.is_some_and(|t| rt::now() >= t && !memory::pending()) {
+        // Se la microSD non prende le impostazioni non si resta qui per sempre.
+        if restart.is_some_and(|t| rt::now() >= t && (!memory::pending() || rt::now() >= t + 4_000_000)) {
             light.set(0);
             software_reset();
         }

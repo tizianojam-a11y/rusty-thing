@@ -63,6 +63,8 @@ pub struct Card {
     pub volumes: [Option<Volume>; SHOWN],
     /// Quanti altri non si vedono.
     pub more: u8,
+    /// Il tablet si avvia da qui: non si formatta, o alla prossima accensione non parte più.
+    pub home: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -172,7 +174,7 @@ impl StoragePage {
             State::Out | State::Unfinished => Action::Use,
             _ => return None,
         };
-        if matches!(self.state, State::In(_)) && self.format.touch(g, dirty) {
+        if matches!(self.state, State::In(Card { home: false, .. })) && self.format.touch(g, dirty) {
             self.enter();
             self.asking = true;
             *dirty = Bands::ALL;
@@ -195,7 +197,8 @@ impl StoragePage {
             };
             let end = match self.state {
                 _ if self.asking => TOP.right(),
-                State::In(_) => FORMAT.x,
+                State::In(Card { home: false, .. }) => FORMAT.x,
+                State::In(_) => BUTTON.x,
                 State::Out | State::Unfinished => BUTTON.x,
                 _ => TOP.right(),
             };
@@ -203,8 +206,10 @@ impl StoragePage {
             p.label(&BODY, value, Align::Right, line.chars(), ink, Color::Panel);
             match self.state {
                 _ if self.asking => {}
-                State::In(_) => {
-                    self.format.paint(p, Text::CardFormat.get(lang), None, Style::Normal, true, Color::Panel);
+                State::In(card) => {
+                    if !card.home {
+                        self.format.paint(p, Text::CardFormat.get(lang), None, Style::Normal, true, Color::Panel);
+                    }
                     self.button.paint(p, Text::CardRemove.get(lang), None, Style::Normal, true, Color::Panel);
                 }
                 State::Out | State::Unfinished => self.button.paint(p, Text::CardUse.get(lang), None, Style::Normal, true, Color::Panel),
@@ -239,7 +244,7 @@ impl StoragePage {
                     let _ = write!(line, "+{}", card.more);
                     p.label(&SMALL, MORE, Align::Right, line.chars(), Color::Dim, Color::Screen);
                 }
-                Text::CardNote
+                if card.home { Text::CardHome } else { Text::CardNote }
             }
             State::Missing => Text::CardInsert,
             State::Faulty => Text::CardTryAgain,
@@ -372,7 +377,7 @@ mod tests {
             assert!(body(Text::CardFormat) <= FORMAT.w - 24 && body(Text::Cancel) <= KEEP.w - 24 && body(Text::EraseAll) <= ERASE.w - 24, "{lang:?}");
             assert!(BODY.width("999 MB".chars()).max(BODY.width("99,9 GB".chars())) <= FORMAT.x - 24 - VALUE.x);
             assert!(body(Text::CardErase) <= ASK.w - 48 && small(Text::CardEraseAll) <= ASK.w - 48, "{lang:?}");
-            for t in [Text::CardNote, Text::CardInsert, Text::CardTryAgain, Text::CardKeepIn, Text::CardFormatAgain] {
+            for t in [Text::CardNote, Text::CardHome, Text::CardInsert, Text::CardTryAgain, Text::CardKeepIn, Text::CardFormatAgain] {
                 assert!(small(t) <= NOTE.w, "{t:?} {lang:?}");
             }
             let room = TOP.right() - 24 - USE;

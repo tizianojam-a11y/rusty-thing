@@ -281,6 +281,21 @@ impl<'d, D: Disk> Volume<'d, D> {
         Ok(want)
     }
 
+    /// Il blocco della scheda da cui comincia un file, se è tutto in fila: così ci si può riscrivere sopra senza toccare il
+    /// volume, finché nessuno lo sposta o lo cancella.
+    pub fn straight(&mut self, file: &mut File) -> Result<Option<u64>, Fault<D::Error>> {
+        let blocks = file.size().div_ceil(BLOCK as u64);
+        let (mut at, mut first) = (0, None);
+        while at < blocks {
+            let Some((block, near)) = self.place(&mut file.stream, at * BLOCK as u64)? else { return Err(Fault::Broken) };
+            if *first.get_or_insert(block) + at != block {
+                return Ok(None);
+            }
+            at += near.max(1) as u64;
+        }
+        Ok(first)
+    }
+
     /// Un giro di lettura: il pezzo più lungo che si può chiedere in una volta. `end` è la fine dei dati.
     fn gather(&mut self, s: &mut Stream, end: u64, at: u64, to: &mut [u8]) -> Result<usize, Fault<D::Error>> {
         let (block, mut near) = self.place(s, at)?.ok_or(Fault::Broken)?;

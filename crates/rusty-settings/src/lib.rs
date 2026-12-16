@@ -7,6 +7,7 @@
 
 #![cfg_attr(not(test), no_std)]
 
+pub mod sealed;
 pub mod vault;
 
 /// Parole in una registrazione: una pagina della flash, che si programma in un colpo solo.

@@ -1,4 +1,4 @@
-//! Le impostazioni quando la flash non c'è (avvio dal PC): stanno in PSRAM e si perdono spegnendo.
+//! Le impostazioni quando la flash non si usa: stanno in PSRAM, e chi le apre le porta sulla microSD.
 //! Stesse funzioni di `settings.rs`.
 
 use core::{
@@ -27,6 +27,12 @@ impl Region {
         let room = unsafe { &mut *(&raw mut ROOM) };
         room.as_flattened_mut().fill(u32::MAX);
         Self(room)
+    }
+
+    /// Tutto, cassaforte compresa: da riempire all'avvio e da copiare a ogni salvataggio.
+    pub fn bytes(&mut self) -> &mut [u8] {
+        // SAFETY: parole viste come byte, nello stesso prestito: ogni contenuto va bene.
+        unsafe { self.0.as_flattened_mut().align_to_mut::<u8>().1 }
     }
 
     pub fn tail(&mut self, bytes: u32) -> Tail<'_> {

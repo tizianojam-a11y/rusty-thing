@@ -7,7 +7,11 @@ use core::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicBool, Ordering},
 };
-use crate::programs::{self, Turn};
+#[cfg(feature = "usb-boot")]
+use crate::{keep, storage};
+#[cfg(not(feature = "usb-boot"))]
+use crate::programs;
+use crate::programs::Turn;
 use critical_section::Mutex;
 #[cfg(not(feature = "usb-boot"))]
 use esp_hal::flash::{Config, Flash};
@@ -26,12 +30,12 @@ static SAVER: Mutex<Cell<Option<rt::Task>>> = Mutex::new(Cell::new(None));
 /// Chi trascina un cursore cambia un valore decine di volte al secondo: si salva quando ha finito.
 const CALM: u64 = 500_000;
 
-/// Avvio dal PC: la flash non si tocca, e si parte ogni volta dalle impostazioni di partenza.
+/// La flash non si tocca: le impostazioni vengono dalla microSD, e il suo task deve già girare.
 #[cfg(feature = "usb-boot")]
 pub fn open(_: FLASH<'static>) -> Option<Journal<Region>> {
-    programs::map();
-    warn!("avvio dal PC: le impostazioni si perdono spegnendo");
-    Journal::open(Region::blank()).ok()
+    let journal = Journal::open(keep::region()).ok()?;
+    critical_section::with(|cs| CURRENT.borrow(cs).set(*journal.saved()));
+    Some(journal)
 }
 
 /// Legge le impostazioni salvate, all'avvio. Senza flash si va avanti con quelle di partenza.
@@ -80,7 +84,28 @@ pub fn change(f: impl FnOnce(&mut Settings)) {
 
 /// C'è qualcosa di non ancora salvato: non è il momento di riavviare.
 pub fn pending() -> bool {
+    #[cfg(feature = "usb-boot")]
+    if keep::busy() || OWED.load(Ordering::Relaxed) {
+        return true;
+    }
     PENDING.load(Ordering::Relaxed)
+}
+
+/// La copia sulla microSD è rimasta indietro.
+#[cfg(feature = "usb-boot")]
+static OWED: AtomicBool = AtomicBool::new(false);
+
+/// Porta tutto sulla microSD. `false`: sta ancora scrivendo la volta prima.
+#[cfg(feature = "usb-boot")]
+fn settle(journal: &mut Journal<Region>) -> bool {
+    if OWED.load(Ordering::Relaxed) {
+        if !keep::post(journal.store()) {
+            return false;
+        }
+        OWED.store(false, Ordering::Relaxed);
+        storage::nudge();
+    }
+    true
 }
 
 /// Una rete in cui si è entrati: da ora ci si rientra da soli.
@@ -189,6 +214,10 @@ fn attend(journal: &mut Journal<Region>) {
     };
     drop(turn);
     room.fill(0);
+    #[cfg(feature = "usb-boot")]
+    if keep.is_some() && done.is_ok() {
+        OWED.store(true, Ordering::Relaxed);
+    }
     info!("cassaforte: {} in {} us", if keep.is_some() { "scritta" } else { "letta" }, rt::now() - t);
     *answer = done;
     critical_section::with(|cs| *POST.borrow_ref_mut(cs) = Some(post));
@@ -203,6 +232,11 @@ pub fn run(mut journal: Journal<Region>) -> ! {
     loop {
         if ASKED.load(Ordering::Acquire) {
             attend(&mut journal);
+        }
+        #[cfg(feature = "usb-boot")]
+        if !settle(&mut journal) {
+            rt::sleep(5_000);
+            continue;
         }
         let wanted = current();
         if wanted == *journal.saved() {
@@ -224,7 +258,11 @@ pub fn run(mut journal: Journal<Region>) -> ! {
         let saved = journal.save(&wanted);
         drop(turn);
         match saved {
-            Ok(()) => info!("impostazioni: salvate in {} us", rt::now() - t),
+            Ok(()) => {
+                #[cfg(feature = "usb-boot")]
+                OWED.store(true, Ordering::Relaxed);
+                info!("impostazioni: salvate in {} us", rt::now() - t)
+            }
             Err(e) => {
                 warn!("impostazioni: non salvate, {e:?}");
                 rt::sleep(10_000_000);
@@ -273,4 +311,6 @@ fn test(journal: &mut Journal<Region>) {
     info!("prova memoria: ritardo massimo mentre si salva {:?} us", late());
     info!("prova memoria: 40 salvataggi, us {times:?}");
     critical_section::with(|cs| CURRENT.borrow(cs).set(*journal.saved()));
+    #[cfg(feature = "usb-boot")]
+    OWED.store(true, Ordering::Relaxed);
 }

@@ -1,5 +1,12 @@
 # Log delle sessioni
 
+## 2026-12-16 (il tablet si avvia da solo, dalla microSD)
+- **Il percorso è scritto nella flash e funziona**: la scheda parte da sola e legge il sistema dalla microSD in 0,87 s. `docs/avvio-sd.md`.
+- **Le impostazioni si ricordano di nuovo**, cifrate sulla microSD: `docs/adr/0023`. Provato: una rete finta salvata si ritrova dopo il riavvio.
+- «Problema con l'ora» nella posta: era il Wi-Fi che mancava. Ora si aspetta l'ora fino a 15 s, e se manca la rete si dice quello.
+- Entrando in rete la scheda si era spenta: dal PC la radio si ferma a 11 dBm e la luce al 12% mentre entra. **Ingresso vero non ancora riprovato.**
+- Prossimo: (utente) Wi-Fi e posta, staccare e riattaccare il cavo, provare un alimentatore. Poi la prova a mano delle app.
+
 ## 2026-12-16 (il tablet riparte, dal PC)
 - **Il sistema gira senza flash**: lo manda il PC via USB in 27 secondi, e parte tutto, compresi radio, microSD, camera e tocco. `docs/avvio-usb.md`, `tools/usbboot.py`.
 - Mancavano quattro cose che fa il programma d'avvio di Espressif: clock, tensione, interruzioni, watchdog.

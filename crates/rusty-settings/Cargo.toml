@@ -6,3 +6,5 @@ publish = false
 description = "Le impostazioni che restano dopo lo spegnimento, in un registro circolare sulla flash."
 
 [dependencies]
+# Lo stesso che usa TLS nelle app.
+chacha20poly1305 = { version = "0.11.0", default-features = false }

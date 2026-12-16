@@ -2030,6 +2030,9 @@ dependencies = [
 [[package]]
 name = "rusty-settings"
 version = "0.0.1"
+dependencies = [
+ "chacha20poly1305",
+]
 
 [[package]]
 name = "rusty-show"

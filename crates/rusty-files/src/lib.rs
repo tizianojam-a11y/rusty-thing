@@ -179,6 +179,14 @@ impl Shelf {
         if n == 0 || n as usize > self.parts.len() {
             return Err(Error::NotFound);
         }
+        let changes = match ask.op {
+            file::CREATE | file::FOLDER | file::REMOVE | file::MOVE => [ask.path, ask.to],
+            file::COMMIT | file::REPLACE => [ask.path, ""],
+            _ => ["", ""],
+        };
+        if changes.into_iter().any(is_system) {
+            return Err(Error::Refused);
+        }
         // Un secondo percorso sta nello stesso volume.
         if matches!(ask.op, file::COMMIT | file::REPLACE) && split(ask.path)?.0 != n || ask.op == file::MOVE && split(ask.to)?.0 != n {
             return Err(Error::Refused);
@@ -191,6 +199,13 @@ impl Default for Shelf {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// La cartella da cui parte il sistema, con le impostazioni: le app la leggono e basta.
+const SYSTEM: &str = "rusty-thing";
+
+fn is_system(path: &str) -> bool {
+    path.split('/').filter(|s| !s.is_empty()).nth(1).is_some_and(|top| top.trim_end_matches(['.', ' ']).eq_ignore_ascii_case(SYSTEM))
 }
 
 /// Il numero del volume, e il resto del percorso.

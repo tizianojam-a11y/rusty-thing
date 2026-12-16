@@ -276,7 +276,7 @@ fn storage_pages(s: &mut Script, out: &Path) -> Result<(), String> {
     use rusty_fs::Format;
     use rusty_ui::storage::{Card, Health, Label, State, Volume};
     let volume = |name: &str, format, gb: u64, health| Some(Volume { name: Label::new(name.chars()), format, size: gb << 30, health });
-    let one = Card { size: 59 << 30, volumes: [volume("RUSTY", Format::ExFat, 59, Health::Good { free: Some(38_200 << 20) }), None, None, None], more: 0 };
+    let one = Card { size: 59 << 30, volumes: [volume("RUSTY", Format::ExFat, 59, Health::Good { free: Some(38_200 << 20) }), None, None, None], more: 0, home: false };
     let many = [
         volume("FOTO ESTATE", Format::ExFat, 32, Health::Good { free: Some(4_900 << 20) }),
         volume("BOOT", Format::Fat32, 1, Health::Good { free: Some(812 << 20) }),
@@ -287,6 +287,7 @@ fn storage_pages(s: &mut Script, out: &Path) -> Result<(), String> {
     for (name, state) in [
         ("storage-missing", State::Missing),
         ("storage", State::In(one)),
+        ("storage-home", State::In(Card { home: true, ..one })),
         ("storage-many", State::In(Card { volumes: many, ..one })),
         ("storage-out", State::Out),
     ] {

@@ -1,7 +1,7 @@
 //! Il salto da un programma a un altro: mette i pezzi nella RAM interna, dove sta anche chi salta, e va.
 //!
 //! Lo stesso codice serve due volte. Qui, per passare al sistema; e in testa all'immagine nella flash
-//! (`tools/sdimage.py`), dove la ROM lo copia a 0x4FF82000 e lui mette a posto questo programma. Perciò gira a qualunque
+//! (`tools/sdimage.py`), dove la ROM lo copia a 0x4FF80000 e lui mette a posto questo programma. Perciò gira a qualunque
 //! indirizzo, e ciò che deve fare sta nella tabella subito dopo.
 
 use rusty_boot::Piece;

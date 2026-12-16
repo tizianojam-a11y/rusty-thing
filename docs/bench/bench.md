@@ -167,3 +167,6 @@ Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che s
 | 2026-12-16 | dopo 460bcbd | presentazioni, pila usata | 11,9 KB su 64 | `slides` |
 | 2026-12-16 | dopo 460bcbd | immagine del sistema nella flash, con tutta la suite | 13,0 MB su 16,4 | 79%; il PDF da solo ne prende 3,9 |
 | 2026-12-16 | dopo fcc5ad5 | avvio dal PC: 12,3 MB in PSRAM via USB, controllati | 25,5 s (493 KB/s) | `tools/usbboot.py`, CPU a 100 MHz |
+| 2026-12-16 | dopo 016f00c | avvio dalla microSD: 12,7 MB letti e controllati | 871 ms (14,3 MB/s) | `fw/boot`, scheda a 40 MHz |
+| 2026-12-16 | dopo 016f00c | lo stesso file scritto sulla microSD | 1,75 s | `tools/sdimage.py install`; via USB ci vogliono 26 s |
+| 2026-12-16 | dopo 016f00c | impostazioni: ritrovarle all'avvio / salvarle | 28 / 18-496 ms | 90 KB cifrati; i tempi lunghi sono della scheda |

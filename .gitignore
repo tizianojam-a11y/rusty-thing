@@ -2,5 +2,6 @@ target/
 target-usb/
 target-save/
 factory/*.bin
+factory/*.py
 *.log
 .vscode/

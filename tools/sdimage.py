@@ -20,8 +20,8 @@ BLOCK, MOST = 512, 8
 RAM = range(0x4FF40000, 0x4FFA0000)
 DESK = range(0x48800000, 0x49400000)
 NOTE = 0x49FFFF00
-# Dove la ROM copia l'immagine, quanto ne copia, e da dove parte (docs/avvio-sd.md).
-PLACE, SIZE, START = 0x4FF80000, 160 * 1024, 0x2000
+# Dove la ROM copia l'immagine, e quanto ne copia (docs/avvio-sd.md). Parte dal primo byte.
+PLACE, SIZE = 0x4FF80000, 160 * 1024
 
 
 def inside(to):
@@ -53,19 +53,19 @@ def loader(path=BOOT):
     psram = [p for p in parts if not inside(p[0])]
     table = len(code)
     listing = table + 4 * (3 + 3 * (len(ram) + 1))
-    at = START + listing + 4 * (1 + 4 * len(psram))
+    at = listing + 4 * (1 + 4 * len(psram))
     body, where = b"", {}
     for to, d in ram + psram:
         where[to] = PLACE + at + len(body)
         body += d
-    words = [symbols["_usb_boot_entry"], PLACE + START + listing, 0]
+    words = [symbols["_usb_boot_entry"], PLACE + listing, 0]
     for to, d in ram:
         words += [where[to], to, len(d)]
     words += [0, 0, 0, len(psram)]
     for to, d in psram:
         words += [to, len(d), checksum(d), where[to]]
-    image = bytes(START) + code + struct.pack(f"<{len(words)}I", *words) + body
-    print(f"programma d'avvio: {len(image) - START} byte, ce ne stanno {SIZE - START}")
+    image = code + struct.pack(f"<{len(words)}I", *words) + body
+    print(f"programma d'avvio: {len(image)} byte, ce ne stanno {SIZE}")
     assert len(image) <= SIZE
     return image
 
@@ -86,14 +86,14 @@ def main():
         note = struct.pack("<4sII", b"SAVE", len(data), stamp)
         usbboot.show(usbboot.boot(a.port, SAVER, [(DESK.start, data), (NOTE, note)]), a.seconds)
     else:
-        image = loader()[START:]
+        image = loader()
         image += bytes(-len(image) % 4)
         esp = usbboot.catch(a.port)
         block = esp.ESP_RAM_BLOCK
-        esp.mem_begin(len(image), -(-len(image) // block), block, PLACE + START)
+        esp.mem_begin(len(image), -(-len(image) // block), block, PLACE)
         for n in range(0, len(image), block):
             esp.mem_block(image[n : n + block], n // block)
-        esp.mem_finish(PLACE + START)
+        esp.mem_finish(PLACE)
         usbboot.show(esp._port, a.seconds)
 
 

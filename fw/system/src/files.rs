@@ -208,6 +208,10 @@ impl Client for Session {
             if rt::now() >= until {
                 return Signal::Rest;
             }
+            #[cfg(feature = "usb-boot")]
+            if crate::keep::due() {
+                return Signal::Rest;
+            }
             rt::park_until(until);
         }
     }

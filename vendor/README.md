@@ -21,7 +21,7 @@ Al 2026-12-15 il ramo `main` di esp-hal ha ancora questi difetti. Quando una ver
 la sezione `[patch.crates-io]` di `fw/system/Cargo.toml`.
 
 6. **Avvio dal PC** (`usb-boot`, spenta di solito): il programma arriva via USB invece che dalla flash, e qui si fa ciò che di norma fa il programma d'avvio.
-   `src/psram/usb_boot.rs`, e `docs/avvio-usb.md` per il perché.
+   `src/psram/usb_boot.rs`, e `docs/avvio-usb.md` per il perché. Accetta anche i pezzi già messi in PSRAM da `fw/boot` (`docs/avvio-sd.md`).
 
 Per vedere le differenze: `git diff --no-index ~/.cargo/registry/src/*/esp-hal-1.3.0/src/sdmmc vendor/esp-hal/src/sdmmc`
 

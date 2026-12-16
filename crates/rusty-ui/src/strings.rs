@@ -58,6 +58,7 @@ strings! {
     CardUse: "Usa di nuovo", "Use again";
     CardEmpty: "Nessun volume", "No volumes";
     CardNote: "I file si guardano con Sfoglia, nella suite SD.", "Look at the files with Browse, in the SD suite.";
+    CardHome: "Il tablet si avvia da questa scheda: lasciala dentro.", "The tablet starts from this card: leave it in.";
     CardFormat: "Formatta", "Format";
     CardFormatting: "Si formatta...", "Formatting...";
     CardUnfinished: "Non formattata", "Not formatted";

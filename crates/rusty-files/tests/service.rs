@@ -269,3 +269,23 @@ fn any_request_gets_an_answer() {
     assert!(good > 2000, "{good}");
     assert!(s.list("1", 4096).is_ok() || s.path(OPEN, "1") == Err(Error::Busy));
 }
+
+#[test]
+fn the_system_folder_is_only_read() {
+    let s = Session::new(&Reader::blank(16));
+    s.put("1/nota", b"ciao").unwrap();
+    s.path(FOLDER, "1/mia").unwrap();
+    for path in ["1/rusty-thing", "/1//Rusty-Thing", "1/rusty-thing/sistema.bin", "1/rusty-thing./x"] {
+        assert_eq!(s.path(FOLDER, path).unwrap_err(), Error::Refused, "{path}");
+        assert_eq!(s.path(REMOVE, path).unwrap_err(), Error::Refused, "{path}");
+        assert_eq!(s.put(path, b"x").unwrap_err(), Error::Refused, "{path}");
+        assert_eq!(s.ask(Ask { op: MOVE, path: "1/nota", to: path, ..Ask::default() }).unwrap_err(), Error::Refused, "{path}");
+        assert_eq!(s.ask(Ask { op: MOVE, path, to: "1/altro", ..Ask::default() }).unwrap_err(), Error::Refused, "{path}");
+    }
+    let file = s.ask(Ask { op: CREATE, path: "1/nuovo", at: 1, ..Ask::default() }).unwrap().value;
+    assert_eq!(s.ask(Ask { op: COMMIT, file, path: "1/rusty-thing/x", ..Ask::default() }).unwrap_err(), Error::Refused);
+    // Lo stesso nome altrove è dell'utente.
+    s.path(FOLDER, "1/mia/rusty-thing").unwrap();
+    s.path(FOLDER, "1/rusty-thing 2").unwrap();
+    assert_eq!(s.get("1/nota").unwrap(), b"ciao");
+}

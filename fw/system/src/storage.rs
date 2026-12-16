@@ -1,12 +1,13 @@
 //! Il task della microSD: riconosce la scheda, racconta che cosa c'è, e la formatta quando l'utente l'ha confermato.
 
 use crate::{catalog::Halves, files};
-use core::{cell::Cell, sync::atomic::{AtomicBool, AtomicU32, Ordering}};
+use core::{cell::{Cell, RefCell}, sync::atomic::{AtomicBool, AtomicU32, Ordering}};
 use critical_section::Mutex;
 use log::{info, warn};
 use static_cell::ConstStaticCell;
-use rusty_fs::{BLOCK, Blank, Desk, Disk, Fault, Format, Stamp, Time, Trouble, Volume, identify, parts, renew};
-use rusty_files::{Client, Shelf, Signal, Stop};
+use rusty_fs::{BLOCK, Blank, Desk, Disk, DiskMut, Fault, Format, Stamp, Time, Trouble, Volume, identify, parts, renew};
+use rusty_abi::file::Answer;
+use rusty_files::{Ask, Client, Shelf, Signal, Stop};
 use rusty_rt as rt;
 use rusty_sd::Sd;
 use rusty_ui::storage::{self, Action, Card, Health, Label, SHOWN, State};
@@ -72,6 +73,14 @@ fn wanted() -> Wish {
     critical_section::with(|cs| WISH.borrow(cs).get())
 }
 
+/// Le impostazioni da salvare sono pronte.
+#[cfg(feature = "usb-boot")]
+pub fn nudge() {
+    if let Some(task) = critical_section::with(|cs| TASK.borrow(cs).get()) {
+        task.unpark();
+    }
+}
+
 /// Cambia a ogni notizia: [`state`] si copia solo quando serve.
 pub fn revision() -> u32 {
     REVISION.load(Ordering::Acquire)
@@ -97,6 +106,12 @@ static SHELF: ConstStaticCell<Shelf> = ConstStaticCell::new(Shelf::new());
 pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8], mut halves: Halves) -> ! {
     let desk = DESK.take();
     critical_section::with(|cs| TASK.borrow(cs).set(Some(rt::Task::current())));
+    // Prima di tutto il resto: l'avvio le sta aspettando.
+    #[cfg(feature = "usb-boot")]
+    {
+        let _ = card.open();
+        crate::keep::recall(&mut card, desk);
+    }
     if cfg!(feature = "sd-test") {
         measure(&mut card, space);
     }
@@ -112,6 +127,10 @@ pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8], mut halves:
     // Cresce a ogni scheda riconosciuta per un'app: così chi la usa si accorge che è un'altra.
     let mut id = 1;
     loop {
+        #[cfg(feature = "usb-boot")]
+        if inside && !matches!(state(), State::Out) {
+            crate::keep::flush(&mut card);
+        }
         if let Some(mut app) = files::Session::open(screen) {
             wish(|w| w.out = false);
             let known = inside && matches!(state(), State::In(_) | State::Looking);
@@ -138,6 +157,12 @@ pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8], mut halves:
             halves.clear(screen);
         }
         if !watched && !home {
+            // Se la scheda non ha preso le impostazioni si riprova.
+            #[cfg(feature = "usb-boot")]
+            if crate::keep::busy() {
+                rt::park_until(rt::now() + CHECK);
+                continue;
+            }
             rt::park();
             continue;
         }
@@ -157,11 +182,74 @@ pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8], mut halves:
     }
 }
 
+/// La microSD in prestito.
+struct Lent<'a, 'c>(&'a RefCell<&'c mut Sd>);
+
+impl Disk for Lent<'_, '_> {
+    type Error = rusty_sd::Fault;
+
+    fn blocks(&self) -> u64 {
+        self.0.borrow().blocks()
+    }
+
+    fn read(&mut self, at: u64, to: &mut [u8]) -> Result<(), Self::Error> {
+        self.0.borrow_mut().read(at, to)
+    }
+}
+
+impl DiskMut for Lent<'_, '_> {
+    fn write(&mut self, at: u64, from: &[u8]) -> Result<(), Self::Error> {
+        self.0.borrow_mut().write(at, from)
+    }
+}
+
+impl rusty_files::Card for Lent<'_, '_> {
+    fn is_there(&mut self) -> bool {
+        self.0.borrow_mut().is_there()
+    }
+}
+
+/// L'app, che nelle sue pause lascia salvare le impostazioni.
+struct Guest<'a, 'c> {
+    app: &'a mut files::Session,
+    #[cfg_attr(not(feature = "usb-boot"), allow(dead_code))]
+    card: &'a RefCell<&'c mut Sd>,
+}
+
+impl Client for Guest<'_, '_> {
+    fn wait(&mut self, untidy: bool) -> Signal {
+        loop {
+            let signal = self.app.wait(untidy);
+            #[cfg(feature = "usb-boot")]
+            if signal == Signal::Rest && crate::keep::due() {
+                crate::keep::flush(&mut self.card.borrow_mut());
+                continue;
+            }
+            return signal;
+        }
+    }
+
+    fn ask(&mut self) -> Ask<'_> {
+        self.app.ask()
+    }
+
+    fn reply(&mut self, answer: Answer) {
+        self.app.reply(answer);
+    }
+
+    fn now(&self) -> Stamp {
+        self.app.now()
+    }
+}
+
 /// Serve i file a un'app finché non si chiude. `known`: la scheda è già riconosciuta. Dice se quello che si sapeva di lei non
 /// vale più.
 #[inline(never)]
 fn attend(card: &mut Sd, known: bool, id: &mut u32, desk: &mut Desk, shelf: &mut Shelf, space: &mut [u8], app: &mut files::Session) -> bool {
-    let (mut here, mut stale) = (known && card.is_there(), !known);
+    // Mentre un'app pensa, la scheda serve a chi salva le impostazioni: se la prestano, un'operazione per volta.
+    let card = RefCell::new(card);
+    let (card, app) = (&mut Lent(&card), &mut Guest { app, card: &card });
+    let (mut here, mut stale) = (known && card.0.borrow_mut().is_there(), !known);
     loop {
         match app.wait(false) {
             Signal::Over => return stale,
@@ -170,7 +258,7 @@ fn attend(card: &mut Sd, known: bool, id: &mut u32, desk: &mut Desk, shelf: &mut
         }
         if !here {
             stale = true;
-            if card.open().is_err() {
+            if card.0.borrow_mut().open().is_err() {
                 app.reply(rusty_files::error(rusty_abi::Error::Gone));
                 continue;
             }
@@ -200,6 +288,8 @@ fn look(card: &mut Sd, screen: rt::Task, space: &mut [u8], desk: &mut Desk, halv
         return false;
     }
     info!("microSD: {} MB a {} MHz, riconosciuta in {} us", card.blocks() >> 11, card.hz() / 1_000_000, rt::now() - t);
+    #[cfg(feature = "usb-boot")]
+    crate::keep::locate(card, desk);
     halves.look(card, desk, screen);
     tell(if count { survey(card, space, desk).map_or(State::Faulty, State::In) } else { State::Looking }, screen);
     true
@@ -208,6 +298,10 @@ fn look(card: &mut Sd, screen: rt::Task, space: &mut [u8], desk: &mut Desk, halv
 /// Cancella tutta la scheda e la rifà vuota, in exFAT. `true` se la scheda c'è ancora.
 #[inline(never)]
 fn wipe(card: &mut Sd, screen: rt::Task, space: &mut [u8]) -> bool {
+    if home() {
+        warn!("microSD: il sistema parte da qui, non si formatta");
+        return true;
+    }
     tell(State::Formatting, screen);
     let t = rt::now();
     let done = renew(card, Blank { label: "RUSTY", serial: t as u32, cluster: 0 }, space);
@@ -226,9 +320,17 @@ fn wipe(card: &mut Sd, screen: rt::Task, space: &mut [u8]) -> bool {
     }
 }
 
+/// Il tablet si è avviato da questa scheda.
+fn home() -> bool {
+    #[cfg(feature = "usb-boot")]
+    return crate::keep::here();
+    #[cfg(not(feature = "usb-boot"))]
+    false
+}
+
 /// I volumi, e quanto sono pieni.
 fn survey(card: &mut Sd, space: &mut [u8], desk: &mut Desk) -> Option<Card> {
-    let mut found = Card { size: card.blocks() * BLOCK as u64, volumes: [None; SHOWN], more: 0 };
+    let mut found = Card { size: card.blocks() * BLOCK as u64, volumes: [None; SHOWN], more: 0, home: home() };
     let parts = match parts(card) {
         Ok(parts) => parts,
         // La tabella non torna: la scheda c'è, i volumi no.

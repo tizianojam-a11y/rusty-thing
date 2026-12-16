@@ -7,7 +7,7 @@ cd fw\system; cargo build --release --features usb-boot --target-dir target-usb
 python tools\usbboot.py
 ```
 
-Serve `pip install esptool`. Ci vogliono 27 secondi. **Spegnendo si perde tutto**: impostazioni, rete Wi-Fi, gamepad.
+Serve `pip install esptool`. Ci vogliono 27 secondi. Spegnendo torna il sistema che sta sulla microSD (`docs/avvio-sd.md`): questo serve per provare. Le impostazioni sono le stesse.
 
 ## Come funziona
 1. `usbboot.py` aggancia la ROM e le fa mettere nella RAM interna la parte del sistema che sta lì (99 KB), poi la fa partire da `_usb_boot_entry`.
