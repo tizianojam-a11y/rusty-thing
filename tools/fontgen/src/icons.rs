@@ -222,6 +222,49 @@ fn trash(p: P) -> bool {
     bin.min(lid) < PEN - 0.1 || ribs < 1.0
 }
 
+fn mail(p: P) -> bool {
+    block(p, (16.0, 16.0), (12.0, 8.8), 2.2).abs().min(polyline(p, &[(5.0, 9.0), (16.0, 18.0), (27.0, 9.0)])) < PEN - 0.1
+}
+
+/// Una freccia che torna indietro, girando.
+fn reply(p: P) -> bool {
+    let head = polyline(p, &[(11.5, 5.5), (5.0, 12.0), (11.5, 18.5)]);
+    let way = segment(p, (5.0, 12.0), (19.5, 12.0)).min(arc(p, (19.5, 19.0), 7.0, -90.0, 0.0)).min(segment(p, (26.5, 19.0), (26.5, 25.5)));
+    head.min(way) < PEN
+}
+
+fn forward(p: P) -> bool {
+    reply((SIZE as f32 - p.0, p.1))
+}
+
+/// Un aeroplano di carta.
+fn send(p: P) -> bool {
+    let edge = [(4.5, 15.0), (27.5, 4.5), (20.5, 27.5), (14.5, 18.0), (4.5, 15.0)];
+    polyline(p, &edge).min(segment(p, (14.5, 18.0), (27.5, 4.5))) < PEN - 0.1
+}
+
+/// Una graffetta, di traverso.
+fn clip(p: P) -> bool {
+    let (x, y) = (p.0 - 16.0, p.1 - 16.0);
+    let p = ((x + y) * 0.7071 + 16.0, (y - x) * 0.7071 + 16.0);
+    let outer = segment(p, (10.5, 24.0), (10.5, 9.0)).min(arc(p, (16.0, 9.0), 5.5, 180.0, 360.0)).min(segment(p, (21.5, 9.0), (21.5, 21.5)));
+    let inner = arc(p, (18.0, 21.5), 3.5, 0.0, 180.0).min(segment(p, (14.5, 21.5), (14.5, 11.5)));
+    outer.min(inner) < PEN - 0.15
+}
+
+fn plus(p: P) -> bool {
+    segment(p, (16.0, 6.5), (16.0, 25.5)).min(segment(p, (6.5, 16.0), (25.5, 16.0))) < PEN + 0.1
+}
+
+/// Una busta aperta, o meglio: il pallino di ciò che non si è ancora letto.
+fn unread(p: P) -> bool {
+    mail(p) && (p.0 - 25.5).hypot(p.1 - 8.5) > 6.5 || (p.0 - 25.5).hypot(p.1 - 8.5) < 4.2
+}
+
+fn person(p: P) -> bool {
+    ring(p, (16.0, 11.0), 5.2).min(arc(p, (16.0, 27.5), 9.8, 180.0, 360.0)).min(segment(p, (6.2, 27.5), (25.8, 27.5))) < PEN - 0.1
+}
+
 fn draw(shape: fn(P) -> bool, size: usize) -> Image {
     let cover = |i: usize| {
         let at = |k: usize, s: usize| (k as f32 + (s as f32 + 0.5) / SAMPLES as f32) * SIZE as f32 / size as f32;
@@ -235,8 +278,9 @@ fn draw(shape: fn(P) -> bool, size: usize) -> Image {
 
 /// Nell'ordine di `rusty_ui::Icon`.
 pub fn all() -> Vec<Image> {
-    let shapes: [fn(P) -> bool; 31] = [
-        lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe, bluetooth, gamepad, clock, card, chip, speaker, camera, battery, cable, code, folder_small, page, picture, copy, carry, pen, trash,
+    let shapes: [fn(P) -> bool; 39] = [
+        lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe, bluetooth, gamepad, clock, card, chip, speaker, camera, battery, cable, code, folder_small, page, picture, copy, carry, pen, trash, mail, reply, forward, send, clip, plus, unread,
+        person,
     ];
     shapes.map(|s| draw(s, SIZE)).into()
 }
@@ -335,12 +379,52 @@ fn folder(p: P) -> bool {
     polyline(p, &[(4.5, 25.0), (4.5, 8.0), (12.5, 8.0), (15.5, 11.5), (27.5, 11.5), (27.5, 25.0), (4.5, 25.0)]) < THIN
 }
 
+/// Una cartella da lavoro.
+fn case(p: P) -> bool {
+    let body = block(p, (16.0, 18.0), (12.0, 8.6), 2.4).abs();
+    let handle = polyline(p, &[(11.5, 9.4), (11.5, 5.5), (20.5, 5.5), (20.5, 9.4)]);
+    let belt = segment(p, (4.6, 17.0), (13.4, 17.0)).min(segment(p, (18.6, 17.0), (27.4, 17.0)));
+    body.min(handle).min(belt) < THIN || block(p, (16.0, 17.2), (2.0, 2.4), 0.6).abs() < 1.0
+}
+
+fn letter(p: P) -> bool {
+    block(p, (16.0, 16.0), (12.0, 8.8), 2.2).abs().min(polyline(p, &[(5.0, 9.0), (16.0, 18.0), (27.0, 9.0)])) < THIN
+}
+
+/// Un libro aperto: il lettore.
+fn book(p: P) -> bool {
+    let side = |p: P| polyline(p, &[(16.0, 9.0), (12.0, 6.8), (4.5, 6.8), (4.5, 24.0), (12.0, 24.0), (16.0, 26.2)]);
+    side(p).min(side((SIZE as f32 - p.0, p.1))).min(segment(p, (16.0, 9.0), (16.0, 26.2))) < THIN
+}
+
+/// Un foglio con le righe, l'ultima a metà.
+fn writing(p: P) -> bool {
+    let edge = polyline(p, &[(6.5, 4.5), (25.5, 4.5), (25.5, 27.5), (6.5, 27.5), (6.5, 4.5)]);
+    let lines = [10.5, 14.8, 19.1].iter().map(|&y| segment(p, (11.0, y), (21.0, y))).fold(segment(p, (11.0, 23.0), (15.5, 23.0)), f32::min);
+    edge < THIN || lines < 1.0
+}
+
+/// Una griglia, con una casella piena.
+fn sheet(p: P) -> bool {
+    let edge = block(p, (16.0, 16.0), (12.0, 10.5), 1.6).abs();
+    let grid = [12.0, 19.0].iter().map(|&y| segment(p, (4.0, y), (28.0, y))).chain([12.5].iter().map(|&x| segment(p, (x, 5.5), (x, 26.5)))).fold(f32::MAX, f32::min);
+    edge < THIN || grid < 0.9 || block(p, (20.2, 15.5), (6.2, 2.2), 0.4) < 0.0
+}
+
+/// Un telo con le colonne, sul suo piede.
+fn slides(p: P) -> bool {
+    let board = segment(p, (4.0, 5.5), (28.0, 5.5)).min(polyline(p, &[(6.0, 5.5), (6.0, 20.5), (26.0, 20.5), (26.0, 5.5)]));
+    let foot = segment(p, (16.0, 20.5), (16.0, 23.5)).min(polyline(p, &[(10.5, 27.5), (16.0, 23.5), (21.5, 27.5)]));
+    let bars = [(11.5, 14.0), (16.0, 11.5), (20.5, 9.5)].iter().map(|&(x, y)| segment(p, (x, y), (x, 16.5))).fold(f32::MAX, f32::min);
+    board.min(foot) < THIN || bars < 1.3
+}
+
 /// Lato delle icone delle app: `rusty_bundle::ICON_SIDE`.
 pub const APP_SIZE: usize = 64;
 
 /// Le suite e le app di `apps/`: la cartella e l'icona.
 pub fn apps() -> Vec<(&'static str, Image)> {
-    let shapes: [(&'static str, fn(P) -> bool); 25] = [
+    let shapes: [(&'static str, fn(P) -> bool); 30] = [
         ("settings.suite", gear),
         ("settings.suite/wifi.app", wifi),
         ("settings.suite/bluetooth.app", bluetooth),
@@ -365,6 +449,12 @@ pub fn apps() -> Vec<(&'static str, Image)> {
         ("games.suite/alleycat.app", cat),
         ("sd.suite", card),
         ("sd.suite/files.app", folder),
+        ("office.suite", case),
+        ("office.suite/mail.app", letter),
+        ("office.suite/pdf.app", book),
+        ("office.suite/word.app", writing),
+        ("office.suite/xcel.app", sheet),
+        ("office.suite/prez.app", slides),
     ];
     shapes.map(|(folder, shape)| (folder, draw(shape, APP_SIZE))).into()
 }

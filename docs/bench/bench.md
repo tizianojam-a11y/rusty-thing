@@ -129,5 +129,8 @@
 | 2026-12-16 | dopo c467233 | scaricamento cifrato di 4 MB in un'app | 274 KB/s | app `wires`, ChaCha20-Poly1305; il limite è la radio in ricezione (380-510 KB/s senza cifratura) |
 | 2026-12-16 | dopo c467233 | cassaforte di un'app: 3000 byte riletti / scritti e verificati | 10-12 / 25-30 ms | `rusty-settings::vault`, 16 settori |
 | 2026-12-16 | dopo c467233 | 600 byte imprevedibili chiesti da un'app | 222-259 us | `rusty-bsp::dice` |
+| 2026-12-16 | dopo ef42a8d | posta, capire 24 lettere d'elenco / una lettera HTML da 60 KB | 15 / 24 ms | app `letters`, server in memoria, senza rete |
+| 2026-12-16 | dopo ef42a8d | posta, impaginare la lettera da 60 KB (320 paragrafi) / disegnarne una schermata | 44 / 4,9 ms | app `letters`, caratteri Inter disegnati dall'app, due core |
+| 2026-12-16 | dopo ef42a8d | posta, aprire l'app (programma da 2,6 MB, 4 caratteri da 125 KB compresi); pila usata | 80 ms; 22 KB | app `letters`, quota di pila 48 KB |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

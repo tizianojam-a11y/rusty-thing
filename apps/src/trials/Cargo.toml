@@ -7,6 +7,9 @@ description = "App che provano il sistema: aprire e chiudere tante volte, sbagli
 
 [dependencies]
 files = { path = "../files" }
+mail = { path = "../mail" }
+rusty-mail = { path = "../../../crates/rusty-mail" }
+rusty-type = { path = "../../../crates/rusty-type" }
 rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc"] }
 rusty-tls = { path = "../../../crates/rusty-tls" }
 rusty-ui = { path = "../../../crates/rusty-ui" }

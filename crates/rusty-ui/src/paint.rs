@@ -98,6 +98,11 @@ impl<'a> Painter<'a> {
         Painter { buf: self.buf, width: self.width, y0: self.y0, clip: cut(self.clip, r), theme: self.theme }
     }
 
+    /// La zona in cui si scrive: la fascia, o ciò che ne resta con [`Painter::clipped`].
+    pub fn area(&self) -> Rect {
+        self.clip
+    }
+
     /// `false` se `r` non ha nulla in questa fascia: chi disegna può saltarlo per intero.
     #[inline]
     pub fn touches(&self, r: Rect) -> bool {
@@ -288,14 +293,18 @@ impl<'a> Painter<'a> {
     }
 
     fn blit(&mut self, g: &Glyph, bits: &[u8], x: i32, base: i32, ramp: &Ramp) {
-        let at = Rect::new(x + g.dx as i32, base + g.dy as i32, g.w as i32, g.h as i32);
+        self.mask(&bits[g.at as usize..], Rect::new(x + g.dx as i32, base + g.dy as i32, g.w as i32, g.h as i32), ramp);
+    }
+
+    /// Un'immagine di coperture a 4 bit, grande quanto `at`: due pixel per byte, ogni riga su un byte nuovo.
+    pub fn mask(&mut self, bits: &[u8], at: Rect, ramp: &Ramp) {
         let c = cut(self.clip, at);
         if c.w <= 0 || c.h <= 0 {
             return;
         }
-        let pitch = (g.w as usize).div_ceil(2);
+        let pitch = (at.w as usize).div_ceil(2);
         for y in c.y..c.bottom() {
-            let src = &bits[g.at as usize + (y - at.y) as usize * pitch..][..pitch];
+            let src = &bits[(y - at.y) as usize * pitch..][..pitch];
             let dst = self.span(y, c.x, c.right());
             if c.w == at.w {
                 let (pairs, last) = dst.as_chunks_mut::<2>();

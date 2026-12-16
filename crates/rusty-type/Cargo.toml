@@ -1,0 +1,11 @@
+[package]
+name = "rusty-type"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Caratteri a ogni grandezza e testo che va a capo, per le app con documenti."
+
+[dependencies]
+rusty-ui = { path = "../rusty-ui" }
+ttf-parser = { version = "=0.25.1", default-features = false, features = ["no-std-float"] }
+ab_glyph_rasterizer = { version = "=0.1.10", default-features = false, features = ["libm"] }

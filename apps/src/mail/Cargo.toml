@@ -1,0 +1,14 @@
+[package]
+name = "mail"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Rusty-M4il: la posta di Google, di Microsoft e di chiunque parli IMAP."
+
+[dependencies]
+rusty-mail = { path = "../../../crates/rusty-mail" }
+rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc"] }
+rusty-time = { path = "../../../crates/rusty-time" }
+rusty-tls = { path = "../../../crates/rusty-tls" }
+rusty-type = { path = "../../../crates/rusty-type" }
+rusty-ui = { path = "../../../crates/rusty-ui" }

@@ -237,6 +237,8 @@ mod outside {
         Over(Error),
     }
     static WIRES: Mutex<Vec<Option<Arc<Mutex<Wire>>>>> = Mutex::new(Vec::new());
+    /// Server finti: chi cerca questo nome a questa porta trova quest'altra, su questo PC.
+    pub static STAND_INS: Mutex<Vec<(&'static str, u16, u16)>> = Mutex::new(Vec::new());
     pub static KEPT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
     pub fn random(to: &mut [u8]) {
@@ -253,6 +255,8 @@ mod outside {
             return Err(Error::Busy);
         }
         let wire = Arc::new(Mutex::new(Wire::Opening));
+        let stand_in = STAND_INS.lock().unwrap().iter().find(|s| s.0 == name && s.1 == port).map(|s| s.2);
+        let (name, port) = stand_in.map_or((name, port), |p| ("127.0.0.1", p));
         let (ours, name) = (wire.clone(), name.to_string());
         thread::spawn(move || {
             let done = match TcpStream::connect((&*name, port)) {

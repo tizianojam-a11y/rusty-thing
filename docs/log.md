@@ -1,5 +1,12 @@
 # Log delle sessioni
 
+## 2026-12-16 (il client di posta)
+- **Rusty-M4il**: Gmail, Outlook/Hotmail e qualunque server IMAP. Elenco, lettura, allegati sulla microSD, risposte, cestino. Passi per l'utente: `docs/posta.md`.
+- Sotto ci sono tre pezzi per tutte le app: rete cifrata TLS 1.3 (ADR 0017), una cassaforte per app, e `rusty-type`, che impagina testi con quattro tagli di Inter in quasi tutti gli alfabeti europei.
+- Provato nel simulatore contro un server finto ma cifrato davvero (`sim/tests/mail.rs`), e misurato sulla scheda senza rete. **Mai entrato in una casella vera**: serve l'utente, le password le scrive lui.
+- Password e permessi stanno nella flash non cifrati, come quella del Wi-Fi.
+- Prossimo: Rusty-PDF.
+
 ## 2026-12-16 (installare le app, e aprire i file con la loro app)
 - **B3 fatto**: una cartella copiata in `App/` sulla microSD è un'app installata. Se manca qualcosa compare spenta e dice che cosa. `docs/adr/0016`.
 - **Sfoglia apre ogni file con la sua app**, se c'è: pulsante «Apri con…», o un secondo tocco sul nome. Uscendo si torna a Sfoglia, dov'era.

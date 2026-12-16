@@ -109,9 +109,10 @@ static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::new(Lang::It, 80));
 
 /// I programmi delle app del sistema, per `id` della loro scheda. Li compila `build.rs`.
-static PROGRAMS: [(&str, &[u8]); 2] = [
+static PROGRAMS: [(&str, &[u8]); 3] = [
     ("rusty.sandbox.try", include_bytes!(concat!(env!("APPS"), "/scenes"))),
     ("rusty.sd.files", include_bytes!(concat!(env!("APPS"), "/files"))),
+    ("rusty.office.mail", include_bytes!(concat!(env!("APPS"), "/mail"))),
 ];
 static PROGRAM_IDS: [&str; PROGRAMS.len()] = {
     let mut ids = [""; PROGRAMS.len()];
@@ -844,7 +845,7 @@ fn main() -> ! {
             until(screen, false);
         }
         let mut open = |(name, file): (&'static str, &[u8]), card: bool, memory: u32| {
-            let quota = rusty_bundle::Quota { stack: if name == "wires" { 40 } else { 24 }, memory, card, net: name == "wires" || card };
+            let quota = rusty_bundle::Quota { stack: match name { "wires" => 40, "letters" => 48, _ => 24 }, memory, card, net: name == "wires" || card };
             trip.start(rusty_bundle::Launch { id: name, quota, place: "", file: "" });
             let (_, note, baton) = trip.now();
             let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, english: false, opener: &|_| None, baton };
@@ -863,6 +864,7 @@ fn main() -> ! {
                 go_with!($p, false)
             };
         }
+        info!("prova: posta, {:?}", go!(program!("letters")));
         // Un gesto per apertura, dai due core: solo il primo di ogni giro è lecito. Vedi `jail.rs`.
         const TRIALS: u32 = 30;
         let wrong = (0..2 * TRIALS).filter(|n| matches!(open(program!("jail"), false, (8 << 10) + n * 64), Ok(app::End::Well)) != (n % TRIALS == 0)).count();

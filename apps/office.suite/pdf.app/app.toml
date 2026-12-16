@@ -1,0 +1,4 @@
+id = rusty.office.pdf
+name = Rusty-PDF
+version = 0.1.0
+main = bin/pdf

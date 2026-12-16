@@ -1,0 +1,4 @@
+id = rusty.office.prez
+name = Rusty-Pr3z
+version = 0.1.0
+main = bin/prez

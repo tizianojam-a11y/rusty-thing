@@ -1,0 +1,4 @@
+id = rusty.office.word
+name = Rusty-W0rd
+version = 0.1.0
+main = bin/word

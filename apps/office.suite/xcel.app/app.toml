@@ -1,0 +1,4 @@
+id = rusty.office.xcel
+name = Rusty-Xc3l
+version = 0.1.0
+main = bin/xcel

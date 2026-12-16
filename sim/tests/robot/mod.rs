@@ -117,6 +117,46 @@ impl Robot {
         self.still();
     }
 
+    /// Scrive sulla tastiera, che è alle lettere minuscole e occupa il fondo dello schermo.
+    pub fn write(&self, text: &str) {
+        use rusty_ui::keyboard::{Key, Keyboard, Page};
+        let (mut k, mut page) = (Keyboard::new(240), Page::Letters);
+        for c in text.chars() {
+            let press = |k: &mut Keyboard, key: Key| {
+                let r = k.find(key)?;
+                let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+                self.finger(Some((x, y)), 40);
+                self.finger(None, 40);
+                k.touch(rusty_ui::input::Gesture::Down { x, y }, 0, &mut Default::default());
+                k.touch(rusty_ui::input::Gesture::Up, 0, &mut Default::default());
+                Some(())
+            };
+            for other in [page, Page::Letters, Page::Symbols, Page::Accents] {
+                if other != page {
+                    press(&mut k, Key::Go(other)).unwrap();
+                    page = other;
+                }
+                if press(&mut k, Key::Char(c)).is_some() {
+                    break;
+                }
+            }
+        }
+        if page != Page::Letters {
+            let r = k.find(Key::Go(Page::Letters)).unwrap();
+            self.finger(Some((r.x + r.w / 2, r.y + r.h / 2)), 40);
+            self.finger(None, 40);
+        }
+        self.still();
+    }
+
+    /// Cancella un carattere alla volta.
+    pub fn erase(&self, times: usize) {
+        for _ in 0..times {
+            self.finger(Some((930, 490)), 60);
+            self.finger(None, 60);
+        }
+    }
+
     /// Trascina in su, e lascia andare in corsa.
     pub fn drag(&self, x: i32, from: i32, to: i32) {
         for n in 0..=20 {

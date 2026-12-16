@@ -312,6 +312,8 @@ pub struct TextField {
     buf: [u8; Self::CAPACITY],
     len: usize,
     visible: bool,
+    /// Non è un segreto: niente pallini e niente occhio.
+    open: bool,
     eye: Button,
 }
 
@@ -320,14 +322,19 @@ impl TextField {
 
     pub const fn new(rect: Rect) -> Self {
         let eye = Rect::new(rect.right() - 76, rect.y + 4, 72, rect.h - 8);
-        Self { rect, buf: [0; Self::CAPACITY], len: 0, visible: false, eye: Button::new(eye) }
+        Self { rect, buf: [0; Self::CAPACITY], len: 0, visible: false, open: false, eye: Button::new(eye) }
     }
 
     pub fn as_bytes(&self) -> &[u8] {
         &self.buf[..self.len]
     }
 
-    fn text(&self) -> &str {
+    /// Ciò che si scrive non è un segreto, fino al prossimo [`Self::wipe`].
+    pub fn reveal(&mut self) {
+        self.open = true;
+    }
+
+    pub fn text(&self) -> &str {
         // `push` aggiunge caratteri interi e `pop` li toglie interi: è sempre UTF-8.
         core::str::from_utf8(self.as_bytes()).unwrap_or_default()
     }
@@ -355,13 +362,13 @@ impl TextField {
     pub fn wipe(&mut self, dirty: &mut Bands) {
         erase(&mut self.buf);
         self.len = 0;
-        self.visible = false;
+        (self.visible, self.open) = (false, false);
         dirty.mark(self.rect);
     }
 
     /// L'occhio mostra o nasconde il testo.
     pub fn touch(&mut self, g: Gesture, dirty: &mut Bands) {
-        if self.eye.touch(g, dirty) {
+        if !self.open && self.eye.touch(g, dirty) {
             self.visible = !self.visible;
             dirty.mark(self.rect);
         }
@@ -377,11 +384,14 @@ impl TextField {
         }
         p.round(self.rect, R12, Color::Accent, Color::Screen);
         p.round(self.rect.inset(2), R12, Color::Panel, Color::Accent);
-        let icon = if self.visible { Icon::EyeOff } else { Icon::Eye };
-        self.eye.paint_icon(p, icon, Color::Text, Color::Panel);
+        if !self.open {
+            let icon = if self.visible { Icon::EyeOff } else { Icon::Eye };
+            self.eye.paint_icon(p, icon, Color::Text, Color::Panel);
+        }
 
-        let room = Rect::new(self.rect.x + 22, self.rect.y + 2, self.eye.rect.x - self.rect.x - 30, self.rect.h - 4);
-        let visible = self.visible;
+        let right = if self.open { self.rect.right() - 14 } else { self.eye.rect.x - 8 };
+        let room = Rect::new(self.rect.x + 22, self.rect.y + 2, right - self.rect.x - 22, self.rect.h - 4);
+        let visible = self.visible || self.open;
         let shown = self.text().chars().map(move |c| if visible { font::unambiguous(c) } else { BULLET });
         // Se non ci sta tutto si vede la fine, che è ciò che si sta scrivendo.
         let w = BODY.width(shown.clone());

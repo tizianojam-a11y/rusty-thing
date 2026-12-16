@@ -63,6 +63,16 @@ impl Piece {
         cst.root.decoded().map(|d| d.into_owned()).unwrap_or_default()
     }
 
+    /// Per leggerne i byte un pezzo per volta.
+    pub fn opener(&self) -> Opener {
+        let is = |e: &str| self.encoding.eq_ignore_ascii_case(e);
+        match () {
+            () if is("base64") => Opener::Base64 { held: 0, count: 0 },
+            () if is("quoted-printable") => Opener::Quoted(Vec::new()),
+            () => Opener::Plain,
+        }
+    }
+
     /// Il testo, se lo è.
     pub fn page(&self, raw: &[u8]) -> Page {
         let kind = format!("text/plain; charset=\"{}\"", if self.charset.is_empty() { "utf-8" } else { &self.charset });
@@ -78,6 +88,68 @@ impl Piece {
         let mut whole = format!("Content-Type: {}\r\nContent-Transfer-Encoding: {}\r\n\r\n", clean(kind), clean(&self.encoding)).into_bytes();
         whole.extend_from_slice(raw);
         whole
+    }
+}
+
+/// Legge i byte di un allegato via via che arrivano: vedi [`Piece::opener`].
+pub enum Opener {
+    Base64 { held: u32, count: u32 },
+    /// Ciò che resta dall'ultimo `=`.
+    Quoted(Vec<u8>),
+    Plain,
+}
+
+impl Opener {
+    /// Il pezzo seguente. `last`: dopo non c'è altro.
+    pub fn open(&mut self, raw: &[u8], last: bool) -> Vec<u8> {
+        match self {
+            Opener::Plain => raw.to_vec(),
+            Opener::Base64 { held, count } => {
+                let mut out = Vec::with_capacity(raw.len() * 3 / 4 + 3);
+                for b in raw {
+                    let v = match b {
+                        b'A'..=b'Z' => b - b'A',
+                        b'a'..=b'z' => b - b'a' + 26,
+                        b'0'..=b'9' => b - b'0' + 52,
+                        b'+' => 62,
+                        b'/' => 63,
+                        _ => continue,
+                    };
+                    *held = *held << 6 | u32::from(v);
+                    *count += 6;
+                    if *count >= 8 {
+                        *count -= 8;
+                        out.push((*held >> *count) as u8);
+                    }
+                }
+                out
+            }
+            Opener::Quoted(held) => {
+                held.extend_from_slice(raw);
+                let (mut out, mut i) = (Vec::with_capacity(held.len()), 0);
+                while i < held.len() {
+                    if held[i] != b'=' {
+                        out.push(held[i]);
+                        i += 1;
+                        continue;
+                    }
+                    let hex = |n: usize| held.get(i + n).and_then(|b| (*b as char).to_digit(16));
+                    match (hex(1), hex(2)) {
+                        (Some(a), Some(b)) => {
+                            out.push((a * 16 + b) as u8);
+                            i += 3;
+                        }
+                        _ if i + 2 >= held.len() && !last => break,
+                        // Un a capo che non c'era.
+                        _ if held[i + 1..].starts_with(b"\r\n") => i += 3,
+                        _ if held[i + 1..].starts_with(b"\n") => i += 2,
+                        _ => i += 1,
+                    }
+                }
+                held.drain(..i);
+                out
+            }
+        }
     }
 }
 
@@ -246,6 +318,21 @@ mod tests {
         assert_eq!(p.decode(b"AAEC\r\n/w==\r\n"), [0, 1, 2, 255]);
         let p = Piece { kind: "text/plain".into(), charset: "utf-8".into(), encoding: "8bit".into(), ..Piece::default() };
         assert_eq!(p.page("è così".as_bytes()).text(), "è così\n");
+    }
+
+    #[test]
+    fn attachments_open_a_bit_at_a_time() {
+        for (encoding, raw, want) in [("BASE64", &b"AAEC\r\n/wB+\r\nfg==\r\n"[..], &[0, 1, 2, 255, 0, 126, 126][..]), ("quoted-printable", b"uno=3D=\r\ndue\r\n=E8", b"uno=due\r\n\xE8"), ("8bit", b"a=b", b"a=b")] {
+            let p = Piece { encoding: encoding.into(), ..Piece::default() };
+            for step in 1..=raw.len() {
+                let mut o = p.opener();
+                let mut got = Vec::new();
+                for (i, c) in raw.chunks(step).enumerate() {
+                    got.extend(o.open(c, (i + 1) * step >= raw.len()));
+                }
+                assert_eq!(got, want, "{encoding} a pezzi di {step}");
+            }
+        }
     }
 
     #[test]

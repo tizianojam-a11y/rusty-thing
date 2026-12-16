@@ -32,7 +32,7 @@ use rusty_hal::{SCREEN_H, SCREEN_W, TouchState};
 use rusty_time::DateTime;
 
 /// Ciò che fa parte del sistema. Le cartelle vere sono in `apps/`.
-pub static SYSTEM: [Item; 6] = {
+pub static SYSTEM: [Item; 7] = {
     macro_rules! suite {
         ($suite:literal, [$($app:literal),*]) => {{
             const CARD: &str = include_str!(concat!("../../../apps/", $suite, "/suite.toml"));
@@ -57,6 +57,7 @@ pub static SYSTEM: [Item; 6] = {
         suite!("youtube.suite", ["search.app", "watch.app"]),
         suite!("games.suite", ["paratrooper.app", "alleycat.app"]),
         suite!("sd.suite", ["files.app"]),
+        suite!("office.suite", ["mail.app", "pdf.app", "word.app", "xcel.app", "prez.app"]),
     ]
 };
 
@@ -900,7 +901,7 @@ mod tests {
             let Shown::Suite(suite, m) = world else { panic!() };
             assert_eq!(home.apps.iter().flatten().count(), suite.apps.len(), "{}", suite.folder);
             // Una suite accesa ha almeno un'app che si apre.
-            let opens = home.apps.iter().flatten().any(|a| a.ready(&["rusty.sd.files"]));
+            let opens = home.apps.iter().flatten().any(|a| a.ready(&["rusty.sd.files", "rusty.office.mail"]));
             assert_eq!(opens, world.ready(&[]), "{}", suite.folder);
             for lang in Lang::ALL {
                 assert!(TITLE.width(world.name(lang).chars()) <= WORLD_AT.w);

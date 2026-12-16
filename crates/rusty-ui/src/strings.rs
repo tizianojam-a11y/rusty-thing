@@ -132,6 +132,8 @@ strings! {
     MinLength: "Almeno 8 caratteri", "At least 8 characters";
     Connect: "Connetti", "Connect";
     Rename: "Rinomina", "Rename";
+    Next: "Avanti", "Next";
+    NewLine: "A capo", "Return";
     Space: "spazio", "space";
     Bluetooth: "Bluetooth", "Bluetooth";
     Nearby: "Dispositivi vicini", "Nearby devices";

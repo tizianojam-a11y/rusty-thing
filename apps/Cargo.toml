@@ -7,7 +7,7 @@
 # simulatore la usa sul PC. Il sistema le mette nel firmware da solo, vedi `fw/system/build.rs`.
 [workspace]
 resolver = "2"
-members = ["src/files", "src/scenes", "src/trials"]
+members = ["src/files", "src/mail", "src/scenes", "src/trials"]
 
 [profile.release]
 opt-level = 3
@@ -16,3 +16,31 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 strip = true
+
+# Ciò che parla coi server lavora su poche righe per volta: meglio piccolo. I conti (cifre, caratteri, pixel) restano veloci.
+[profile.release.package]
+mail = { opt-level = "s" }
+rusty-mail = { opt-level = "s" }
+rustls = { opt-level = "s" }
+imap-codec = { opt-level = "s" }
+imap-types = { opt-level = "s" }
+io-imap = { opt-level = "s" }
+io-smtp = { opt-level = "s" }
+io-sasl = { opt-level = "s" }
+mime-rs = { opt-level = "s" }
+nom = { opt-level = "s" }
+abnf-core = { opt-level = "s" }
+chumsky = { opt-level = "s" }
+chrono = { opt-level = "s" }
+der = { opt-level = "s" }
+spki = { opt-level = "s" }
+pkcs8 = { opt-level = "s" }
+pkcs1 = { opt-level = "s" }
+sec1 = { opt-level = "s" }
+rustls-webpki = { opt-level = "s" }
+rustls-rustcrypto = { opt-level = "s" }
+encoding_rs = { opt-level = "s" }
+bounded-static = { opt-level = "s" }
+base64-codec = { opt-level = "s" }
+quoted-printable-codec = { opt-level = "s" }
+crypto-primes = { opt-level = "s" }

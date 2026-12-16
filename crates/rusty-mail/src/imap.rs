@@ -42,10 +42,10 @@ use io_imap::{
     sasl::auth_xoauth2::{ImapAuthXoauth2, ImapAuthXoauth2Options},
 };
 
-/// La risposta più lunga che si accetta: un allegato.
-const MOST: u32 = 12 << 20;
-/// Byte oltre i quali un allegato non si scarica. In base64 sono quattro terzi.
-pub const BIGGEST: u32 = 8 << 20;
+/// La risposta più lunga che si accetta. Gli allegati si chiedono a pezzi.
+const MOST: u32 = 4 << 20;
+/// Byte oltre i quali un allegato non si scarica: nessun server ne accetta di così grandi.
+pub const BIGGEST: u32 = 64 << 20;
 
 /// Che cosa si tiene in una cartella.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -238,9 +238,18 @@ impl<W: Wire> Post<W> {
 
     /// Un pezzo com'è scritto nella lettera. Non la segna come letta.
     pub async fn piece(&mut self, uid: u32, piece: &Piece) -> Result<Vec<u8>, Error> {
+        self.take(uid, piece, None).await
+    }
+
+    /// Solo `len` byte di un pezzo, da `at`. Se ne arrivano di meno è finito.
+    pub async fn part(&mut self, uid: u32, piece: &Piece, (at, len): (u32, u32)) -> Result<Vec<u8>, Error> {
+        self.take(uid, piece, NonZeroU32::new(len).map(|len| (at, len))).await
+    }
+
+    async fn take(&mut self, uid: u32, piece: &Piece, partial: Option<(u32, NonZeroU32)>) -> Result<Vec<u8>, Error> {
         let path: Vec<NonZeroU32> = piece.path.iter().filter_map(|n| NonZeroU32::new(*n)).collect();
         let section = Section::Part(Part(Vec1::try_from(path).map_err(|_| Error::Strange)?));
-        let items = vec![MessageDataItemName::BodyExt { section: Some(section), partial: None, peek: true }];
+        let items = vec![MessageDataItemName::BodyExt { section: Some(section), partial, peek: true }];
         for item in self.fetch(one(uid)?, true, items).await?.into_iter().flatten() {
             if let MessageDataItem::BodyExt { data, .. } = item {
                 return Ok(data.into_option().map(|d| d.into_owned()).unwrap_or_default());

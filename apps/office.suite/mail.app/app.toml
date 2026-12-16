@@ -1,0 +1,9 @@
+id = rusty.office.mail
+name = Rusty-M4il
+version = 0.1.0
+main = bin/mail
+# Gli allegati si salvano sulla microSD.
+card = yes
+net = yes
+stack = 48
+memory = 8192

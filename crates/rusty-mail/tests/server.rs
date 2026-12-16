@@ -101,6 +101,7 @@ fn a_morning_with_the_mail() {
                 ("§ SELECT INBOX", "* FLAGS (\\Seen)\r\n* 42 EXISTS\r\n* 0 RECENT\r\n* OK [UIDVALIDITY 3] si\r\n§ OK [READ-WRITE] aperta\r\n"),
                 ("§ FETCH 41:42 (UID FLAGS BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS (From Reply-To To Cc Subject Date Message-ID References)])", &heads),
                 ("§ UID FETCH 911 BODY.PEEK[1.2]", &piece),
+                ("§ UID FETCH 911 BODY.PEEK[2]<4096.8192>", "* 42 FETCH (UID 911 BODY[2]<4096> {4}\r\nAAEC)\r\n§ OK fatto\r\n"),
                 ("§ UID STORE 911 +FLAGS.SILENT (\\Seen)", "§ OK fatto\r\n"),
                 ("§ UID MOVE 907 [Gmail]/Cestino", "* 41 EXPUNGE\r\n§ OK fatto\r\n"),
                 ("§ LOGOUT", "* BYE ciao\r\n§ OK fatto\r\n"),
@@ -122,6 +123,8 @@ fn a_morning_with_the_mail() {
             assert_eq!(text.path, [1, 2]);
             let page = text.page(&post.piece(h.uid, text).await?);
             assert_eq!(page.text(), "Ciao mondo\n");
+            let file = h.attachments().next().unwrap();
+            assert_eq!(post.part(h.uid, file, (4096, 8192)).await?, b"AAEC");
             post.mark(h.uid, Mark::Seen, true).await?;
             post.carry(heads[1].uid, &folders[1].path).await?;
             post.leave().await

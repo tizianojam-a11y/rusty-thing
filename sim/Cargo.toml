@@ -17,5 +17,10 @@ png = "0.17"
 # Le app, provate dentro il sistema finto: `sim/tests`.
 [dev-dependencies]
 files = { path = "../apps/src/files" }
+mail = { path = "../apps/src/mail" }
+rusty-mail = { path = "../crates/rusty-mail" }
+rusty-tls = { path = "../crates/rusty-tls" }
+rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12"] }
+rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, features = ["alloc", "tls12"] }
 rusty-sdk = { path = "../crates/rusty-sdk", features = ["alloc"] }
 jpeg-encoder = "0.6"
