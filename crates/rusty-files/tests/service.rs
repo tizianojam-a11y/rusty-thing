@@ -163,8 +163,6 @@ fn the_card_can_leave_at_any_moment() {
     assert_eq!(s.path(CARD, ""), Err(Error::Gone));
     assert_eq!(s.path(OPEN, "1/a"), Err(Error::Gone));
     reader.insert(card);
-    // La prima richiesta può ancora trovare il lettore vuoto.
-    let _ = s.path(CARD, "");
     assert_ne!(s.path(CARD, "").unwrap().value, id, "è un'altra storia, e si vede");
     assert_eq!(s.ask(Ask { op: READ, file: a, data: Data::To(&mut [0; 64]), ..Ask::default() }), Err(Error::NotFound));
     assert_eq!(s.get("1/a").unwrap(), b"uno");
@@ -200,6 +198,18 @@ fn two_volumes_take_turns() {
             assert_eq!(&data[..n], text.as_bytes());
         }
     }
+    // Chi prepara un file nell'uno e intanto legge dall'altro non perde niente.
+    let draft = s.ask(Ask { op: CREATE, path: "2/copia", ..Ask::default() }).unwrap().value;
+    for n in 0..40 {
+        let mut data = [0; 10];
+        s.ask(Ask { op: READ, file: one, data: Data::To(&mut data), ..Ask::default() }).unwrap();
+        s.ask(Ask { op: WRITE, file: draft, data: Data::From(&data), ..Ask::default() }).unwrap();
+        s.path(FOLDER, &format!("1/{n}")).unwrap();
+        s.path(FOLDER, &format!("2/{n}")).unwrap();
+    }
+    s.ask(Ask { op: COMMIT, file: draft, path: "2/copia", ..Ask::default() }).unwrap();
+    assert_eq!(s.get("2/copia").unwrap(), b"nel primo\0".repeat(40));
+    assert_eq!(s.get("1/a").unwrap(), b"nel primo");
 }
 
 #[test]

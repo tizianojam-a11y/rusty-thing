@@ -6,4 +6,6 @@ publish = false
 description = "App che provano il sistema: aprire e chiudere tante volte, sbagliare, bloccarsi, mentire. Entrano solo nel firmware di prova."
 
 [dependencies]
+files = { path = "../files" }
 rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc"] }
+rusty-ui = { path = "../../../crates/rusty-ui" }

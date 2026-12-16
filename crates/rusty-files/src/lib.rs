@@ -3,7 +3,8 @@
 //! Chi ospita l'app mette insieme le richieste ([`Client`]), dopo averne controllato la memoria; qui si guarda solo che
 //! cosa vogliono dire. Niente di ciò che c'è dentro è fidato: un numero sbagliato dà un errore, mai un panico.
 //!
-//! Il volume resta aperto tra una richiesta e l'altra: riaprirlo costerebbe dodici letture ogni volta.
+//! Il volume resta aperto tra una richiesta e l'altra, perché riaprirlo costerebbe dodici letture ogni volta; e chi ne usa
+//! due insieme, per esempio per copiare dall'uno all'altro, li alterna senza riaprirli.
 
 #![no_std]
 #![deny(unsafe_code)]
@@ -17,7 +18,7 @@ use rusty_abi::{
     Error,
     file::{self, Answer, Entry},
 };
-use rusty_fs::{Desk, Dir, DiskMut, Draft, Fault, File, Parts, Stamp, Time, Volume, parts};
+use rusty_fs::{Desk, Dir, DiskMut, Draft, Fault, File, Parts, Paused, Stamp, Time, Volume, parts};
 
 /// Una scheda che può sparire.
 pub trait Card: DiskMut {
@@ -127,12 +128,14 @@ pub struct Shelf {
     /// Quanti se ne sono aperti: ogni numero si usa una volta sola, così chi ha chiuso un file non ne legge un altro.
     count: u32,
     parts: Parts,
+    /// Gli ultimi volumi lasciati per un altro.
+    paused: [Option<(u32, Paused)>; 2],
     changed: bool,
 }
 
 impl Shelf {
     pub const fn new() -> Self {
-        Self { slots: [const { None }; file::OPEN_MOST], draft: None, count: 0, parts: Parts::NONE, changed: false }
+        Self { slots: [const { None }; file::OPEN_MOST], draft: None, count: 0, parts: Parts::NONE, paused: [None, None], changed: false }
     }
 
     fn put(&mut self, volume: u32, open: Open) -> Got<u32> {
@@ -141,6 +144,18 @@ impl Shelf {
         let ticket = self.count << 3 | free as u32;
         self.slots[free] = Some(Slot { ticket, volume, open });
         Ok(ticket)
+    }
+
+    /// Mette da parte un volume. Se non c'è posto lascia l'altro, ma mai quello dove c'è un file in preparazione.
+    fn pause(&mut self, n: u32, volume: Paused) {
+        let drafting = self.slots.iter().flatten().find(|s| matches!(s.open, Open::Draft)).map(|s| s.volume);
+        let free = self.paused.iter().position(Option::is_none);
+        let free = free.or_else(|| self.paused.iter().position(|p| p.as_ref().map(|p| p.0) != drafting));
+        self.paused[free.unwrap_or(0)] = Some((n, volume));
+    }
+
+    fn resume(&mut self, n: u32) -> Option<Paused> {
+        self.paused.iter_mut().find(|p| p.as_ref().is_some_and(|p| p.0 == n))?.take().map(|p| p.1)
     }
 
     fn slot(&mut self, ticket: u32) -> Got<&mut Option<Slot>> {
@@ -199,6 +214,7 @@ fn parent<'a, D: Card>(v: &mut Volume<D>, path: &'a str) -> Result<(Dir, &'a str
 pub fn serve<D: Card>(card: &mut D, id: u32, desk: &mut Desk, shelf: &mut Shelf, room: &mut [u8], client: &mut impl Client) -> Stop {
     shelf.slots.iter_mut().for_each(|s| *s = None);
     shelf.draft = None;
+    shelf.paused = [None, None];
     shelf.changed = false;
     shelf.parts = match parts(card) {
         Ok(p) => p,
@@ -235,7 +251,11 @@ pub fn serve<D: Card>(card: &mut D, id: u32, desk: &mut Desk, shelf: &mut Shelf,
                 continue;
             }
         };
-        let mut v = match Volume::open(&mut *card, shelf.parts[n as usize - 1], desk) {
+        let opened = match shelf.resume(n) {
+            Some(paused) => Ok(Volume::resume(&mut *card, paused, desk)),
+            None => Volume::open(&mut *card, shelf.parts[n as usize - 1], desk),
+        };
+        let mut v = match opened {
             Ok(v) => v,
             Err(fault) => match explain(fault) {
                 Some(e) => {
@@ -250,11 +270,12 @@ pub fn serve<D: Card>(card: &mut D, id: u32, desk: &mut Desk, shelf: &mut Shelf,
             let now = client.now();
             let ask = client.ask();
             let answer = match shelf.volume(&ask) {
-                // Un altro volume: si chiude questo, e la richiesta si rilegge.
+                // Un altro volume: si mette da parte questo, e la richiesta si rilegge.
                 Ok(Some(other)) if other != n => {
                     if untidy && matches!(v.sync(), Err(Fault::Disk(_))) {
                         return gone(&mut |a| client.reply(a));
                     }
+                    shelf.pause(n, v.pause());
                     waiting = true;
                     continue 'volume;
                 }

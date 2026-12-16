@@ -105,27 +105,33 @@ pub struct List {
     count: usize,
     /// Scorrimento in 1/256 di pixel.
     pos: i32,
-    /// Velocità in 1/256 di pixel al millisecondo.
+    /// Velocità in 1/65536 di pixel al millisecondo: con meno cifre la frenata di un quadro si arrotonda a zero, e un
+    /// elenco lento non si ferma più.
     speed: i32,
     pressed: Option<usize>,
     /// Dito sull'elenco: dov'era all'ultimo gesto, e se sta già trascinando.
     finger: Option<(i32, bool)>,
     /// Istante dell'ultimo movimento, del dito o dell'inerzia.
     moved_at: u64,
+    /// Istante in cui il dito si è appoggiato.
+    down_at: u64,
 }
+
+/// Un dito fermo su una riga per questo tempo la tiene premuta.
+const HOLD_US: u64 = 500_000;
 
 /// Costante di tempo dell'inerzia: dopo questo intervallo la velocità è scesa a circa un terzo.
 const GLIDE_US: i32 = 350_000;
 /// Sotto questa velocità (circa 20 px/s) l'elenco si ferma.
-const STILL: i32 = 5;
+const STILL: i32 = 5 << 8;
 /// Velocità massima di un lancio, circa 8 schermi al secondo: oltre è un errore di lettura.
-const FASTEST: i32 = 1_200;
+const FASTEST: i32 = 1_200 << 8;
 /// Un dito fermo da tanto, quando si stacca, non lancia l'elenco.
 const FLING_US: u64 = 60_000;
 
 impl List {
     pub const fn new(rect: Rect, row: i32) -> Self {
-        Self { rect, row, count: 0, pos: 0, speed: 0, pressed: None, finger: None, moved_at: 0 }
+        Self { rect, row, count: 0, pos: 0, speed: 0, pressed: None, finger: None, moved_at: 0, down_at: 0 }
     }
 
     /// Cambia il numero di righe. Il contenuto può essere un altro: un tocco a metà non vale più.
@@ -172,7 +178,7 @@ impl List {
                 // Il tocco che ferma un elenco in corsa non sceglie una riga.
                 let was_moving = core::mem::take(&mut self.speed) != 0;
                 self.finger = Some((y, was_moving));
-                self.moved_at = now;
+                (self.moved_at, self.down_at) = (now, now);
                 let i = ((y - self.rect.y + (self.pos >> 8)) / self.row) as usize;
                 self.press((!was_moving && i < self.count).then_some(i), dirty);
                 None
@@ -189,8 +195,8 @@ impl List {
                 let us = (now.saturating_sub(self.moved_at)).clamp(1_000, 100_000) as i32;
                 self.moved_at = now;
                 // La soglia iniziale non è velocità: si entra nel trascinamento da fermi.
-                let speed = if dragging { dy * 256_000 / us } else { 0 };
-                self.speed = ((self.speed + speed * 3) / 4).clamp(-FASTEST, FASTEST);
+                let speed = if dragging { (dy as i64 * 65_536_000 / us as i64) as i32 } else { 0 };
+                self.speed = ((self.speed as i64 + speed as i64 * 3) / 4).clamp(-FASTEST as i64, FASTEST as i64) as i32;
                 self.scroll_to(self.pos + (dy << 8), dirty);
                 None
             }
@@ -207,14 +213,48 @@ impl List {
         }
     }
 
+    /// Quando la riga sotto il dito risulterà tenuta premuta, se nessuno si muove.
+    pub fn hold_at(&self) -> Option<u64> {
+        self.pressed.map(|_| self.down_at + HOLD_US)
+    }
+
+    /// La riga tenuta premuta. Da lì il dito non conta più, finché non si stacca: non sceglie e non trascina.
+    pub fn hold(&mut self, now: u64, dirty: &mut Bands) -> Option<usize> {
+        let held = self.pressed.filter(|_| self.hold_at().is_some_and(|at| now >= at))?;
+        self.cancel(dirty);
+        Some(held)
+    }
+
+    /// Dov'è lo scorrimento, da rimettere poi con [`List::jump`].
+    pub fn place(&self) -> i32 {
+        self.pos
+    }
+
+    /// Va dritto a un punto, o al più vicino che esiste.
+    pub fn jump(&mut self, place: i32, dirty: &mut Bands) {
+        self.speed = 0;
+        self.scroll_to(place, dirty);
+    }
+
+    /// Scorre quel che basta perché la riga `i` si veda tutta.
+    pub fn reveal(&mut self, i: usize, dirty: &mut Bands) {
+        let top = (i as i32 * self.row) << 8;
+        let least = top + ((self.row - self.rect.h) << 8);
+        self.jump(if self.pos > top { top } else { self.pos.max(least) }, dirty);
+    }
+
     /// Fa avanzare l'inerzia.
     pub fn tick(&mut self, now: u64, dirty: &mut Bands) {
         if !self.gliding() {
             return;
         }
         let us = now.saturating_sub(self.moved_at).min(50_000) as i32;
+        if us < 1_000 {
+            // Troppo poco per contare: chi richiama di continuo non deve fermare il tempo.
+            return;
+        }
         self.moved_at = now;
-        let step = (self.speed as i64 * us as i64 / 1000) as i32;
+        let step = (self.speed as i64 * us as i64 / 256_000) as i32;
         self.speed -= (self.speed as i64 * us as i64 / GLIDE_US as i64) as i32;
         if self.speed.abs() < STILL {
             self.speed = 0;
@@ -582,6 +622,60 @@ mod tests {
         l.touch(to(5, 40), 132_000, &mut d);
         l.touch(Gesture::Up, 400_000, &mut d);
         assert!(!l.gliding());
+    }
+
+    #[test]
+    fn a_flung_list_always_stops() {
+        // Dal quadro più corto al più lungo che si incontra, e per ogni lancio.
+        for frame in [11, 1_000, 8_000, 16_934, 33_000] {
+            for push in [1, 3, 10, 60] {
+                let mut l = List::new(Rect::new(0, 0, 100, 600), 60);
+                let mut d = Bands::NONE;
+                l.set_count(100_000, &mut d);
+                l.touch(down(5, 590), 0, &mut d);
+                let mut now = 0;
+                for n in 1..9 {
+                    now += 10_000;
+                    l.touch(to(5, 590 - 20 - n * push), now, &mut d);
+                }
+                l.touch(Gesture::Up, now, &mut d);
+                let up = now;
+                while l.gliding() {
+                    now += frame;
+                    l.tick(now, &mut d);
+                    assert!(now - up < 2_200_000, "quadro da {frame} us, {push} punti per volta: ancora a {}", l.speed);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_still_finger_holds_a_row_and_then_does_nothing_else() {
+        let mut l = List::new(Rect::new(0, 0, 100, 100), 20);
+        let mut d = Bands::NONE;
+        l.set_count(100, &mut d);
+        l.touch(down(5, 50), 0, &mut d);
+        assert_eq!((l.hold_at(), l.hold(499_999, &mut d)), (Some(500_000), None));
+        assert_eq!((l.hold(500_000, &mut d), l.hold(900_000, &mut d), l.hold_at()), (Some(2), None, None));
+        l.touch(to(5, 5), 910_000, &mut d);
+        assert_eq!((l.touch(Gesture::Up, 920_000, &mut d), l.place()), (None, 0));
+        // Chi trascina non tiene premuto.
+        l.touch(down(5, 50), 1_000_000, &mut d);
+        l.touch(to(5, 20), 1_010_000, &mut d);
+        assert_eq!(l.hold(2_000_000, &mut d), None);
+    }
+
+    #[test]
+    fn a_row_can_be_brought_into_view() {
+        let mut l = List::new(Rect::new(0, 0, 100, 100), 20);
+        let mut d = Bands::NONE;
+        l.set_count(10, &mut d);
+        for (i, top) in [(0, 0), (4, 0), (5, 20), (9, 100), (6, 100), (2, 40)] {
+            l.reveal(i, &mut d);
+            assert_eq!(l.place() >> 8, top, "riga {i}");
+        }
+        l.jump(i32::MAX, &mut d);
+        assert_eq!(l.place() >> 8, 100);
     }
 
     #[test]

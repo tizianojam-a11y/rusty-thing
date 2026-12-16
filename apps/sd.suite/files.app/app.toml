@@ -3,3 +3,7 @@ name = Sfoglia
 name.en = Browse
 version = 0.1.0
 main = bin/files
+card = yes
+stack = 24
+# Una foto progressiva tiene da parte fino a 4 MB di conti, e un elenco lungo ne vuole altri.
+memory = 8192

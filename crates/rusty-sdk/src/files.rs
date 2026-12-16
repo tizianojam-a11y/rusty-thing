@@ -52,6 +52,22 @@ pub fn wait<T>(work: impl Future<Output = T>) -> T {
     }
 }
 
+/// Lascia fare un giro a chi sta portando avanti questo lavoro, che poi riprende subito. Per i conti lunghi: senza, l'app
+/// non sentirebbe le dita finché non sono finiti.
+pub async fn breathe() {
+    let mut first = true;
+    core::future::poll_fn(|_| {
+        if core::mem::take(&mut first) {
+            // Chi si ferma ad aspettare una risposta torna subito: qui non ne arriva nessuna.
+            sys::unpark(0);
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    })
+    .await
+}
+
 #[derive(Clone, Copy)]
 #[repr(C, align(64))]
 struct Line([u8; 64]);

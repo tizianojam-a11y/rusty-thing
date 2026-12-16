@@ -1,5 +1,18 @@
 # Log delle sessioni
 
+## 2026-12-16 (Sfoglia, i file della microSD)
+- **Nuova app Sfoglia**, nella suite SD: cartelle, elenco, anteprima di foto e testi; tenendo premuto un file copia, sposta, rinomina, elimina. `docs/adr/0015`.
+- Nuovo `rusty-image`: JPEG (anche progressivi), PNG e BMP, sciolti già piccoli. Confrontato sul PC con un'altra libreria, e con migliaia di file rovinati.
+- Una foto da 12 megapixel si vede in 1,06 s: erano 2,32. Contano la decodifica riscritta e la microSD spostata sul core 1, che legge mentre l'altro core calcola.
+- Le prove hanno trovato cinque difetti, tutti corretti:
+  - spostare da un volume all'altro falliva, perché chi lasciava un volume perdeva il file in preparazione;
+  - un elenco lanciato col dito non si fermava più sotto gli 80 punti al secondo (arrotondamento a zero): c'era anche nelle impostazioni;
+  - chi chiamava troppo spesso lo scorrimento ne fermava il tempo, e l'app girava a vuoto;
+  - i conti lunghi di un'app dormivano fino al quadro dopo, invece di riprendere subito;
+  - il driver del pannello svegliava il task dello schermo a ogni quadro, per sempre: ora solo quando qualcuno aspetta.
+- `sim/tests`: un dito guidato dal programma usa l'app vera su una microSD finta, e lascia le schermate in `target/sim`.
+- Prossimo: installare un'app copiandone la cartella (B3). Da proporre: pulsante "nuova cartella", foto a tutto schermo.
+
 ## 2026-12-16 (le app)
 - **Il sistema apre app vere**, programmi a parte e non pagine sue. Nella schermata iniziale, Sandbox → Prova apre le scene della PPU; due dita agli angoli in alto la chiudono.
 - Un'app vede solo la sua memoria e lo schermo, per decisione del chip. Se sbaglia, mente o si blocca muore da sola: provato con app scritte apposta. `docs/adr/0014`.

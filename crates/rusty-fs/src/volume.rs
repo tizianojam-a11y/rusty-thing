@@ -51,6 +51,18 @@ impl Default for Desk {
     }
 }
 
+/// Un volume messo da parte: ciò che si sa di lui, senza i blocchi sotto mano.
+pub struct Paused {
+    start: u64,
+    map: Layout,
+    bitmap: Option<Stream>,
+    upcase: Option<Stream>,
+    pen: Pen,
+    /// L'etichetta, che su ogni formato ha al massimo undici lettere.
+    label: [u16; 11],
+    len: usize,
+}
+
 pub struct Volume<'d, D> {
     pub(crate) disk: D,
     pub(crate) start: u64,
@@ -134,6 +146,26 @@ impl<'d, D: Disk> Volume<'d, D> {
             return Err(Fault::Broken);
         }
         Ok(volume)
+    }
+
+    /// Mette da parte il volume per aprirne un altro sulla stessa scrivania: [`Volume::resume`] lo riprende senza rileggere
+    /// niente, e un file in preparazione resta valido. Se ci si è scritto, prima va chiamata [`Volume::sync`].
+    pub fn pause(self) -> Paused {
+        let mut label = [0; 11];
+        let len = (self.desk.label.len as usize).min(label.len());
+        label[..len].copy_from_slice(&self.desk.label.units[..len]);
+        Paused { start: self.start, map: self.map, bitmap: self.bitmap, upcase: self.upcase, pen: self.pen, label, len }
+    }
+
+    /// Riprende un volume messo da parte. Intanto non deve averlo cambiato nessuno, e la scheda dev'essere la stessa.
+    pub fn resume(disk: D, paused: Paused, desk: &'d mut Desk) -> Self {
+        for held in [&mut desk.table, &mut desk.block, &mut desk.bits] {
+            held.at = u64::MAX;
+        }
+        desk.label.units[..paused.len].copy_from_slice(&paused.label[..paused.len]);
+        desk.label.len = paused.len as u8;
+        let Paused { start, map, bitmap, upcase, pen, .. } = paused;
+        Self { disk, start, map, desk, bitmap, upcase, pen }
     }
 
     /// Restituisce la scheda. Se ci si è scritto, prima va chiamata [`Volume::sync`].

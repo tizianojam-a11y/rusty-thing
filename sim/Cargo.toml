@@ -13,3 +13,9 @@ rusty-ui = { path = "../crates/rusty-ui" }
 rusty-time = { path = "../crates/rusty-time" }
 minifb = { version = "0.29", default-features = false }
 png = "0.17"
+
+# Le app, provate dentro il sistema finto: `sim/tests`.
+[dev-dependencies]
+files = { path = "../apps/src/files" }
+rusty-sdk = { path = "../crates/rusty-sdk", features = ["alloc"] }
+jpeg-encoder = "0.6"

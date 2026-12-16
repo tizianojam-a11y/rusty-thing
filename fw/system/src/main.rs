@@ -83,6 +83,7 @@ const PRIO_CAMERA: u8 = 22;
 /// Sopra a tutti: deve girare anche quando un altro non si ferma più. Le bastano pochi milionesimi al secondo.
 const PRIO_GUARD: u8 = 30;
 const PRIO_NET: u8 = 10;
+/// Sul core 1, che fuori dai quadri è quasi sempre libero: sull'altro leggerebbe solo quando l'app dorme.
 const PRIO_STORE: u8 = 4;
 const PRIO_MEMORY: u8 = 3;
 const PRIO_LOG: u8 = 2;
@@ -105,7 +106,10 @@ static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::new(Lang::It, 80));
 
 /// I programmi delle app del sistema, per `id` della loro scheda. Li compila `build.rs`.
-static PROGRAMS: [(&str, &[u8]); 1] = [("rusty.sandbox.try", include_bytes!(concat!(env!("APPS"), "/scenes")))];
+static PROGRAMS: [(&str, &[u8]); 2] = [
+    ("rusty.sandbox.try", include_bytes!(concat!(env!("APPS"), "/scenes"))),
+    ("rusty.sd.files", include_bytes!(concat!(env!("APPS"), "/files"))),
+];
 static PROGRAM_IDS: [&str; PROGRAMS.len()] = {
     let mut ids = [""; PROGRAMS.len()];
     let mut i = 0;
@@ -246,6 +250,7 @@ fn robot(screen: Task) -> ! {
 }
 
 /// Un dito finto apre un'app dalla schermata iniziale, la lascia andare e la chiude con due dita agli angoli; due volte.
+/// Poi apre Sfoglia, entra nella prima voce e scorre. Non tiene mai premuto: sui file della scheda non si può fare niente.
 #[cfg(feature = "app-test")]
 fn robot(screen: Task) -> ! {
     let mut corners = None;
@@ -260,7 +265,7 @@ fn robot(screen: Task) -> ! {
         rt::sleep(10_000);
     };
     // Prima le prove che partono da sole, in `main`.
-    rt::sleep(62_000_000);
+    rt::sleep(68_000_000);
     for turn in 0..2 {
         let mut tap = |x, y| {
             (0..5).for_each(|_| put(&[(x, y)]));
@@ -282,6 +287,25 @@ fn robot(screen: Task) -> ! {
         put(&[]);
         rt::sleep(1_500_000);
     }
+    // L'ultimo mondo è quattro posti più in là, e Sfoglia è già nel suo fuoco.
+    let mut tap = |x, y| {
+        (0..5).for_each(|_| put(&[(x, y)]));
+        put(&[]);
+        rt::sleep(700_000);
+    };
+    (0..4).for_each(|_| tap(191, 457));
+    info!("robot: apre Sfoglia");
+    tap(788, 300);
+    rt::sleep(2_000_000);
+    tap(820, 30);
+    rt::sleep(3_000_000);
+    (0..40).for_each(|n| put(&[(820, 500 - 10 * n)]));
+    put(&[]);
+    rt::sleep(10_000_000);
+    info!("robot: due dita agli angoli");
+    (0..90).for_each(|_| put(&[(20, 20), (1000, 20)]));
+    put(&[]);
+    rt::sleep(1_500_000);
     info!("robot: finito");
     loop {
         rt::park();
@@ -617,7 +641,7 @@ fn main() -> ! {
                 .with_data3(p.GPIO17)
                 .into_async();
             let card = Sd::new(card, rusty_net::turns::give_way);
-            rt::spawn("archivio", PRIO_STORE, Cpu::ProCpu, STORE.take(), move || storage::run(card, screen, space));
+            rt::spawn("archivio", PRIO_STORE, Cpu::AppCpu, STORE.take(), move || storage::run(card, screen, space));
             service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage, memory::remember, memory::remember_gamepad)
         });
     }
@@ -780,6 +804,7 @@ fn main() -> ! {
         info!("prova: dice bugie, {:?}", go!(program!("rude")));
         info!("prova: dice bugie sui file, {:?}", go_with(program!("rude"), true));
         info!("prova: file, {:?}", go_with(program!("papers"), true));
+        info!("prova: album, {:?}", go_with(program!("album"), true));
         // Ogni volta in un punto diverso del lavoro.
         for n in 0..8 {
             kill_after(400_000 + n * 37_000);

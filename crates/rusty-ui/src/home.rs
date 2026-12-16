@@ -797,10 +797,12 @@ mod tests {
             let world = home.worlds[i].unwrap();
             let Shown::Suite(suite, m) = world else { panic!() };
             assert_eq!(home.apps.iter().flatten().count(), suite.apps.len(), "{}", suite.folder);
+            // Una suite accesa ha almeno un'app che si apre.
+            let opens = home.apps.iter().flatten().any(|a| a.ready(&["rusty.sd.files"]));
+            assert_eq!(opens, world.ready(&[]), "{}", suite.folder);
             for lang in Lang::ALL {
                 assert!(TITLE.width(world.name(lang).chars()) <= WORLD_AT.w);
                 for app in home.apps.iter().flatten() {
-                    assert_eq!(app.ready(&[]), world.ready(&[]), "{}", app.name(lang));
                     assert!(BODY.width(app.name(lang).chars()) <= APP_AT.w && SMALL.width(app.name(lang).chars()) <= 190);
                 }
                 assert!(SMALL.width(world.name(lang).chars()) <= 190);

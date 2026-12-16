@@ -1,5 +1,13 @@
 //! Il pannello 1024x600 come [`rusty_hal::Display`]: tre framebuffer in PSRAM e cambio al vsync.
 
+use core::{
+    cell::RefCell,
+    future::poll_fn,
+    pin::pin,
+    ptr::null,
+    task::{Context, RawWaker, RawWakerVTable, Waker},
+};
+use critical_section::Mutex;
 use esp_hal::{
     delay::Delay,
     gpio::{Level, Output, OutputConfig},
@@ -21,6 +29,19 @@ pub const H: usize = jd9165::HEIGHT;
 pub const FB_BYTES: usize = W * H * 2;
 /// Uno a schermo, uno in attesa del vsync, uno in cui disegnare: la PPU non aspetta mai.
 pub const BUFFERS: usize = 3;
+
+/// Chi aspetta che un quadro sia a schermo.
+static WAITING: Mutex<RefCell<Option<Waker>>> = Mutex::new(RefCell::new(None));
+
+/// Il campanello che si dà al driver. Lui non lo toglie dopo averlo suonato, e lo suona a ogni quadro per sempre: quello di
+/// un task lo sveglierebbe 60 volte al secondo anche quando non ha niente da disegnare. Questo avvisa una volta sola.
+static BELL: RawWakerVTable = RawWakerVTable::new(|_| RawWaker::new(null(), &BELL), ring, ring, |_| {});
+
+fn ring(_: *const ()) {
+    if let Some(w) = critical_section::with(|cs| WAITING.borrow(cs).take()) {
+        w.wake();
+    }
+}
 
 pub struct Panel {
     /// Primo framebuffer: gli altri lo seguono.
@@ -119,7 +140,17 @@ impl Panel {
     /// Aspetta che l'ultimo [`present`](Display::present) sia arrivato a schermo: dopo, il prossimo
     /// non aspetta. La sveglia arriva dall'interruzione di fine quadro, al più dopo due quadri.
     pub async fn shown(&mut self) {
-        self.dpi.wait_for_commit_async().await;
+        // SAFETY: le funzioni di `BELL` non usano il puntatore e vanno bene da ogni core e da ogni interruzione: toccano solo
+        // `WAITING`, in sezione critica.
+        let bell = unsafe { Waker::from_raw(RawWaker::new(null(), &BELL)) };
+        let mut done = pin!(self.dpi.wait_for_commit_async());
+        poll_fn(|cx| {
+            // Prima di guardare: se il quadro arriva adesso, la sveglia non si perde.
+            critical_section::with(|cs| WAITING.borrow(cs).replace(Some(cx.waker().clone())));
+            done.as_mut().poll(&mut Context::from_waker(&bell))
+        })
+        .await;
+        critical_section::with(|cs| WAITING.borrow(cs).take());
     }
 }
 

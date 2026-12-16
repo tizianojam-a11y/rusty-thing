@@ -113,6 +113,9 @@ struct Post {
 
 impl Client for Post {
     fn wait(&mut self, untidy: bool) -> Signal {
+        if self.now.is_some() {
+            return Signal::Ask;
+        }
         let patience = if untidy { Duration::from_millis(200) } else { Duration::from_secs(3600) };
         match self.inbox.recv_timeout(patience) {
             Ok(p) => (self.now = Some(p), Signal::Ask).1,
@@ -172,7 +175,8 @@ impl Service {
                 match post.wait(false) {
                     Signal::Over => return,
                     Signal::Rest => {}
-                    // Nel frattempo possono averla infilata: lo si scopre alla prossima.
+                    // Nel frattempo possono averla infilata.
+                    Signal::Ask if reader.lock().0.is_some() => {}
                     Signal::Ask => post.reply(error(Error::Gone)),
                 }
             }

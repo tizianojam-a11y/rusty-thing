@@ -268,6 +268,11 @@ impl Keyboard {
         None
     }
 
+    /// Quando cancella si ripeterà, se il dito resta giù.
+    pub fn repeats_at(&self) -> Option<u64> {
+        self.repeating().then_some(self.repeat_at)
+    }
+
     pub fn repeating(&self) -> bool {
         matches!(self.pressed, Some((Key::Backspace, _)))
     }

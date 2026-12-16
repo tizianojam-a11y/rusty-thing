@@ -179,6 +179,49 @@ fn cable(p: P) -> bool {
     polyline(p, &edge) < PEN - 0.1 || pins < 1.0
 }
 
+fn folder_small(p: P) -> bool {
+    polyline(p, &[(4.5, 25.0), (4.5, 8.0), (12.5, 8.0), (15.5, 11.5), (27.5, 11.5), (27.5, 25.0), (4.5, 25.0)]) < PEN
+}
+
+/// Un foglio con l'angolo piegato e due righe.
+fn page(p: P) -> bool {
+    let edge = polyline(p, &[(7.5, 4.5), (18.5, 4.5), (24.5, 10.5), (24.5, 27.5), (7.5, 27.5), (7.5, 4.5)]);
+    let fold = polyline(p, &[(18.5, 4.5), (18.5, 10.5), (24.5, 10.5)]);
+    edge.min(fold) < PEN - 0.1 || segment(p, (12.0, 17.0), (20.0, 17.0)).min(segment(p, (12.0, 21.8), (20.0, 21.8))) < 1.0
+}
+
+/// Una cornice con due monti e il sole.
+fn picture(p: P) -> bool {
+    let edge = block(p, (16.0, 16.0), (12.0, 10.0), 2.4).abs();
+    let hills = polyline(p, &[(5.0, 22.5), (12.0, 15.0), (17.0, 20.5), (20.5, 17.0), (27.0, 23.5)]);
+    edge.min(hills) < PEN - 0.1 || (p.0 - 20.8).hypot(p.1 - 11.2) < 2.0
+}
+
+/// Due fogli: quello davanti copre quello dietro.
+fn copy(p: P) -> bool {
+    let (front, behind) = (block(p, (19.0, 19.0), (8.0, 8.5), 2.2), block(p, (13.0, 13.0), (8.0, 8.5), 2.2));
+    front.abs() < PEN - 0.1 || behind.abs() < PEN - 0.1 && front > 0.0
+}
+
+/// Una freccia che entra in un riquadro.
+fn carry(p: P) -> bool {
+    let edge = polyline(p, &[(15.5, 5.5), (26.5, 5.5), (26.5, 26.5), (15.5, 26.5)]);
+    let arrow = segment(p, (4.5, 16.0), (19.0, 16.0)).min(polyline(p, &[(13.5, 10.5), (19.0, 16.0), (13.5, 21.5)]));
+    edge.min(arrow) < PEN
+}
+
+fn pen(p: P) -> bool {
+    let body = [(20.8, 5.5), (26.5, 11.2), (11.2, 26.5), (5.0, 27.0), (5.5, 20.8), (20.8, 5.5)];
+    polyline(p, &body).min(segment(p, (17.0, 9.3), (22.7, 15.0))) < PEN - 0.1
+}
+
+fn trash(p: P) -> bool {
+    let bin = polyline(p, &[(7.8, 9.5), (9.2, 27.0), (22.8, 27.0), (24.2, 9.5)]);
+    let lid = segment(p, (5.0, 9.5), (27.0, 9.5)).min(polyline(p, &[(12.0, 9.5), (12.0, 5.0), (20.0, 5.0), (20.0, 9.5)]));
+    let ribs = segment(p, (13.6, 14.0), (14.0, 22.5)).min(segment(p, (18.4, 14.0), (18.0, 22.5)));
+    bin.min(lid) < PEN - 0.1 || ribs < 1.0
+}
+
 fn draw(shape: fn(P) -> bool, size: usize) -> Image {
     let cover = |i: usize| {
         let at = |k: usize, s: usize| (k as f32 + (s as f32 + 0.5) / SAMPLES as f32) * SIZE as f32 / size as f32;
@@ -192,8 +235,8 @@ fn draw(shape: fn(P) -> bool, size: usize) -> Image {
 
 /// Nell'ordine di `rusty_ui::Icon`.
 pub fn all() -> Vec<Image> {
-    let shapes: [fn(P) -> bool; 24] = [
-        lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe, bluetooth, gamepad, clock, card, chip, speaker, camera, battery, cable, code,
+    let shapes: [fn(P) -> bool; 31] = [
+        lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe, bluetooth, gamepad, clock, card, chip, speaker, camera, battery, cable, code, folder_small, page, picture, copy, carry, pen, trash,
     ];
     shapes.map(|s| draw(s, SIZE)).into()
 }

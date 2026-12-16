@@ -57,7 +57,7 @@ strings! {
     CardRemove: "Rimuovi", "Remove";
     CardUse: "Usa di nuovo", "Use again";
     CardEmpty: "Nessun volume", "No volumes";
-    CardNote: "Per ora nessuna app ci scrive: si legge e si formatta.", "No app writes to it yet: it can be read and formatted.";
+    CardNote: "I file si guardano con Sfoglia, nella suite SD.", "Look at the files with Browse, in the SD suite.";
     CardFormat: "Formatta", "Format";
     CardFormatting: "Si formatta...", "Formatting...";
     CardUnfinished: "Non formattata", "Not formatted";
@@ -127,6 +127,7 @@ strings! {
     PasswordFor: "Password di", "Password for";
     MinLength: "Almeno 8 caratteri", "At least 8 characters";
     Connect: "Connetti", "Connect";
+    Rename: "Rinomina", "Rename";
     Space: "spazio", "space";
     Bluetooth: "Bluetooth", "Bluetooth";
     Nearby: "Dispositivi vicini", "Nearby devices";

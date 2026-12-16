@@ -6,6 +6,8 @@ Documento funzionale: il doc condiviso "Rusty-thing — Documento Funzionale".
 ## Struttura
 - `crates/rusty-hal`     tratti HAL (`Display`, `Touch`): li implementano il simulatore e la scheda
 - `crates/rusty-bundle`  un'app è una cartella: come si legge; le app del sistema sono in `apps/`
+- `crates/rusty-files`   risponde alle richieste sui file delle app, con una microSD vera o finta
+- `crates/rusty-image`   JPEG, PNG e BMP, già ridotti alla misura che serve
 - `crates/rusty-hosted`  il protocollo verso il chip radio ESP32-C6 (Wi-Fi e Bluetooth LE), senza hardware
 - `crates/rusty-kernel`  nucleo del kernel: scheduler, executor async a priorità, canali, coda dei timer
 - `crates/rusty-demo`    le scene di prova (parallasse e Mode 7), le stesse sul simulatore e sulla scheda

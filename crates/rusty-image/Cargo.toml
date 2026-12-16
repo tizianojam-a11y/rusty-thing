@@ -1,0 +1,13 @@
+[package]
+name = "rusty-image"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Rusty-thing: JPEG, PNG e BMP letti a pezzi e rimpiccioliti mentre si leggono."
+
+[dependencies]
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp"] }
+jpeg-encoder = "0.6"

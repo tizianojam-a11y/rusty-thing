@@ -1,0 +1,140 @@
+//! Il dito guidato dal programma, e lo schermo che si guarda dopo.
+
+// Ogni prova ne usa una parte.
+#![allow(dead_code)]
+
+use rusty_sdk::{
+    App,
+    abi::{Finger, Input},
+    files::{self, Buffer, Error, When},
+    pc::{self, Reader},
+};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, OnceLock},
+    thread,
+    time::{Duration, Instant},
+};
+
+pub static READER: OnceLock<Reader> = OnceLock::new();
+pub static STAGE: OnceLock<Robot> = OnceLock::new();
+
+/// Ciò che si divide tra l'app e chi la prova.
+pub struct Stage {
+    pub finger: Option<(i32, i32)>,
+    pub frame: Vec<u16>,
+    pub shown: Instant,
+    pub frames: u32,
+    /// La scheda è piena e l'app sta per partire.
+    pub ready: bool,
+    pub over: bool,
+}
+
+#[derive(Clone)]
+pub struct Robot(pub Arc<Mutex<Stage>>);
+
+impl pc::Board for Robot {
+    fn show(&mut self, frame: &[u16]) -> bool {
+        let mut s = self.0.lock().unwrap();
+        s.frame.copy_from_slice(frame);
+        (s.shown, s.frames) = (Instant::now(), s.frames + 1);
+        !s.over
+    }
+    fn input(&mut self) -> Input {
+        let mut i = Input::default();
+        if let Some((x, y)) = self.0.lock().unwrap().finger {
+            (i.count, i.fingers[0]) = (1, Finger { id: 0, x: x as u16, y: y as u16 });
+        }
+        i
+    }
+    fn reader(&mut self) -> Option<Reader> {
+        READER.get().cloned()
+    }
+}
+
+impl Robot {
+    pub fn finger(&self, at: Option<(i32, i32)>, ms: u64) {
+        self.0.lock().unwrap().finger = at;
+        thread::sleep(Duration::from_millis(ms));
+    }
+
+    /// Mette la scheda nel lettore e fa partire l'app; torna quando `main` dice che la scheda è pronta.
+    pub fn start(reader: Reader, english: bool, main: fn(App)) -> (Self, thread::JoinHandle<u32>) {
+        assert!(READER.set(reader).is_ok());
+        let stage = Stage { finger: None, frame: vec![0; 1024 * 600], shown: Instant::now(), frames: 0, ready: false, over: false };
+        let robot = Self(Arc::new(Mutex::new(stage)));
+        assert!(STAGE.set(robot.clone()).is_ok());
+        let board = Box::new(robot.clone());
+        let app = thread::spawn(move || pc::run(main, english, board));
+        while !robot.0.lock().unwrap().ready {
+            assert!(!app.is_finished(), "la preparazione non è riuscita");
+            thread::sleep(Duration::from_millis(20));
+        }
+        thread::sleep(Duration::from_millis(300));
+        robot.still();
+        (robot, app)
+    }
+
+    /// Aspetta che lo schermo stia fermo.
+    pub fn still(&self) {
+        let start = Instant::now();
+        while self.0.lock().unwrap().shown.elapsed() < Duration::from_millis(400) {
+            assert!(start.elapsed() < Duration::from_secs(20), "lo schermo non si ferma mai");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    pub fn tap(&self, x: i32, y: i32) {
+        self.finger(Some((x, y)), 60);
+        self.finger(None, 60);
+        self.still();
+    }
+
+    pub fn hold(&self, x: i32, y: i32) {
+        self.finger(Some((x, y)), 700);
+        self.finger(None, 60);
+        self.still();
+    }
+
+    /// Trascina in su, e lascia andare in corsa.
+    pub fn drag(&self, x: i32, from: i32, to: i32) {
+        for n in 0..=20 {
+            self.finger(Some((x, from + (to - from) * n / 20)), 10);
+        }
+        self.finger(None, 60);
+        self.still();
+    }
+
+    /// Nessun quadro in due secondi e mezzo, anche se l'app guarda la scheda.
+    pub fn assert_idle(&self, what: &str) {
+        let frames = || self.0.lock().unwrap().frames;
+        let before = frames();
+        thread::sleep(Duration::from_millis(2500));
+        assert_eq!(frames(), before, "{what}: lo schermo fermo non si ridisegna");
+    }
+
+    pub fn save(&self, name: &str) {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/sim");
+        std::fs::create_dir_all(&dir).unwrap();
+        let rgb: Vec<u8> = self.0.lock().unwrap().frame.iter().flat_map(|p| [(p >> 11 << 3) as u8, (p >> 5 << 2) as u8, (p << 3) as u8]).collect();
+        let file = std::fs::File::create(dir.join(format!("files-{name}.png"))).unwrap();
+        let mut e = png::Encoder::new(file, 1024, 600);
+        e.set_color(png::ColorType::Rgb);
+        e.write_header().unwrap().write_image_data(&rgb).unwrap();
+    }
+}
+
+/// La scheda è pronta: adesso parte l'app vera.
+pub fn ready() {
+    STAGE.get().unwrap().0.lock().unwrap().ready = true;
+}
+
+pub async fn put(path: &str, data: &[u8]) -> Result<(), Error> {
+    let mut draft = files::create(path, data.len() as u64).await?;
+    let mut room = Buffer::new(Buffer::MOST);
+    for piece in data.chunks(room.len()) {
+        room[..piece.len()].copy_from_slice(piece);
+        room = draft.write(room, piece.len()).await?;
+    }
+    draft.save(path, Some(When((46 << 25) | (8 << 21) | (14 << 16) | (18 << 11) | (42 << 5)))).await
+}

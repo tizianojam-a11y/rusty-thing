@@ -17,7 +17,8 @@ La **tabella delle partizioni** è un'altra cosa rispetto al formato: si leggono
 1. Una scheda sconosciuta non si tocca. Si formatta solo dopo una conferma esplicita, che dice che cosa si perde. Noi formattiamo in exFAT.
 2. exFAT non ha un diario: se si toglie la corrente a metà, la scheda può restare in disordine. Si scrive nell'ordine che fa meno danni:
    prima i dati, poi la mappa dei blocchi, per ultima la voce nella cartella. Un file a metà allora non compare, e quelli di prima restano.
-3. Nelle impostazioni c'è **Rimuovi**: chiude tutto e dice quando si può sfilare.
+3. Spostare una cartella dentro sé stessa si rifiuta: sparirebbe con tutto ciò che contiene. Altrove si può, e cambia solo il suo posto.
+4. Nelle impostazioni c'è **Rimuovi**: chiude tutto e dice quando si può sfilare.
 4. Le prove usano immagini di schede create sul PC, e il loro contenuto si controlla con gli strumenti del PC. Sulla scheda vera
    dell'utente si comincia **in sola lettura**.
 

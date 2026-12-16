@@ -7,7 +7,7 @@
 # simulatore la usa sul PC. Il sistema le mette nel firmware da solo, vedi `fw/system/build.rs`.
 [workspace]
 resolver = "2"
-members = ["src/scenes", "src/trials"]
+members = ["src/files", "src/scenes", "src/trials"]
 
 [profile.release]
 opt-level = 3

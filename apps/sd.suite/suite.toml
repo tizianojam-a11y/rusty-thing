@@ -1,5 +1,2 @@
 id = rusty.sd
 name = SD
-# Finché c'è questa voce la suite non è pronta.
-needs = Manca il lettore microSD
-needs.en = Needs the microSD reader

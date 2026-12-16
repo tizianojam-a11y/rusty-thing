@@ -107,5 +107,17 @@
 | 2026-12-16 | dopo 6a2a730 | apri, disegna, chiudi, cento volte | 100 su 100, memoria libera identica | `app-test`, app `quick` |
 | 2026-12-16 | dopo 6a2a730 | scena parallasse dentro un'app / dentro al sistema | 4.961 / 4.940 us a quadro, **0,4% in più** | due core, 600 quadri; `fw/demo` per il confronto |
 | 2026-12-16 | dopo 6a2a730 | scena Mode 7 dentro un'app / dentro al sistema | 5.480 / 5.410 us a quadro, **1,3% in più** | come sopra; nel sistema intanto girano anche radio e touch |
+| 2026-12-16 | dopo 0f593b4 | apertura di Sfoglia dalla schermata iniziale | 50 ms | `app-test`; 42 per azzerare 8 MB di memoria |
+| 2026-12-16 | dopo 0f593b4 | anteprima di un JPEG da 4000 x 3072, 3,4 MB, dalla microSD | **1,06 s**, prima 2,32 | app `album`; 1,00 s di decodifica, 12 ms di attesa della scheda |
+| 2026-12-16 | dopo 0f593b4 | anteprima: JPEG progressivo 1000 x 620 in 10 passate / PNG 480 x 360 | 168 / 110 ms, prima 642 / 253 | come sopra |
+| 2026-12-16 | dopo 0f593b4 | attesa della microSD mentre si decodifica, col suo task sul core dell'app / sull'altro | 267 / 12 ms | 54 letture da 64 KB, stessa foto |
+| 2026-12-16 | dopo 0f593b4 | Sfoglia, schermata intera | 4,6 ms | due core, 2000 righe in elenco e una foto |
+| 2026-12-16 | dopo 0f593b4 | file da un'app: 8 MB scritti / riletti | 6.870-7.050 / 15.540-16.200 KB/s; subito dopo 8 scritture interrotte 5.020-5.050 / 15.300-15.700 | app `papers`, nessuna parola diversa |
+| 2026-12-16 | dopo 0f593b4 | file da un'app: la richiesta più piccola (64 byte) | 23-28 us, prima 33-38 | task della microSD sul core 1 |
+| 2026-12-16 | dopo 0f593b4 | file da un'app: 50 file piccoli creati / elencati / cancellati | 1,20 s / 9 ms / 0,90 s | come sopra |
+| 2026-12-16 | dopo 0f593b4 | copiare un file da 3,4 MB / la cartella che lo contiene / eliminarla | 0,7 / 1,2 s / 20 ms | Sfoglia, stessi lavori dell'app |
+| 2026-12-16 | dopo 0f593b4 | chiudere un'app mentre scrive sulla microSD, 8 volte in momenti diversi | 6-380 ms, niente rovinato | app `reader`, poi `papers` |
+| 2026-12-16 | dopo 0f593b4 | Sfoglia aperta 17 s con un lancio dell'elenco: quadri disegnati | 108, prima 658 | corretta la frenata dell'elenco; da ferma 0 |
+| 2026-12-16 | dopo 0f593b4 | task dello schermo a sistema fermo, in 10 s | 0,5 ms, prima 8,6 | tolti i risvegli a ogni quadro; due finestre di log, disegni esclusi, quindi indicativo |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.
