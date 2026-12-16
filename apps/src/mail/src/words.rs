@@ -1,6 +1,6 @@
 //! Le scritte dell'app, nelle due lingue, e le date.
 
-use crate::courier::Trouble;
+use crate::courier::{Trouble, Why};
 use alloc::{format, string::String};
 use rusty_mail::{Error, imap::Use};
 use rusty_sdk::files;
@@ -72,6 +72,10 @@ rusty_desk::words! {
     Unsafe: "Il server non dimostra di essere lui: non gli si dà la password.", "The server cannot prove who it is: it will not get your password.";
     NoClock: "Il tablet non sa ancora che ore sono. Riprova tra poco.", "The tablet does not know the time yet. Try again shortly.";
     Lost: "Il collegamento si è interrotto.", "The connection was lost.";
+    Silent: "il server non risponde più", "the server stopped answering";
+    Closed: "ha chiuso il server", "the server closed it";
+    Dropped: "è caduta la rete", "the network dropped";
+    Garbled: "i dati arrivano rovinati", "the data arrives damaged";
     Refused: "Non ti fa entrare", "It will not let you in";
     Said: "Il server ha detto di no", "The server said no";
     Strange: "Il server ha risposto qualcosa che non si capisce.", "The server answered something that makes no sense.";
@@ -93,6 +97,15 @@ pub fn explain(t: &Trouble, lang: Lang) -> String {
         Trouble::Big => Word::Big,
         Trouble::Late => Word::Late,
         Trouble::Mail(Error::Lost) => Word::Lost,
+        Trouble::Cut(cut) => {
+            let why = match cut.why {
+                Why::Silent => Word::Silent,
+                Why::Closed => Word::Closed,
+                Why::Dropped => Word::Dropped,
+                Why::Garbled => Word::Garbled,
+            };
+            return format!("{} ({}, {})", Word::Lost.get(lang).trim_end_matches('.'), cut.at, why.get(lang));
+        }
         Trouble::Mail(Error::Strange) => Word::Strange,
         Trouble::Mail(Error::Access(why)) => return because(Word::Refused, why, lang),
         Trouble::Mail(Error::Server(why)) => return because(Word::Said, why, lang),

@@ -89,6 +89,8 @@ pub enum Trouble {
     /// La scheda non sa ancora che ore sono, e senza non può controllare i certificati.
     NoClock,
     Mail(Error),
+    /// Il collegamento si è interrotto: dove, e perché.
+    Cut(Cut),
     Card(files::Error),
     /// Un allegato troppo grande.
     Big,
@@ -146,33 +148,106 @@ async fn rest(us: u64) {
     let _ = within(us, core::future::pending::<()>()).await;
 }
 
+/// Come si è interrotto un collegamento. Niente che venga dalle lettere o dall'account: si può scrivere nel registro.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Cut {
+    /// L'ultimo comando spedito.
+    pub at: &'static str,
+    pub why: Why,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Why {
+    /// Il server tace.
+    Silent,
+    /// Ha chiuso lui.
+    Closed,
+    /// La rete è caduta.
+    Dropped,
+    /// I byte arrivati non si decifrano.
+    Garbled,
+}
+
+type Note = Rc<Cell<Cut>>;
+
+impl From<&rusty_tls::Error> for Why {
+    fn from(e: &rusty_tls::Error) -> Self {
+        match e {
+            rusty_tls::Error::Net(net::Error::Over) => Why::Closed,
+            rusty_tls::Error::Net(_) => Why::Dropped,
+            _ => Why::Garbled,
+        }
+    }
+}
+
 /// Un collegamento, in chiaro solo finché il server non sa cifrare.
-enum Cable {
+enum Line {
     Plain(net::Stream),
     Safe(Box<Stream>),
 }
 
-impl Wire for Cable {
-    async fn read(&mut self, to: &mut [u8]) -> Result<usize, Error> {
-        let got = match self {
-            Cable::Plain(s) => within(PATIENCE_US, s.read(to)).await.and_then(Result::ok),
-            Cable::Safe(s) => within(PATIENCE_US, s.read(to)).await.and_then(Result::ok),
-        };
-        got.ok_or(Error::Lost)
+struct Cable {
+    line: Line,
+    note: Note,
+}
+
+impl Cable {
+    /// Il comando, se è uno di quelli che si conoscono: tutto il resto, password compresa, non si guarda.
+    fn mark(&self, from: &[u8]) {
+        const KNOWN: [&str; 13] = ["CAPABILITY", "LOGIN", "AUTHENTICATE", "LIST", "SELECT", "FETCH", "UID", "APPEND", "EHLO", "AUTH", "MAIL", "DATA", "POST"];
+        if let Some(at) = from.split(|b| *b == b' ').take(2).find_map(|word| KNOWN.into_iter().find(|k| word.trim_ascii_end() == k.as_bytes())) {
+            self.note.set(Cut { at, ..self.note.get() });
+        }
     }
 
-    async fn write(&mut self, from: &[u8]) -> Result<(), Error> {
-        let got = match self {
-            Cable::Plain(s) => within(PATIENCE_US, s.write_all(from)).await.and_then(Result::ok),
-            Cable::Safe(s) => within(PATIENCE_US, s.write_all(from)).await.and_then(Result::ok),
+    fn done<T>(&self, got: Option<Result<T, rusty_tls::Error>>, from: u64) -> Result<T, Error> {
+        let why = match got {
+            Some(Ok(it)) => return Ok(it),
+            Some(Err(e)) => {
+                rusty_sdk::log!("posta: {e}");
+                Why::from(&e)
+            }
+            None => Why::Silent,
         };
-        got.ok_or(Error::Lost)
+        let cut = Cut { why, ..self.note.get() };
+        rusty_sdk::log!("posta: interrotto a {}, {why:?}, dopo {} ms", cut.at, (now() - from) / 1000);
+        self.note.set(cut);
+        Err(Error::Lost)
     }
 }
 
-async fn safe(trust: &Trust, host: &str, port: u16) -> Result<Cable, Trouble> {
-    let s = within(PATIENCE_US, Stream::connect(trust, host, port)).await.ok_or(Trouble::Server)??;
-    Ok(Cable::Safe(Box::new(s)))
+impl Wire for Cable {
+    async fn read(&mut self, to: &mut [u8]) -> Result<usize, Error> {
+        let t = now();
+        let got = match &mut self.line {
+            Line::Plain(s) => within(PATIENCE_US, s.read(to)).await.map(|r| r.map_err(Into::into)),
+            Line::Safe(s) => within(PATIENCE_US, s.read(to)).await,
+        };
+        self.done(got, t)
+    }
+
+    async fn write(&mut self, from: &[u8]) -> Result<(), Error> {
+        self.mark(from);
+        let t = now();
+        let got = match &mut self.line {
+            Line::Plain(s) => within(PATIENCE_US, s.write_all(from)).await.map(|r| r.map_err(Into::into)),
+            Line::Safe(s) => within(PATIENCE_US, s.write_all(from)).await,
+        };
+        self.done(got, t)
+    }
+}
+
+async fn safe(trust: &Trust, note: &Note, host: &str, port: u16) -> Result<Cable, Trouble> {
+    note.set(Cut { at: "TLS", why: Why::Closed });
+    let t = now();
+    let s = within(PATIENCE_US, Stream::connect(trust, host, port)).await.ok_or(Trouble::Server).and_then(|r| {
+        r.map_err(|e| {
+            rusty_sdk::log!("posta: {e}");
+            Trouble::from(e)
+        })
+    });
+    rusty_sdk::log!("posta: collegamento {}, {} ms", if s.is_ok() { "pronto" } else { "non riuscito" }, (now() - t) / 1000);
+    Ok(Cable { line: Line::Safe(Box::new(s?)), note: note.clone() })
 }
 
 #[derive(Default)]
@@ -191,7 +266,7 @@ impl Courier {
     /// `trust`: di chi ci si fida, per dire che un server è lui.
     pub fn new(account: Account, trust: Rc<Trust>) -> Self {
         let desk = Rc::<Desk>::default();
-        let round = Round { account, trust, desk: desk.clone(), post: None, open: String::new(), access: None };
+        let round = Round { account, trust, desk: desk.clone(), post: None, open: String::new(), access: None, note: Rc::new(Cell::new(Cut { at: "TLS", why: Why::Closed })) };
         Self { desk, task: Some(Box::pin(round.run())) }
     }
 
@@ -225,6 +300,7 @@ struct Round {
     open: String,
     /// Il permesso fresco, e fin quando vale.
     access: Option<(String, u64)>,
+    note: Note,
 }
 
 /// Lettere prese per volta: due schermate.
@@ -254,6 +330,7 @@ impl Round {
                 if matches!(trouble, Trouble::Mail(Error::Lost | Error::Strange) | Trouble::Offline) {
                     self.post = None;
                 }
+                let trouble = if trouble == Trouble::Mail(Error::Lost) { Trouble::Cut(self.note.get()) } else { trouble };
                 self.tell(News::Wrong(Box::new(ask), trouble));
             }
             self.desk.busy.set(false);
@@ -268,7 +345,7 @@ impl Round {
         {
             return Ok(Some(access.clone()));
         }
-        let mut cable = safe(&self.trust, oauth::HOST, oauth::PORT).await?;
+        let mut cable = safe(&self.trust, &self.note, oauth::HOST, oauth::PORT).await?;
         let permit = oauth::renew(&mut cable, client, refresh).await?;
         let (client, access) = (client.clone(), permit.access.clone());
         if permit.refresh != *refresh {
@@ -285,7 +362,7 @@ impl Round {
         if self.post.is_none() {
             let access = self.access().await?;
             let Server { host, port, .. } = self.account.imap.clone();
-            let cable = safe(&self.trust, &host, port).await?;
+            let cable = safe(&self.trust, &self.note, &host, port).await?;
             let key = match (&access, &self.account.secret) {
                 (Some(a), _) => Key::Token(a),
                 (None, Secret::Password(p)) => Key::Password(p),
@@ -415,13 +492,13 @@ impl Round {
         let letter = draft.write(clock().ok_or(Trouble::NoClock)? / 1_000_000, u128::from_le_bytes(stamp))?;
         let Server { host, port, later } = self.account.smtp.clone();
         let mut cable = if later {
-            let mut plain = Cable::Plain(net::connect(&host, port).map_err(wire)?);
+            let mut plain = Cable { line: Line::Plain(net::connect(&host, port).map_err(wire)?), note: self.note.clone() };
             smtp::before_tls(&mut plain).await.map_err(|e| if e == Error::Lost { Trouble::Server } else { e.into() })?;
-            let Cable::Plain(s) = plain else { return Err(Error::Strange.into()) };
+            let Line::Plain(s) = plain.line else { return Err(Error::Strange.into()) };
             let s = within(PATIENCE_US, Stream::over(&self.trust, &host, s)).await.ok_or(Trouble::Server)??;
-            Cable::Safe(Box::new(s))
+            Cable { line: Line::Safe(Box::new(s)), note: self.note.clone() }
         } else {
-            safe(&self.trust, &host, port).await?
+            safe(&self.trust, &self.note, &host, port).await?
         };
         let to: Vec<&Person> = draft.to.iter().chain(&draft.cc).collect();
         smtp::send(&mut cable, later, &self.account.address, key, &draft.from, &to, letter.clone()).await?;
@@ -438,13 +515,13 @@ impl Round {
     }
 
     async fn invite(&mut self, client: &str) -> Result<(), Trouble> {
-        let invite = oauth::invite(&mut safe(&self.trust, oauth::HOST, oauth::PORT).await?, client).await?;
+        let invite = oauth::invite(&mut safe(&self.trust, &self.note, oauth::HOST, oauth::PORT).await?, client).await?;
         let end = now() + u64::from(invite.lasts) * 1_000_000;
         self.tell(News::Invite(invite.clone()));
         while now() < end {
             rest(u64::from(invite.every.clamp(5, 60)) * 1_000_000).await;
             // Una domanda persa non è la fine: si rifà.
-            let Ok(mut cable) = safe(&self.trust, oauth::HOST, oauth::PORT).await else { continue };
+            let Ok(mut cable) = safe(&self.trust, &self.note, oauth::HOST, oauth::PORT).await else { continue };
             match oauth::ask(&mut cable, client, &invite).await {
                 Ok(Some(permit)) => {
                     self.access = Some((permit.access, now() + u64::from(permit.lasts.saturating_sub(120)) * 1_000_000));
