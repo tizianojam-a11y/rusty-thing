@@ -29,8 +29,8 @@ pub trait Picture: Sync {
 }
 
 /// La memoria interna di un filo: una fascia in composizione, una in viaggio verso la PSRAM. Allineata alla riga di cache,
-/// come vuole il DMA.
-#[repr(C, align(64))]
+/// come vuole il DMA, e alla grana della protezione della memoria, perché il sistema la presta alle app.
+#[repr(C, align(128))]
 pub struct Room(pub [[u16; BAND_PIXELS]; 2]);
 
 impl Room {

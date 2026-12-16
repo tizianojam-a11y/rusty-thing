@@ -1,0 +1,18 @@
+# I programmi delle app: un crate per uno, in `src/`. Le cartelle `.suite` accanto sono ciò che si installa: scheda, icona
+# e, in `bin/`, il programma che esce di qui.
+#
+#     cargo build --release            tutti, per la scheda: target/riscv32imafc-unknown-none-elf/release/<nome>
+#
+# Ogni app è una libreria (`src/lib.rs`, con `pub fn main(app: App)`) e un programma di tre righe (`src/main.rs`): così il
+# simulatore la usa sul PC. Il sistema le mette nel firmware da solo, vedi `fw/system/build.rs`.
+[workspace]
+resolver = "2"
+members = ["src/scenes", "src/trials"]
+
+[profile.release]
+opt-level = 3
+# Serve, non solo per la velocità: `core` arriva già compilato per stare a un indirizzo fisso, e solo rifacendolo qui
+# diventa codice che sta ovunque.
+lto = "fat"
+codegen-units = 1
+strip = true

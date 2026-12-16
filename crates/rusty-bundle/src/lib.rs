@@ -61,10 +61,13 @@ pub struct Manifest<'a> {
     pub name_en: Option<&'a str>,
     pub version: &'a str,
     pub main: Main<'a>,
+    pub quota: Quota,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {
+    /// Questa chiave vuole un numero intero di KB, da 1 a 32768.
+    Number(&'static str),
     /// La riga, contando da 1, non è `chiave = valore`.
     Line(usize),
     /// Manca questa chiave, o è vuota.
@@ -83,6 +86,13 @@ struct Fields<'a> {
     main: Option<&'a str>,
     needs: Option<&'a str>,
     needs_en: Option<&'a str>,
+    stack: Option<&'a str>,
+    memory: Option<&'a str>,
+}
+
+/// Un numero di KB, o `usual` se la chiave non c'è.
+fn kilobytes(key: &'static str, value: Option<&str>, usual: u32) -> Result<u32, Error> {
+    value.map_or(Ok(usual), |v| v.parse().ok().filter(|n| (1..=32 << 10).contains(n)).ok_or(Error::Number(key)))
 }
 
 impl<'a> Fields<'a> {
@@ -101,6 +111,8 @@ impl<'a> Fields<'a> {
                 "name.en" => f.name_en = value,
                 "version" => f.version = value,
                 "main" => f.main = value,
+                "stack" => f.stack = value,
+                "memory" => f.memory = value,
                 "needs" => f.needs = value,
                 "needs.en" => f.needs_en = value,
                 _ => {}
@@ -120,8 +132,22 @@ impl<'a> Manifest<'a> {
             name_en: f.name_en,
             version: f.version.ok_or(Error::Missing("version"))?,
             main,
+            quota: Quota { stack: kilobytes("stack", f.stack, Quota::USUAL.stack)?, memory: kilobytes("memory", f.memory, Quota::USUAL.memory)? },
         })
     }
+}
+
+/// Quanta memoria vuole un programma, in KB. Chi non lo scrive ha [`Quota::USUAL`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Quota {
+    /// `stack`: la pila di ognuno dei due fili, nella RAM interna, che è poca: lì ogni funzione tiene i suoi conti.
+    pub stack: u32,
+    /// `memory`: memoria libera in PSRAM. Si azzera a ogni apertura, 5 ms ogni MB: chiedere ciò che serve.
+    pub memory: u32,
+}
+
+impl Quota {
+    pub const USUAL: Self = Self { stack: 16, memory: 2 << 10 };
 }
 
 /// La scheda di una suite.
@@ -201,8 +227,18 @@ mod tests {
     #[test]
     fn a_manifest_is_read_whole() {
         let m = Manifest::parse(GOOD).unwrap();
-        assert_eq!(m, Manifest { id: "it.prova", name: "Orologio", name_en: Some("Clock"), version: "1.2.0", main: Main::File("bin/orologio") });
+        assert_eq!(m, Manifest { id: "it.prova", name: "Orologio", name_en: Some("Clock"), version: "1.2.0", main: Main::File("bin/orologio"), quota: Quota::USUAL });
         assert_eq!(Manifest::parse("id=a\nname=b\nversion=1\nmain=system:wifi").unwrap().main, Main::System("wifi"));
+    }
+
+    #[test]
+    fn an_app_says_how_much_memory_it_wants() {
+        let quota = |more: &str| Manifest::parse(&["id = a\nname = b\nversion = 1\nmain = x\n", more].concat()).map(|m| m.quota);
+        assert_eq!(quota("stack = 48"), Ok(Quota { stack: 48, ..Quota::USUAL }));
+        assert_eq!(quota("memory = 8192"), Ok(Quota { memory: 8192, ..Quota::USUAL }));
+        for bad in ["stack = 0", "stack = -1", "stack = tanta", "stack = 99999999999"] {
+            assert_eq!(quota(bad), Err(Error::Number("stack")), "{bad}");
+        }
     }
 
     #[test]

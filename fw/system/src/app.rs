@@ -1,0 +1,493 @@
+//! Apre un'app, risponde alle sue chiamate, la chiude.
+//!
+//! L'app in primo piano ha la macchina (ADR 0011): la ospita il task dello schermo, quindi finché c'è lei la schermata
+//! iniziale è ferma per costruzione. Il suo secondo filo lo ospita il task "aiuto", sull'altro core.
+//!
+//! Che cosa vede, e nient'altro (ADR 0014):
+//!
+//! | memoria | dove | che cosa |
+//! |---|---|---|
+//! | framebuffer | PSRAM | i tre quadri dello schermo |
+//! | codice e dati, poi memoria libera | PSRAM | una regione sola, che alla fine torna intera |
+//! | stanze per comporre | RAM interna | quelle del sistema, che intanto non compone |
+//! | pile e memoria veloce | RAM interna | ciò che avanza dalla pila di `main` |
+//!
+//! **Niente di ciò che dice un'app è fidato.** Ogni puntatore si controlla contro [`Memory`] prima di usarlo, e la sua
+//! memoria si legge una volta sola, copiandola: intanto l'altro suo filo può cambiarla.
+
+use core::{
+    cell::{Cell, RefCell},
+    sync::atomic::{AtomicBool, Ordering},
+};
+use critical_section::Mutex;
+use esp_hal::dma::Mem2MemEngine;
+use log::{info, warn};
+use rusty_abi::{self as abi, Error, FRAMES, Finger, Input, Span, Start, call};
+use rusty_bsp::{
+    backlight::Backlight,
+    panel::{self, Panel},
+};
+use rusty_bundle::Quota;
+use rusty_gfx::{Blits, Lane, MAX_COPY, Room};
+use rusty_hal::{Display, SCREEN_H, SCREEN_W, TouchState};
+use rusty_loader::{self as loader, Elf};
+use rusty_mem::Regions;
+use rusty_net::service;
+use rusty_rt::{
+    self as rt, Task,
+    user::{self, Exit, GRAIN, Region, Reply, Rights, Space, System},
+};
+use rusty_ui::idle::{Idle, Light};
+
+/// Memoria vietata sotto la pila del primo filo: chi la finisce si ferma lì. Sotto quella del secondo c'è il kernel.
+const GAP: usize = 1024;
+/// Due dita in alto agli angoli, per tanto: l'app si chiude, anche se è bloccata.
+const HOLD_US: u64 = 600_000;
+const CORNER: u16 = 120;
+
+/// Un pezzo di memoria dell'app.
+type Map = heapless::Vec<Region, 10>;
+
+/// La memoria dell'app, come la vede chi controlla i suoi puntatori.
+#[derive(Clone)]
+struct Memory(Map);
+
+impl Memory {
+    fn holds(&self, at: u32, len: u32, write: bool) -> bool {
+        let (at, len) = (at as usize, len as usize);
+        self.0.iter().any(|r| (!write || r.rights == Rights::ReadWrite) && at >= r.start && len <= r.end - r.start && at - r.start <= r.end - r.start - len)
+    }
+
+    fn runs(&self, at: u32) -> bool {
+        self.0.iter().any(|r| r.rights == Rights::ReadExecute && (r.start..r.end).contains(&(at as usize)))
+    }
+}
+
+/// Il secondo filo, da far partire sull'altro core.
+#[derive(Clone)]
+struct Part {
+    space: Space,
+    memory: Memory,
+    entry: u32,
+    sp: usize,
+    arg: u32,
+    screen: Task,
+}
+
+/// Il filo che aspetta di partire, e com'è finito. `BUSY` dall'ordine alla fine.
+static PART: Mutex<RefCell<Option<Part>>> = Mutex::new(RefCell::new(None));
+static SECOND: Mutex<Cell<Option<Exit>>> = Mutex::new(Cell::new(None));
+static BUSY: AtomicBool = AtomicBool::new(false);
+/// C'è un'app: il touch guarda se l'utente la vuole chiudere.
+static OPEN: AtomicBool = AtomicBool::new(false);
+
+/// Ciò che serve solo al primo filo: lo schermo, la luce, le dita.
+struct Front<'a> {
+    stage: Stage<'a>,
+    helper: Task,
+    sp: usize,
+    /// Le dita già giù all'apertura non contano finché non si staccano.
+    held: bool,
+    frames: u32,
+}
+
+/// Ciò che il sistema presta all'app finché c'è.
+pub struct Stage<'a> {
+    pub panel: &'a mut Panel,
+    pub light: &'a mut Backlight,
+    pub idle: &'a mut Idle,
+    /// La luce scelta dall'utente.
+    pub brightness: u8,
+    pub english: bool,
+}
+
+/// Chi risponde alle chiamate di un filo.
+struct Door<'a, 's, E: Mem2MemEngine> {
+    memory: &'a Memory,
+    space: &'a Space,
+    blits: Blits<'a, E>,
+    front: Option<Front<'s>>,
+    screen: Task,
+}
+
+fn fingers() -> TouchState {
+    critical_section::with(|cs| super::FINGERS.borrow(cs).get()).0
+}
+
+impl Front<'_> {
+    /// Segue il risparmio dello schermo e restituisce le dita che l'app può vedere. Al buio si ferma qui: l'app riparte
+    /// quando qualcuno tocca lo schermo.
+    fn look(&mut self) -> TouchState {
+        loop {
+            let now = rt::now();
+            let (touch, light) = self.stage.idle.step(&fingers(), &service::gamepad(), now);
+            self.held &= touch.count > 0;
+            self.stage.light.set(match light {
+                Light::Full => self.stage.brightness,
+                Light::Dim => self.stage.brightness.div_ceil(4),
+                Light::Off => 0,
+            });
+            if light != Light::Off || user::doomed() {
+                return if self.held { TouchState::default() } else { touch };
+            }
+            rt::park_until(now + 1_000_000);
+        }
+    }
+
+    fn show(&mut self) -> Result<u32, Error> {
+        self.look();
+        // Aspetta, lasciando il core, finché il quadro di prima è a schermo.
+        if rt::block_on_until(self.stage.panel.shown(), rt::now() + 100_000).is_none() || self.stage.panel.present().is_err() {
+            return Err(Error::Device);
+        }
+        self.frames += 1;
+        Ok(self.stage.panel.back_index() as u32)
+    }
+
+    fn input(&mut self) -> Input {
+        let (touch, pad) = (self.look(), service::gamepad());
+        let mut input = Input {
+            count: touch.active().len() as u16,
+            left: pad.left.into(),
+            right: pad.right.into(),
+            triggers: pad.triggers.into(),
+            buttons: pad.buttons,
+            ..Input::default()
+        };
+        for (to, p) in input.fingers.iter_mut().zip(touch.active()) {
+            *to = Finger { id: p.id as u16, x: p.x, y: p.y };
+        }
+        input
+    }
+}
+
+impl<E: Mem2MemEngine> Door<'_, '_, E> {
+    /// I byte di `at` copiati nel kernel: l'app non può cambiarli mentre si leggono.
+    fn read<const N: usize>(&self, at: u32, len: u32) -> Result<([u8; N], usize), Error> {
+        if !self.memory.holds(at, len, false) {
+            return Err(Error::Pointer);
+        }
+        let mut copy = [0; N];
+        let n = N.min(len as usize);
+        // SAFETY: memoria dell'app, controllata qui sopra, e sempre mappata per il kernel. Se l'altro filo la sta scrivendo si
+        // leggono byte qualunque, e vanno bene tutti.
+        unsafe { (at as *const u8).copy_to_nonoverlapping(copy.as_mut_ptr(), n) };
+        Ok((copy, n))
+    }
+
+    fn log(&self, at: u32, len: u32) -> Result<u32, Error> {
+        let (text, n) = self.read::<256>(at, len)?;
+        for line in text[..n].utf8_chunks() {
+            info!("app: {}", line.valid());
+        }
+        Ok(0)
+    }
+
+    fn copy(&mut self, to: u32, from: u32, len: u32) -> Result<u32, Error> {
+        if (to | from | len) % 64 != 0 || len == 0 || len as usize > MAX_COPY {
+            return Err(Error::Value);
+        }
+        if !self.memory.holds(to, len, true) || !self.memory.holds(from, len, false) {
+            return Err(Error::Pointer);
+        }
+        // SAFETY: memoria dell'app, controllata: a lei tocca non usarla intanto, e se lo fa rovina solo la sua. Resta dell'app
+        // finché la copia è in corso: `Blits` finisce prima che la regione torni libera.
+        unsafe { self.blits.copy(to as *mut u8, from as *const u8, len as usize) }.map_err(|_| Error::Device)?;
+        Ok(0)
+    }
+
+    fn thread(&mut self, entry: u32, arg: u32) -> Result<u32, Error> {
+        if !self.memory.runs(entry) {
+            return Err(Error::Pointer);
+        }
+        let front = self.front.as_ref().ok_or(Error::Busy)?;
+        if BUSY.swap(true, Ordering::AcqRel) {
+            return Err(Error::Busy);
+        }
+        let part = Part { space: *self.space, memory: self.memory.clone(), entry, sp: front.sp, arg, screen: self.screen };
+        critical_section::with(|cs| *PART.borrow_ref_mut(cs) = Some(part));
+        front.helper.unpark();
+        Ok(0)
+    }
+
+    fn answer(&mut self, number: u32, [a, b, c, ..]: [u32; 6]) -> Result<(u32, u32), Error> {
+        let one = |r: Result<u32, Error>| r.map(|a| (a, 0));
+        match number {
+            call::LOG => one(self.log(a, b)),
+            call::NOW => {
+                let now = rt::now();
+                Ok((now as u32, (now >> 32) as u32))
+            }
+            call::PARK => {
+                let mut until = a as u64 | (b as u64) << 32;
+                if let Some(front) = &mut self.front {
+                    front.look();
+                    // Lo schermo si abbassa anche se l'app dorme.
+                    until = until.min(front.stage.idle.deadline(rt::now()).unwrap_or(u64::MAX));
+                }
+                if !user::doomed() {
+                    rt::park_until(until);
+                }
+                Ok((0, 0))
+            }
+            call::UNPARK => {
+                match (a, &self.front) {
+                    (0, _) => self.screen.unpark(),
+                    (1, Some(front)) => front.helper.unpark(),
+                    (1, None) => rt::Task::current().unpark(),
+                    _ => return Err(Error::Value),
+                }
+                Ok((0, 0))
+            }
+            call::THREAD => one(self.thread(a, b)),
+            call::INPUT => {
+                let len = b.min(size_of::<Input>() as u32);
+                if a % 4 != 0 || !self.memory.holds(a, len, true) {
+                    return Err(Error::Pointer);
+                }
+                let input = self.front.as_mut().ok_or(Error::Busy)?.input();
+                // SAFETY: memoria dell'app, controllata qui sopra; `Input` è fatta solo di numeri, senza buchi.
+                unsafe { (&raw const input).cast::<u8>().copy_to_nonoverlapping(a as *mut u8, len as usize) };
+                Ok((0, 0))
+            }
+            call::COPY => one(self.copy(a, b, c)),
+            call::SYNC => {
+                self.blits.wait();
+                Ok((0, 0))
+            }
+            call::SHOW => one(self.front.as_mut().ok_or(Error::Busy)?.show()),
+            _ => Err(Error::Unknown),
+        }
+    }
+}
+
+impl<E: Mem2MemEngine> System for Door<'_, '_, E> {
+    fn call(&mut self, number: u32, args: [u32; 6]) -> Reply {
+        if number == call::EXIT {
+            return Reply::Exit(args[0]);
+        }
+        match self.answer(number, args) {
+            Ok((a, b)) => Reply::Back(a, b),
+            Err(e) => Reply::Back(e.code(), 0),
+        }
+    }
+}
+
+/// Ospita il secondo filo, se un'app l'ha chiesto. Lo chiama il task "aiuto" quando non ha un quadro da comporre.
+pub fn second<E: Mem2MemEngine>(lane: &mut Lane<E>) -> bool {
+    let Some(part) = critical_section::with(|cs| PART.borrow_ref_mut(cs).take()) else { return false };
+    let mut door = Door { memory: &part.memory, space: &part.space, blits: lane.blits(), front: None, screen: part.screen };
+    let exit = user::run(&part.space, part.entry as usize, part.sp, part.arg as usize, &mut door);
+    drop(door);
+    match exit {
+        Ok(Exit::Killed) => {}
+        Ok(e) => {
+            // È finito lui per primo: con lui finisce l'app.
+            critical_section::with(|cs| SECOND.borrow(cs).set(Some(e)));
+            user::kill();
+        }
+        Err(e) => {
+            log::error!("app: il secondo filo non parte, {e:?}");
+            user::kill();
+        }
+    }
+    BUSY.store(false, Ordering::Release);
+    part.screen.unpark();
+    true
+}
+
+/// Guarda se l'utente vuole chiudere l'app. Lo chiama il task del touch, a ogni lettura: `since` è suo.
+pub fn watch_corners(touch: &TouchState, since: &mut Option<u64>) {
+    let at = |right: bool| touch.active().iter().any(|p| p.y < CORNER && if right { p.x as usize >= SCREEN_W - CORNER as usize } else { p.x < CORNER });
+    if !OPEN.load(Ordering::Acquire) || !at(false) || !at(true) {
+        *since = None;
+        return;
+    }
+    let now = rt::now();
+    if now - *since.get_or_insert(now) >= HOLD_US {
+        *since = None;
+        user::kill();
+    }
+}
+
+/// Perché un'app non parte.
+#[derive(Debug)]
+pub enum Trouble {
+    File,
+    /// Vuole un modulo che non c'è.
+    Module,
+    Memory,
+    /// Il chip non protegge come si vuole: il registro dice perché.
+    Chip,
+}
+
+/// Com'è finita un'app che è partita.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum End {
+    Well,
+    /// L'ha chiusa l'utente.
+    Closed,
+    Badly,
+}
+
+/// Dove stanno le app.
+pub struct Hall {
+    psram: Regions<4, 4096>,
+    fast: Span,
+    rooms: [u32; 2],
+}
+
+impl Hall {
+    /// `psram` e `fast` sono tutta la memoria per le app, per sempre. `rooms` sono quelle dei due core.
+    pub fn new(psram: &'static mut [u8], fast: &'static mut [u8], rooms: [*mut Room; 2]) -> Self {
+        let span = |m: &mut [u8]| {
+            let start = (m.as_ptr() as usize).next_multiple_of(GRAIN);
+            let end = (m.as_ptr() as usize + m.len()) & !(GRAIN - 1);
+            Span { start: start as u32, len: (end - start) as u32 }
+        };
+        info!("per le app: {} KB di PSRAM, {} KB di RAM interna", psram.len() / 1024, fast.len() / 1024);
+        Self { psram: Regions::new(psram.as_ptr() as usize, psram.len()), fast: span(fast), rooms: rooms.map(|r| r as u32) }
+    }
+
+    /// Apre il programma `file` e torna quando l'app è finita, comunque sia finita. `name` serve al registro.
+    pub fn open<E: Mem2MemEngine>(&mut self, name: &str, file: &[u8], quota: Quota, stage: Stage, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
+        const APP: rusty_mem::Owner = 1;
+        let end = self.host(APP, name, file, quota, stage, lane, helper);
+        self.psram.release(APP);
+        end
+    }
+
+    fn host<E: Mem2MemEngine>(&mut self, owner: rusty_mem::Owner, name: &str, file: &[u8], quota: Quota, stage: Stage, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
+        let begin = rt::now();
+        let bad = |e: loader::Error| {
+            log::error!("{name}: il programma non va, {e:?}");
+            Trouble::File
+        };
+        let elf = Elf::parse(file).map_err(bad)?;
+        if let Some(module) = elf.needed().next() {
+            log::error!("{name}: manca il modulo {module}");
+            return Err(Trouble::Module);
+        }
+        let size = elf.size() as usize;
+        let pile = quota.stack as usize * 1024;
+        // Almeno un po' di memoria veloce deve restare: `Start` la promette.
+        if 2 * pile + GAP + GRAIN > self.fast.len as usize {
+            log::error!("{name}: vuole {} KB di pila", quota.stack);
+            return Err(Trouble::Memory);
+        }
+        let room = self.psram.take(owner, size + quota.memory as usize * 1024, elf.align() as usize).map_err(|e| {
+            log::error!("{name}: memoria, {e:?}");
+            Trouble::Memory
+        })?;
+        // SAFETY: la regione è di questa app, presa adesso da memoria data a `Hall` per sempre, e nessun altro la usa.
+        let memory = unsafe { core::slice::from_raw_parts_mut(room.start as *mut u8, room.len) };
+        let (image, heap) = memory.split_at_mut(size);
+        let loaded = elf.load(room.start as u32, image, &[]).map_err(bad)?;
+        user::publish(image);
+        let entry = loaded.entry().ok_or(Trouble::File)?;
+        heap.fill(0);
+        // SAFETY: la memoria veloce è delle app, e adesso non ce n'è nessuna.
+        unsafe { core::slice::from_raw_parts_mut(self.fast.start as *mut u8, self.fast.len as usize) }.fill(0);
+
+        // Dal basso: pila 2, vuoto, pila 1, memoria veloce.
+        let stack_2 = self.fast.start as usize;
+        let stack = stack_2 + pile + GAP;
+        let fast = stack + pile;
+        let fast_end = (self.fast.start + self.fast.len) as usize;
+        let back = stage.panel.back_index();
+        let frames = stage.panel.frames();
+        let after = (heap.as_ptr() as usize).next_multiple_of(64) + size_of::<Start>().next_multiple_of(64);
+        let start = Start {
+            version: abi::VERSION,
+            heap: Span { start: after as u32, len: (room.end() - after) as u32 },
+            fast: Span { start: fast as u32, len: (fast_end - fast) as u32 },
+            rooms: self.rooms,
+            frames: core::array::from_fn(|i| (frames + i * panel::FB_BYTES) as u32),
+            width: SCREEN_W as u32,
+            height: SCREEN_H as u32,
+            back: back as u32,
+            lang: stage.english as u32,
+        };
+        const { assert!(FRAMES == panel::BUFFERS && abi::ROOM == size_of::<Room>()) };
+        let card = after - size_of::<Start>().next_multiple_of(64);
+        // SAFETY: in cima alla memoria libera dell'app, allineato a 64.
+        unsafe { (card as *mut Start).write(start) };
+
+        let mut map = Map::new();
+        let mut add = |start: usize, end: usize, rights| map.push(Region { start, end, rights }).map_err(|_| Trouble::Memory);
+        add(frames, (frames + panel::FB_BYTES * FRAMES).next_multiple_of(GRAIN), Rights::ReadWrite)?;
+        for (start, end, rights) in loaded.regions() {
+            let rights = match rights {
+                loader::Rights::Read => Rights::Read,
+                loader::Rights::ReadWrite => Rights::ReadWrite,
+                loader::Rights::ReadExecute => Rights::ReadExecute,
+            };
+            add(start as usize, end as usize, rights)?;
+        }
+        add(room.start + size, room.end() & !(GRAIN - 1), Rights::ReadWrite)?;
+        for r in self.rooms {
+            add(r as usize, r as usize + abi::ROOM, Rights::ReadWrite)?;
+        }
+        add(stack_2, stack_2 + pile, Rights::ReadWrite)?;
+        add(stack, fast_end, Rights::ReadWrite)?;
+        map.sort_unstable_by_key(|r| r.start);
+        let memory = Memory(map);
+        let space = Space::new(&memory.0).map_err(|e| {
+            log::error!("{name}: regioni, {e:?}");
+            Trouble::Chip
+        })?;
+
+        critical_section::with(|cs| SECOND.borrow(cs).set(None));
+        let held = fingers().count > 0;
+        let mut door = Door {
+            memory: &memory,
+            space: &space,
+            blits: lane.blits(),
+            front: Some(Front { stage, helper, sp: stack_2 + pile, held, frames: 0 }),
+            screen: Task::current(),
+        };
+        OPEN.store(true, Ordering::Release);
+        let ready = rt::now();
+        let exit = user::run(&space, entry as usize, fast, card, &mut door);
+        let over = rt::now();
+        OPEN.store(false, Ordering::Release);
+        // Il secondo filo finisce prima che la memoria torni libera. Se non era ancora partito non parte più.
+        if critical_section::with(|cs| PART.borrow_ref_mut(cs).take()).is_some() {
+            BUSY.store(false, Ordering::Release);
+        }
+        while BUSY.load(Ordering::Acquire) {
+            user::kill();
+            rt::park_until(rt::now() + 1_000);
+        }
+        let shown = door.front.as_ref().map_or(0, |f| f.frames);
+        // Aspetta la copia in corso, se c'è.
+        drop(door);
+        let exit = exit.map_err(|e| {
+            log::error!("{name}: non parte, {e:?}");
+            Trouble::Chip
+        })?;
+        let exit = critical_section::with(|cs| SECOND.borrow(cs).take()).unwrap_or(exit);
+        let end = match exit {
+            Exit::Done(0) => End::Well,
+            Exit::Killed => End::Closed,
+            Exit::Done(n) => {
+                warn!("{name}: finita con l'errore {n}");
+                End::Badly
+            }
+            Exit::Fault(f) => {
+                // Gli indirizzi si contano dall'inizio del programma: così si cercano nel file con `addr2line`.
+                let from = |at: u32| at.wrapping_sub(room.start as u32);
+                warn!("{name}: {} all'indirizzo {:#x}, istruzione {:#x}, chiamata da {:#x}", f.name(), f.value, from(f.pc), from(f.ra));
+                End::Badly
+            }
+        };
+        info!("{name}: {end:?}; aperta in {} us, {shown} quadri in {} ms, chiusa in {} us", ready - begin, (over - ready) / 1000, rt::now() - over);
+        Ok(end)
+    }
+
+    /// Byte di PSRAM liberi per le app.
+    #[cfg_attr(not(feature = "app-test"), allow(dead_code))]
+    pub fn free(&self) -> usize {
+        self.psram.free()
+    }
+}

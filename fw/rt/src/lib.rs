@@ -267,8 +267,44 @@ pub fn run_second_core() -> ! {
 }
 
 unsafe extern "C" {
-    /// Fondo della pila di `main`, dal linker di esp-hal 1.3.0.
+    /// Fondo e cima della pila di `main`, dal linker di esp-hal 1.3.0.
     static _stack_end_cpu0: u32;
+    static _stack_start_cpu0: u32;
+}
+
+/// Accorcia la pila di `main` a `keep` byte e restituisce tutto ciò che c'era sotto: il linker le dà tutta la RAM interna che
+/// avanza. Da qui in poi la guardia e la misura della pila libera valgono anche per lei.
+///
+/// # Panics
+/// Se non la chiama `main`, dopo [`start`], una volta sola e con almeno 1 KB ancora libero in ciò che le resta.
+pub fn spare(keep: usize) -> &'static mut [u8] {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    assert!(core() == 0 && Task::current().id() == 0 && !DONE.swap(true, Ordering::AcqRel));
+    let (low, top) = (&raw const _stack_end_cpu0 as usize, &raw const _stack_start_cpu0 as usize);
+    let bottom = (top - keep).next_multiple_of(user::GRAIN);
+    assert!(bottom > low);
+    with(|k| {
+        let sp: usize;
+        // SAFETY: legge un registro.
+        unsafe { core::arch::asm!("mv {}, sp", out(reg) sp) };
+        assert!(sp > bottom + 1024, "a `main` servono già {} byte di pila", top - sp);
+        let word = bottom as *mut u32;
+        // SAFETY: pila di `main` non ancora usata: sta sotto `sp`, con 256 byte di margine per questa funzione, e a
+        // interruzioni spente nessuno ci scrive.
+        unsafe {
+            word.write(CANARY);
+            for i in 1..(sp - 256 - bottom) / 4 {
+                word.add(i).write(PAINT);
+            }
+            // Il limite vale da subito, non dal prossimo cambio.
+            (guard::SP_MIN as *mut u32).write_volatile(limit(word) as u32);
+        }
+        let main = &mut k.tasks[0];
+        (main.bottom, main.limit) = (word, limit(word));
+    });
+    // SAFETY: sotto la pila di `main`, che da ora si ferma a `bottom`, non c'è niente di nessuno: lo dice il linker. Una volta
+    // sola, per `DONE`.
+    unsafe { core::slice::from_raw_parts_mut(low as *mut u8, bottom - low) }
 }
 
 /// Il limite di guardia di una pila che finisce a `bottom`.

@@ -1,0 +1,16 @@
+[package]
+name = "rusty-sdk"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Rusty-thing: ciò che serve a scrivere un'app. Sulla scheda chiama il sistema, sul PC una finestra o un test."
+
+[features]
+# `Vec`, `Box` e compagni, presi dalla memoria dell'app. Basta accenderla.
+alloc = ["dep:rlsf"]
+
+[dependencies]
+rusty-abi = { path = "../rusty-abi" }
+rusty-compose = { path = "../rusty-compose" }
+rusty-hal = { path = "../rusty-hal" }
+rlsf = { version = "0.2", optional = true, default-features = false }

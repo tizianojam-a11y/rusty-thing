@@ -45,6 +45,9 @@ for row in tool("objdump", "-d", "--no-show-raw-insn", "--mattr=+zba,+zbb,+zbs,+
             n = regs[args[1]] << int(m[1]) if args[2] == "sp" and args[1] in regs else None
         elif op in ("sub", "add") and args[1] == "sp":
             n = regs.get(args[2]) if op == "add" else -regs[args[2]] if args[2] in regs else None
+        elif names.get(me, "").startswith("rusty_rt::user::"):
+            # Qui si passa dalla pila del kernel a quella dell'app, e ritorno.
+            n = 0
         elif names.get(me, "").startswith(("rusty_", "<rusty_")):
             n = None
         if n is None:

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rusty-abi", "crates/rusty-camera", "crates/rusty-compose", "crates/rusty-hal", "crates/rusty-hosted", "crates/rusty-demo", "crates/rusty-fs", "crates/rusty-kernel", "crates/rusty-loader", "crates/rusty-mem", "crates/rusty-ppu", "crates/rusty-settings", "crates/rusty-time", "crates/rusty-ui", "sim"]
+members = ["crates/rusty-abi", "crates/rusty-camera", "crates/rusty-compose", "crates/rusty-hal", "crates/rusty-hosted", "crates/rusty-demo", "crates/rusty-fs", "crates/rusty-kernel", "crates/rusty-loader", "crates/rusty-mem", "crates/rusty-ppu", "crates/rusty-sdk", "crates/rusty-settings", "crates/rusty-time", "crates/rusty-ui", "sim"]
 exclude = ["fw"]
 
 [profile.release]

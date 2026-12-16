@@ -28,12 +28,13 @@ pub mod call {
     pub const PARK: u32 = 3;
     /// `(filo)`. Sveglia il filo 0 o 1.
     pub const UNPARK: u32 = 4;
-    /// `(funzione, valore, cima della pila)`. Fa partire il secondo filo, sull'altro core. Uno solo.
+    /// `(funzione, valore)`. Fa partire il secondo filo, sull'altro core, con una pila sua. Uno solo, e non finisce: se la
+    /// funzione torna è un errore.
     pub const THREAD: u32 = 5;
     /// `(dove, byte)`. Riempie una [`Input`](super::Input).
     pub const INPUT: u32 = 6;
-    /// `(a, da, byte)`. Copia col DMA, mentre il filo fa altro: indirizzi e lunghezza multipli di 64. Prima aspetta la copia
-    /// precedente di questo filo.
+    /// `(a, da, byte)`. Copia col DMA, mentre il filo fa altro: indirizzi e lunghezza multipli di 64, al massimo
+    /// [`ROOM`](super::ROOM)` / 2` byte. Prima aspetta la copia precedente di questo filo.
     pub const COPY: u32 = 7;
     /// `()`. Aspetta la copia di questo filo.
     pub const SYNC: u32 = 8;
@@ -84,6 +85,13 @@ pub struct Span {
     pub len: u32,
 }
 
+/// Byte di memoria interna per comporre, per ogni filo: due fasce di 8 righe, una in composizione e una in viaggio.
+pub const ROOM: usize = 2 * 1024 * 8 * 2;
+/// Il codice di [`call::EXIT`] di un'app finita in panico.
+pub const PANIC: u32 = 101;
+/// Il codice di un'app più nuova del sistema.
+pub const TOO_OLD: u32 = 102;
+
 /// Quanti framebuffer ha lo schermo.
 pub const FRAMES: usize = 3;
 
@@ -95,8 +103,10 @@ pub struct Start {
     pub version: u32,
     /// Memoria libera in PSRAM: tanta, lenta se non è in cache. Allineata a 64.
     pub heap: Span,
-    /// Memoria interna: poca, veloce. Qui si compongono le fasce. Allineata a 64.
+    /// Memoria interna: poca, veloce. Tutta per i dati dell'app: le fasce hanno la loro. Allineata a 64.
     pub fast: Span,
+    /// Memoria interna per comporre, una per filo: [`ROOM`] byte l'una.
+    pub rooms: [u32; 2],
     /// I framebuffer, in RGB565, una riga dopo l'altra.
     pub frames: [u32; FRAMES],
     pub width: u32,
@@ -141,7 +151,7 @@ mod tests {
     /// Le misure fanno parte del patto: cambiarle rompe le app già scritte.
     #[test]
     fn layout() {
-        assert_eq!((size_of::<Start>(), align_of::<Start>()), (48, 4));
+        assert_eq!((size_of::<Start>(), align_of::<Start>()), (56, 4));
         assert_eq!((size_of::<Input>(), align_of::<Input>()), (48, 4));
         assert_eq!(core::mem::offset_of!(Input, buttons), 44);
     }

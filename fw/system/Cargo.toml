@@ -18,6 +18,8 @@ camera-test = []
 sd-test = []
 # **Cancella la microSD inserita**: la formatta, ci scrive dei file e li rilegge. Va una volta sola per accensione.
 sd-format-test = []
+# Apre e chiude cento volte un'app, poi una che sbaglia, una che si blocca, una che mente, e le scene della PPU.
+app-test = []
 # Guasti fatti apposta, 20 secondi dopo l'avvio: un errore, una pila finita, un ciclo senza uscita, un lock mai lasciato
 # sul core 1, e lo stesso sul core 0, dove ferma anche la guardia.
 fall-test = ["fault"]
@@ -32,6 +34,10 @@ latency-test = ["rusty-rt/latency"]
 bluetooth-trace = ["rusty-hosted/trace"]
 
 [dependencies]
+rusty-abi = { path = "../../crates/rusty-abi" }
+rusty-bundle = { path = "../../crates/rusty-bundle" }
+rusty-loader = { path = "../../crates/rusty-loader" }
+rusty-mem = { path = "../../crates/rusty-mem" }
 rusty-camera = { path = "../../crates/rusty-camera" }
 rusty-settings = { path = "../../crates/rusty-settings" }
 rusty-bsp = { path = "../bsp" }
@@ -50,6 +56,7 @@ esp-backtrace = { version = "0.21.0", features = ["esp32p4", "log-04"] }
 esp-bootloader-esp-idf = { version = "0.7.0", features = ["esp32p4"] }
 log = "0.4"
 static_cell = "2"
+heapless = "0.9"
 critical-section = "1.2"
 
 [profile.release]

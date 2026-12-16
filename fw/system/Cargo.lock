@@ -1191,6 +1191,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "rusty-abi"
+version = "0.0.1"
+
+[[package]]
 name = "rusty-bsp"
 version = "0.0.1"
 dependencies = [
@@ -1254,6 +1258,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-loader"
+version = "0.0.1"
+
+[[package]]
+name = "rusty-mem"
+version = "0.0.1"
+
+[[package]]
 name = "rusty-net"
 version = "0.0.1"
 dependencies = [
@@ -1310,14 +1322,19 @@ dependencies = [
  "esp-backtrace",
  "esp-bootloader-esp-idf",
  "esp-hal",
+ "heapless",
  "log",
+ "rusty-abi",
  "rusty-bsp",
+ "rusty-bundle",
  "rusty-camera",
  "rusty-fs",
  "rusty-gfx",
  "rusty-hal",
  "rusty-hosted",
  "rusty-kernel",
+ "rusty-loader",
+ "rusty-mem",
  "rusty-net",
  "rusty-rt",
  "rusty-sd",

@@ -267,6 +267,25 @@ impl Gates {
     }
 }
 
+/// Rende eseguibile ciò che si è appena scritto in `code`: lo porta dalla cache dei dati alla memoria, e butta le copie vecchie
+/// nelle cache delle istruzioni dei due core. Come [`Gates::build`], a pezzi per non tenere ferme le interruzioni.
+pub fn publish(code: &[u8]) {
+    unsafe extern "C" {
+        // Funzioni della ROM, usate allo stesso modo da esp-hal (`src/soc/esp32p4/mod.rs`).
+        fn Cache_WriteBack_Addr(caches: u32, addr: u32, size: u32);
+        fn Cache_Invalidate_Addr(caches: u32, addr: u32, size: u32);
+    }
+    for piece in code.chunks(4096) {
+        let (at, size) = (piece.as_ptr() as u32, piece.len() as u32);
+        // SAFETY: indirizzi validi; scrivere indietro e rileggere non cambia il contenuto della memoria.
+        critical_section::with(|_| unsafe {
+            Cache_WriteBack_Addr(1 << 4, at, size);
+            asm!("fence.i");
+            Cache_Invalidate_Addr(0b11, at, size);
+        });
+    }
+}
+
 /// Com'è finita.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Exit {

@@ -31,7 +31,7 @@ use esp_hal::{
 use log::info;
 use rusty_bsp::{backlight::Backlight, diag, gt911::Gt911, i2c, panel, usb_log};
 use rusty_demo::{Demo, SceneKind};
-use rusty_gfx::{self as gfx, Lane, LaneMemory};
+use rusty_gfx::{self as gfx, Lane, LaneMemory, Room};
 use rusty_hal::{Display, TouchState};
 use rusty_ppu::Scene;
 use rusty_rt::{self as rt, Stack};
@@ -43,6 +43,8 @@ esp_bootloader_esp_idf::esp_app_desc!();
 const SCENE_SECONDS: u32 = 10;
 const BRIGHTNESS: u8 = 80;
 
+static ROOM0: ConstStaticCell<Room> = ConstStaticCell::new(Room::new());
+static ROOM1: ConstStaticCell<Room> = ConstStaticCell::new(Room::new());
 static MEM0: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new());
 static MEM1: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new());
 static BOOT1: ConstStaticCell<esp_hal::system::Stack<4096>> = ConstStaticCell::new(esp_hal::system::Stack::new());
@@ -137,8 +139,8 @@ fn main() -> ! {
         }
     };
 
-    let mut lane0 = Lane::new(MEM0.take(), p.DMA_AXI_CH0).expect("DMA del core 0");
-    let lane1 = Lane::new(MEM1.take(), p.DMA_AXI_CH1).expect("DMA del core 1");
+    let mut lane0 = Lane::new(ROOM0.take(), MEM0.take(), p.DMA_AXI_CH0).expect("DMA del core 0");
+    let lane1 = Lane::new(ROOM1.take(), MEM1.take(), p.DMA_AXI_CH1).expect("DMA del core 1");
     #[cfg(feature = "probe")]
     {
         // Il percorso veloce contro quello di riferimento, sulla CPU vera.

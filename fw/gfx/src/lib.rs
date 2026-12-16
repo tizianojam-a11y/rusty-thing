@@ -9,14 +9,13 @@ use esp_hal::{
     Blocking,
     dma::{BurstSize, DmaDescriptor, DmaError, Mem2Mem, Mem2MemCapableChannel, Mem2MemEngine, SimpleMem2Mem, SimpleMem2MemTransfer},
 };
-pub use rusty_compose::{BAND, BAND_PIXELS, MAX_BANDS, Picture};
-use rusty_compose::{Copier, Crew, Floor, Room};
+pub use rusty_compose::{BAND, BAND_PIXELS, MAX_BANDS, Picture, Room};
+use rusty_compose::{Copier, Crew, Floor};
 use rusty_rt as rt;
 
-/// Memoria interna di un core: le sue fasce e i descrittori del suo canale DMA.
+/// I descrittori del canale DMA di un core.
 #[repr(C, align(64))]
 pub struct LaneMemory {
-    room: Room,
     rx: [DmaDescriptor; DESCRIPTORS],
     tx: [DmaDescriptor; DESCRIPTORS],
 }
@@ -28,7 +27,7 @@ pub const MAX_COPY: usize = BAND_PIXELS * 2;
 
 impl LaneMemory {
     pub const fn new() -> Self {
-        Self { room: Room::new(), rx: [DmaDescriptor::EMPTY; DESCRIPTORS], tx: [DmaDescriptor::EMPTY; DESCRIPTORS] }
+        Self { rx: [DmaDescriptor::EMPTY; DESCRIPTORS], tx: [DmaDescriptor::EMPTY; DESCRIPTORS] }
     }
 }
 
@@ -45,9 +44,14 @@ pub struct Lane<E: Mem2MemEngine> {
 }
 
 impl<E: Mem2MemEngine> Lane<E> {
-    pub fn new(mem: &'static mut LaneMemory, channel: impl Mem2MemCapableChannel<'static, Engine = E>) -> Result<Self, DmaError> {
+    pub fn new(room: &'static mut Room, mem: &'static mut LaneMemory, channel: impl Mem2MemCapableChannel<'static, Engine = E>) -> Result<Self, DmaError> {
         let dma = Mem2Mem::new(channel).with_descriptors(&mut mem.rx, &mut mem.tx, Some(BurstSize::Size64))?;
-        Ok(Self { room: &mut mem.room, dma })
+        Ok(Self { room, dma })
+    }
+
+    /// La sua memoria per comporre. Fuori da [`compose`] non contiene niente che serva.
+    pub fn room(&mut self) -> &mut Room {
+        self.room
     }
 
     /// Una fascia di RAM interna libera, per misure e controlli.

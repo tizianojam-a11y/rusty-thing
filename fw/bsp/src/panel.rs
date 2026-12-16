@@ -111,6 +111,11 @@ impl Panel {
         (self.dpi.framebuffer_mut().as_ptr() as usize - self.first) / FB_BYTES
     }
 
+    /// L'indirizzo del primo framebuffer: gli altri lo seguono, [`FB_BYTES`] l'uno.
+    pub fn frames(&self) -> usize {
+        self.first
+    }
+
     /// Aspetta che l'ultimo [`present`](Display::present) sia arrivato a schermo: dopo, il prossimo
     /// non aspetta. La sveglia arriva dall'interruzione di fine quadro, al più dopo due quadri.
     pub async fn shown(&mut self) {

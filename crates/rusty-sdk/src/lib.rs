@@ -1,0 +1,264 @@
+//! Per scrivere un'app di Rusty-thing.
+//!
+//! ```ignore
+//! // src/lib.rs
+//! #![no_std]
+//! pub fn main(mut app: App) {
+//!     let (dita, gamepad) = rusty_sdk::input();
+//!     app.screen.draw(&Sfondo, 0..75);
+//!     app.screen.show();
+//! }
+//! // src/main.rs
+//! #![no_std]
+//! #![no_main]
+//! rusty_sdk::app!(orologio::main);
+//! ```
+//!
+//! Quando `main` torna, l'app è finita. Lo stesso codice gira sulla scheda, dove parla col sistema ([`rusty_abi`]), e sul
+//! PC, dove il sistema è finto ([`pc`]) e lo schermo è una finestra o un'immagine.
+//!
+//! Lo schermo si compone a fasce nella RAM interna, su due core, e nel framebuffer ci va il DMA: è lo stesso codice del
+//! sistema ([`rusty_compose`]), quindi un'app disegna veloce quanto lui.
+
+#![no_std]
+
+#[cfg(not(target_os = "none"))]
+extern crate std;
+
+#[cfg(all(feature = "alloc", target_os = "none"))]
+mod heap;
+#[cfg(not(target_os = "none"))]
+pub mod pc;
+#[cfg(target_os = "none")]
+#[path = "board.rs"]
+mod sys;
+#[cfg(not(target_os = "none"))]
+use pc as sys;
+
+use core::{
+    cell::UnsafeCell,
+    fmt::{self, Write},
+    marker::PhantomData,
+    sync::atomic::{AtomicBool, Ordering},
+};
+pub use rusty_abi as abi;
+#[cfg(target_os = "none")]
+use rusty_abi::Start;
+use rusty_abi::{FRAMES, Input};
+pub use rusty_compose::{BAND, Picture};
+use rusty_compose::{Copier, Crew, Floor, Room};
+pub use rusty_hal::{Pad, TouchPoint, TouchState, button};
+
+/// Il programma: `rusty_sdk::app!(funzione)`, dove la funzione prende un [`App`].
+#[macro_export]
+macro_rules! app {
+    ($main:path) => {
+        /// Da qui parte il sistema.
+        #[unsafe(no_mangle)]
+        extern "C" fn _start(start: *const $crate::abi::Start) -> ! {
+            // SAFETY: la chiama solo il sistema, una volta, con la struttura che ha preparato.
+            unsafe { $crate::enter(start, $main) }
+        }
+    };
+}
+
+/// Ciò che un'app trova quando parte.
+pub struct App {
+    pub screen: Screen,
+    /// Memoria interna: poca e veloce, per ciò che si legge di continuo.
+    pub fast: &'static mut [u8],
+    /// L'utente ha scelto l'inglese.
+    pub english: bool,
+}
+
+/// Prepara l'app e la esegue.
+///
+/// # Safety
+/// `start` è la struttura preparata dal sistema, e questa funzione si chiama una volta sola.
+#[cfg(target_os = "none")]
+#[doc(hidden)]
+pub unsafe fn enter(start: *const Start, main: fn(App)) -> ! {
+    // SAFETY: lo promette chi chiama.
+    let start = unsafe { *start };
+    if start.version < abi::VERSION {
+        exit(abi::TOO_OLD);
+    }
+    #[cfg(all(feature = "alloc", target_os = "none"))]
+    // SAFETY: la memoria libera è nostra e nessun altro la usa; siamo all'inizio, e una volta sola.
+    unsafe {
+        heap::give(start.heap)
+    };
+    // SAFETY: lo promette il sistema: memoria dell'app, già a zero, che nessun altro usa.
+    let app = unsafe {
+        App {
+            screen: Screen::on(
+                start.frames.map(sys::pointer),
+                start.rooms.map(|r| &mut *sys::pointer::<Room>(r)),
+                (start.width as usize, start.height as usize),
+                start.back as usize % FRAMES,
+            ),
+            fast: core::slice::from_raw_parts_mut(sys::pointer(start.fast.start), start.fast.len as usize),
+            english: start.lang == 1,
+        }
+    };
+    main(app);
+    exit(0)
+}
+
+/// Microsecondi dall'accensione.
+pub fn now() -> u64 {
+    sys::now()
+}
+
+/// Ferma l'app finché non c'è un tocco nuovo o arriva `deadline`. Intanto il core è di chi ne ha bisogno, o riposa. Può
+/// tornare anche prima, senza motivo.
+pub fn wait_until(deadline: u64) {
+    sys::park_until(deadline);
+}
+
+/// Chiude l'app. Zero se è andato tutto bene.
+pub fn exit(code: u32) -> ! {
+    sys::exit(code)
+}
+
+/// Le dita e il gamepad in questo istante.
+pub fn input() -> (TouchState, Pad) {
+    let i: Input = sys::input();
+    let mut touch = TouchState { count: i.count.min(abi::FINGERS as u16) as u8, ..TouchState::default() };
+    for (to, f) in touch.points.iter_mut().zip(i.fingers) {
+        *to = TouchPoint { id: f.id as u8, x: f.x, y: f.y };
+    }
+    let pad = Pad { left: i.left.into(), right: i.right.into(), triggers: i.triggers.into(), buttons: i.buttons };
+    (touch, pad)
+}
+
+/// Una riga nel registro del sistema.
+#[macro_export]
+macro_rules! log {
+    ($($a:tt)*) => { $crate::log_fmt(format_args!($($a)*)) };
+}
+
+#[doc(hidden)]
+pub fn log_fmt(args: fmt::Arguments) {
+    struct Text([u8; 256], usize);
+    impl Write for Text {
+        fn write_str(&mut self, s: &str) -> fmt::Result {
+            let mut n = s.len().min(self.0.len() - self.1);
+            while !s.is_char_boundary(n) {
+                n -= 1;
+            }
+            self.0[self.1..][..n].copy_from_slice(&s.as_bytes()[..n]);
+            self.1 += n;
+            if n == s.len() { Ok(()) } else { Err(fmt::Error) }
+        }
+    }
+    let mut t = Text([0; 256], 0);
+    let _ = t.write_fmt(args);
+    sys::log(&t.0[..t.1]);
+}
+
+/// I fili dell'app: 0 è quello di `main`, 1 quello che aiuta a comporre.
+struct Threads;
+
+impl Floor for Threads {
+    type Thread = u32;
+    fn me() -> u32 {
+        0
+    }
+    fn park() {
+        sys::park_until(u64::MAX);
+    }
+    fn unpark(thread: u32) {
+        sys::unpark(thread);
+    }
+}
+
+/// Le copie del DMA: una per filo, le tiene il sistema.
+struct Copies;
+
+impl Copier for Copies {
+    unsafe fn start(&mut self, to: *mut u8, from: *const u8, len: usize) {
+        // SAFETY: lo stesso contratto.
+        unsafe { sys::copy(to, from, len) }
+    }
+    fn finish(&mut self) {
+        sys::sync();
+    }
+}
+
+static CREW: Crew<Threads> = Crew::new();
+/// La memoria per comporre del secondo filo, finché non parte.
+static SECOND: Handover = Handover(UnsafeCell::new(None));
+static STARTED: AtomicBool = AtomicBool::new(false);
+
+struct Handover(UnsafeCell<Option<&'static mut Room>>);
+// SAFETY: lo scrive `Screen::new` prima che il secondo filo esista, e poi lo legge solo lui.
+unsafe impl Sync for Handover {}
+
+extern "C" fn helper(_: usize) -> ! {
+    // SAFETY: il filo parte una volta sola, dopo che `Screen::new` ha scritto.
+    let room = unsafe { (*SECOND.0.get()).take() }.expect("secondo filo partito due volte");
+    let mut seen = 0;
+    loop {
+        if !CREW.help(&mut seen, room, &mut Copies) {
+            Threads::park();
+        }
+    }
+}
+
+/// Lo schermo, tutto dell'app.
+pub struct Screen {
+    frames: [*mut u16; FRAMES],
+    width: usize,
+    height: usize,
+    back: usize,
+    room: &'static mut Room,
+    only_here: PhantomData<*mut u16>,
+}
+
+impl Screen {
+    /// # Safety
+    /// I framebuffer hanno `size` pixel, come le stanze sono dell'app e nessun altro li usa. Una volta sola.
+    unsafe fn on(frames: [*mut u16; FRAMES], [room, second]: [&'static mut Room; 2], size: (usize, usize), back: usize) -> Self {
+        const { assert!(size_of::<Room>() == abi::ROOM) };
+        // SAFETY: il secondo filo non esiste ancora.
+        unsafe { *SECOND.0.get() = Some(second) };
+        Self { frames, width: size.0, height: size.1, back, room, only_here: PhantomData }
+    }
+
+    /// Larghezza e altezza in pixel.
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
+    /// Quante fasce di [`BAND`] righe ha lo schermo.
+    pub fn bands(&self) -> usize {
+        self.height / BAND
+    }
+
+    /// In quale dei tre framebuffer si disegna adesso: ognuno ricorda ciò che ci si era disegnato l'ultima volta.
+    pub fn back_index(&self) -> usize {
+        self.back
+    }
+
+    /// Compone le fasce `bands`, in ordine crescente e senza ripetizioni: si ridisegna solo ciò che è cambiato.
+    ///
+    /// # Panics
+    /// Se una fascia non esiste o si ripete.
+    pub fn draw(&mut self, picture: &dyn Picture, bands: impl Iterator<Item = usize>) {
+        if !STARTED.swap(true, Ordering::Relaxed) {
+            sys::thread(helper);
+        }
+        let len = self.width * self.height;
+        // SAFETY: framebuffer dell'app, in RGB565; `self` è in prestito esclusivo, e il sistema non manda a schermo quello in
+        // cui si disegna.
+        let fb = unsafe { core::slice::from_raw_parts_mut(self.frames[self.back], len) };
+        CREW.compose(picture, fb, self.width, bands, self.room, &mut Copies, Some(1));
+    }
+
+    /// Manda a schermo ciò che si è disegnato, al prossimo quadro del pannello. Aspetta solo se quello prima non è ancora
+    /// arrivato: così il ciclo va al passo del pannello.
+    pub fn show(&mut self) {
+        self.back = sys::show() as usize % FRAMES;
+    }
+}

@@ -9,6 +9,7 @@
 #![no_std]
 #![no_main]
 
+mod app;
 mod camera;
 mod memory;
 mod storage;
@@ -37,7 +38,7 @@ use rusty_bsp::{
     usb_log,
 };
 use rusty_camera::Look;
-use rusty_gfx::{self as gfx, Lane, LaneMemory};
+use rusty_gfx::{self as gfx, Lane, LaneMemory, Room};
 use rusty_hal::{Display, TouchState};
 use rusty_hosted::{
     hci::{self, Class},
@@ -85,6 +86,8 @@ const PRIO_STORE: u8 = 4;
 const PRIO_MEMORY: u8 = 3;
 const PRIO_LOG: u8 = 2;
 
+static ROOM0: ConstStaticCell<Room> = ConstStaticCell::new(Room::new());
+static ROOM1: ConstStaticCell<Room> = ConstStaticCell::new(Room::new());
 static MEM0: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new());
 static MEM1: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new());
 // Quanto serve a ognuna lo calcola `tools/stacks.py` dal programma compilato: da rilanciare a ogni aggiunta.
@@ -100,6 +103,9 @@ static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::new(Lang::It, 80));
 
+/// Quanto tiene per sé la pila di `main`, cioè del task dello schermo. Il resto della RAM interna è delle app.
+const MAIN_STACK: usize = 16 * 1024;
+
 /// L'ultimo stato delle dita, e quando il chip l'ha segnalato.
 static FINGERS: Mutex<Cell<(TouchState, u64)>> =
     Mutex::new(Cell::new((TouchState { points: [rusty_hal::TouchPoint { id: 0, x: 0, y: 0 }; rusty_hal::MAX_TOUCHES], count: 0 }, 0)));
@@ -107,12 +113,14 @@ static FINGERS: Mutex<Cell<(TouchState, u64)>> =
 /// Legge le dita quando il chip lo chiede, e sveglia lo schermo se qualcosa è cambiato.
 fn touch_task(mut touch: Gt911, screen: Task) -> ! {
     let mut last = TouchState::default();
+    let mut corners = None;
     loop {
         // La scadenza è una rete di sicurezza: un avviso perso non deve lasciare un tasto premuto.
         let patience = if last.count > 0 { 50_000 } else { 1_000_000 };
         rt::block_on_until(touch.ready(), rt::now() + patience);
         let at = rt::now();
         let state = rt::block_on(touch.read()).unwrap_or_default();
+        app::watch_corners(&state, &mut corners);
         if state != last {
             last = state;
             // Durante la prova comanda solo il dito finto: uno vero falserebbe le misure.
@@ -510,15 +518,17 @@ fn main() -> ! {
     let shrink = Shrink::new(p.PPA, p.DMA2D_TX_CH0, p.DMA2D_RX_CH0);
     let stamp = Stamp::new(p.DMA2D_TX_CH1, p.DMA2D_RX_CH1, &shrink);
     let (camera, mut preview) = eye::new(bus, p.VDMA_CH1, shrink, stamp, &mut psram);
-    let mut lane = Lane::new(MEM0.take(), p.DMA_AXI_CH0).expect("DMA del core 0");
-    let other = Lane::new(MEM1.take(), p.DMA_AXI_CH1).expect("DMA del core 1");
+    let mut lane = Lane::new(ROOM0.take(), MEM0.take(), p.DMA_AXI_CH0).expect("DMA del core 0");
+    let mut other = Lane::new(ROOM1.take(), MEM1.take(), p.DMA_AXI_CH1).expect("DMA del core 1");
 
+    let rooms = [lane.room() as *mut Room, other.room()];
     rt::start(PRIO_SCREEN);
+    let fast = rt::spare(MAIN_STACK);
     let mut cpu = CpuControl::new(p.CPU_CTRL);
     let _core1 = cpu.start_app_core(BOOT1.take(), || rt::run_second_core()).expect("secondo core");
     rt::spawn("log", PRIO_LOG, Cpu::ProCpu, LOG.take(), || rt::block_on(usb_log::pump()));
     rt::spawn("guardia", PRIO_GUARD, Cpu::ProCpu, GUARD.take(), move || guard(keeper));
-    let helper = rt::spawn("aiuto", PRIO_SCREEN, Cpu::AppCpu, HELPER.take(), || gfx::worker(other, |_| false));
+    let helper = rt::spawn("aiuto", PRIO_SCREEN, Cpu::AppCpu, HELPER.take(), || gfx::worker(other, app::second));
     service::notify(Task::current());
     let storage = STORAGE.take();
     let space = psram.split_off_mut(..storage::SPACE).expect("PSRAM finita");
@@ -670,7 +680,40 @@ fn main() -> ! {
         // A ogni quadro del pannello, o al prossimo fotogramma se è più lontano.
         rt::park_until(splash.next().max(rt::now() + 1_000));
     }
+    // L'apertura è finita: tutta la PSRAM che avanza è delle app.
+    let mut hall = app::Hall::new(psram, fast, rooms);
     let mut idle = Idle::new(None, rt::now());
+    #[cfg(feature = "app-test")]
+    {
+        macro_rules! program {
+            ($name:literal) => {
+                ($name, include_bytes!(concat!(env!("APPS"), "/", $name)).as_slice())
+            };
+        }
+        let mut go = |(name, file): (&str, &[u8])| {
+            let quota = rusty_bundle::Quota { stack: 24, memory: 8 << 10 };
+            let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, english: false };
+            let end = hall.open(name, file, quota, stage, &mut lane, helper);
+            // Il registro ha 4 KB, e li scrive chi resta indietro.
+            rt::sleep(20_000);
+            end
+        };
+        let t = rt::now();
+        let good = (0..100).filter(|_| matches!(go(program!("quick")), Ok(app::End::Well))).count();
+        info!("prova: {good} aperture buone su 100, in {} ms", (rt::now() - t) / 1000);
+        info!("prova: sbaglia il secondo filo, {:?}", go(program!("fall")));
+        info!("prova: dice bugie, {:?}", go(program!("rude")));
+        info!("prova: scene, {:?}", go(program!("scenes")));
+        static KILLER: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
+        rt::spawn("boia", PRIO_TOUCH, Cpu::AppCpu, KILLER.take(), || {
+            rt::sleep(1_000_000);
+            rt::user::kill();
+        });
+        info!("prova: si blocca, {:?}", go(program!("stuck")));
+        info!("prova: dopo, {:?}; liberi {} byte", go(program!("quick")), hall.free());
+        report = Report::default();
+        screen.invalidate();
+    }
     let mut lit = Light::Full;
     let mut restart = None;
     let mut pictures = preview.count();
