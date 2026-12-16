@@ -1905,6 +1905,14 @@ name = "rusty-boot"
 version = "0.0.1"
 
 [[package]]
+name = "rusty-build"
+version = "0.1.0"
+dependencies = [
+ "png 0.17.16",
+ "rusty-sdk",
+]
+
+[[package]]
 name = "rusty-bundle"
 version = "0.0.1"
 

@@ -4,6 +4,8 @@
 - **Paratrooper** (`apps/src/paratrooper`): regole nostre a passi fissi, provate con partite intere giocate dal PC; disegni fatti all'avvio
   (sfondo in 926 tile diversi su 9600, niente immagini da caricare); dito e gamepad; pausa; il record resta. Fuori dalla partita lo schermo è
   fermo. Provato nel simulatore (`sim/tests/paratrooper.rs`) e compilato nel sistema. **Manca la prova sulla scheda**, che dirà anche quanto costa un quadro.
+- **Officina** (`tools/build-server`, ADR 0024): da un sorgente a una cartella `.app` pronta, con prova sul PC e immagini dello schermo. Provata con
+  un'app buona e cinque sbagliate. Il collegamento con Claude e col tablet è solo proposto: **aspetta un sì**.
 - **Posta**: «Il collegamento si è interrotto» ora dice a quale comando e perché. Dal PC lo stesso codice parla con Gmail fino alla porta d'ingresso;
   l'accesso vero si prova con `sim/examples/posta.rs`, dove la password la scrive chi la usa. La causa sul tablet non è ancora trovata.
 

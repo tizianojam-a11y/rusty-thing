@@ -89,7 +89,7 @@ Le regole che A3-A6 devono rispettare, e come si verificano, sono in `docs/adr/0
 | ⬜ D1 | TLS 1.3, HTTP, WebSocket, ricerca in rete locale (mDNS) | nuovo `rusty-web` |
 | ⬜ D2 | Ethernet, preferita al Wi-Fi quando c'è il cavo | `fw/net` |
 | ⬜ D3 | Aggiornamento in due copie, con ritorno indietro | nuovo `fw/ota` |
-| ⬜ D4 | Build server sul PC, app ricaricata al volo, log e immagine dello schermo di ritorno | nuovo `tools/build-server` |
+| 🔶 D4 | Build server sul PC, app ricaricata al volo, log e immagine dello schermo di ritorno ([ADR 0024](adr/0024-l-officina-delle-app.md)). Fatta la parte sul PC: compila, prova, impacchetta. Manca il filo col tablet | `tools/build-server` |
 | ⬜ D5 | App "AI coder" | nuovo `apps/coder` |
 | ⬜ D6 | **Senza cavo** (idea dell'utente, 2026-12-15): messaggi di debug e programmi nuovi via Wi-Fi, così la scheda sta su un alimentatore. Solo da un PC abbinato: altrimenti chiunque in rete potrebbe cambiarle il programma. Si appoggia a D3 e D4 | `fw/ota` `tools/build-server` |
 

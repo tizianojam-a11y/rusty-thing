@@ -1,0 +1,14 @@
+[package]
+name = "rusty-build"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "L'officina delle app: compila, prova e impacchetta un'app scritta per il tablet."
+
+[dependencies]
+rusty-sdk = { path = "../../crates/rusty-sdk", features = ["alloc"] }
+png = "0.17"
+
+[[bin]]
+name = "officina"
+path = "src/main.rs"

@@ -170,3 +170,4 @@ Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che s
 | 2026-12-16 | dopo 016f00c | avvio dalla microSD: 12,7 MB letti e controllati | 871 ms (14,3 MB/s) | `fw/boot`, scheda a 40 MHz |
 | 2026-12-16 | dopo 016f00c | lo stesso file scritto sulla microSD | 1,75 s | `tools/sdimage.py install`; via USB ci vogliono 26 s |
 | 2026-12-16 | dopo 016f00c | impostazioni: ritrovarle all'avvio / salvarle | 28 / 18-496 ms | 90 KB cifrati; i tempi lunghi sono della scheda |
+| 2026-12-17 | dopo cfd907f | officina: un giro dopo una modifica, dal sorgente alla cartella `.app` | 5,2 s, di cui 4 di prova | PC i5-12400F, app di esempio, 96 KB |

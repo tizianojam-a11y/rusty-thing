@@ -1,0 +1,376 @@
+//! L'officina delle app: da un sorgente a una cartella `.app` da copiare sulla microSD, passando da una prova sul PC.
+//!
+//! ```text
+//! officina/                 fuori dal repo: ci sono le app di chi la usa
+//!   progetti/orologio/
+//!     src/                  l'unica parte che si scrive
+//!     name.txt              come si chiama
+//!   banco/orologio/         rifatto a ogni giro: il programma per il tablet e quello per la prova
+//!   uscita/orologio.app/    pronta da installare
+//!   uscita/orologio-*.png   che cosa si vede
+//! ```
+//!
+//! Chi scrive un'app sceglie solo il sorgente: dipendenze, permessi e opzioni li mette l'officina. Così compilare non esegue mai
+//! codice di chi scrive (niente `build.rs`, niente macro sue), e un'app nuova non ha né rete né microSD.
+
+pub mod bench;
+
+use std::{
+    fmt, fs, io,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Quanto si aspetta cargo: la prima volta compila anche le librerie.
+const BUILD_LIMIT: Duration = Duration::from_secs(300);
+/// Quanto dura una prova.
+const TRIAL: Duration = Duration::from_secs(4);
+/// Dopo quanto si ferma una prova che non risponde più.
+const TRIAL_LIMIT: Duration = Duration::from_secs(12);
+/// Quanto testo si tiene di errori e registro.
+const TEXT: usize = 12_000;
+
+/// Ciò che un'app non può scrivere: leggerebbe i file del PC mentre si compila, o uscirebbe dal recinto mentre si prova. È una
+/// regola, non un muro: ferma gli sbagli, e sul tablet il muro vero è il livello utente (ADR 0014).
+const FORBIDDEN: [&str; 9] = ["std::", "extern crate std", "include!", "include_str!", "include_bytes!", "env!", "#[path", "asm!", "extern \"C\""];
+
+const TEMPLATE: &str = include_str!("template.rs");
+/// L'icona finché non ne ha una sua.
+const ICON: &[u8] = include_bytes!("../../../apps/sandbox.suite/try.app/icon.bin");
+
+#[derive(Debug)]
+pub enum Error {
+    /// Il nome breve non va bene: perché.
+    Name(&'static str),
+    Missing(String),
+    Io(io::Error),
+}
+
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Name(why) => write!(f, "nome non valido: {why}"),
+            Self::Missing(id) => write!(f, "il progetto {id} non c'è"),
+            Self::Io(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+/// Com'è andata.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Pronta: la cartella da installare.
+    Ready(PathBuf),
+    /// C'è scritto qualcosa di vietato: file, riga, che cosa.
+    Forbidden(Vec<(String, usize, &'static str)>),
+    /// Non si compila: gli errori del compilatore.
+    Broken(String),
+    /// Si compila, ma nella prova è caduta: che cosa ha detto.
+    Fell(String),
+    /// Nella prova non ha mai risposto, o non ha disegnato niente.
+    Stuck,
+}
+
+/// Il resoconto di un giro, per chi ha scritto l'app.
+#[derive(Debug)]
+pub struct Report {
+    pub outcome: Outcome,
+    /// Le righe che l'app ha scritto nel registro.
+    pub log: String,
+    /// Quadri mostrati nella prova.
+    pub frames: u32,
+    /// Lo schermo prima e dopo i tocchi.
+    pub pictures: Vec<PathBuf>,
+    /// Byte del programma per il tablet.
+    pub size: u64,
+    pub took: Duration,
+}
+
+impl fmt::Display for Report {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match &self.outcome {
+            Outcome::Ready(p) => writeln!(f, "PRONTA: {} ({} KB)", p.display(), self.size / 1024)?,
+            Outcome::Forbidden(list) => {
+                writeln!(f, "VIETATO: un'app non può usare")?;
+                for (file, line, what) in list {
+                    writeln!(f, "  {file}:{line}: {what}")?;
+                }
+            }
+            Outcome::Broken(e) => writeln!(f, "NON SI COMPILA:\n{e}")?,
+            Outcome::Fell(e) => writeln!(f, "CADUTA NELLA PROVA: {e}")?,
+            Outcome::Stuck => writeln!(f, "BLOCCATA: nella prova non ha mostrato niente, o non ha più risposto")?,
+        }
+        if !self.log.is_empty() {
+            writeln!(f, "Registro:\n{}", self.log)?;
+        }
+        for p in &self.pictures {
+            writeln!(f, "Schermo: {}", p.display())?;
+        }
+        write!(f, "{} quadri, {:.1} s in tutto", self.frames, self.took.as_secs_f32())
+    }
+}
+
+/// Il nome breve: diventa cartella, crate e identità dell'app.
+fn check(id: &str) -> Result<(), Error> {
+    if !(2..=24).contains(&id.len()) {
+        return Err(Error::Name("da 2 a 24 lettere"));
+    }
+    if !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) || !id.as_bytes()[0].is_ascii_lowercase() {
+        return Err(Error::Name("solo lettere minuscole senza accenti e cifre, e comincia con una lettera"));
+    }
+    Ok(())
+}
+
+/// Il nome per esteso, com'è permesso in una scheda: una riga corta.
+fn title(name: &str) -> String {
+    let clean: String = name.chars().filter(|c| !c.is_control()).take(24).collect();
+    clean.trim().to_owned()
+}
+
+pub struct Workshop {
+    root: PathBuf,
+    repo: PathBuf,
+}
+
+impl Workshop {
+    /// Apre l'officina in `root`, o la prepara. `repo` è la radice di Rusty-thing.
+    pub fn open(root: &Path, repo: &Path) -> Result<Self, Error> {
+        for part in ["progetti", "banco", "uscita", ".cargo"] {
+            fs::create_dir_all(root.join(part))?;
+        }
+        let plain = |p: PathBuf| PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\").replace('\\', "/"));
+        let w = Self { root: plain(root.canonicalize()?), repo: plain(repo.canonicalize()?) };
+        put(&w.root.join(".cargo/config.toml"), &fs::read(w.repo.join("apps/.cargo/config.toml"))?)?;
+        let manifest = "# La scrive l'officina.\n[workspace]\nresolver = \"2\"\nmembers = [\"progetti/*\", \"banco/*\"]\n\n\
+            [profile.release]\nopt-level = 3\nlto = \"fat\"\ncodegen-units = 1\nstrip = true\n\n[profile.dev]\nopt-level = 1\n";
+        put(&w.root.join("Cargo.toml"), manifest.as_bytes())?;
+        Ok(w)
+    }
+
+    /// Dove si scrive il sorgente di `id`.
+    pub fn source(&self, id: &str) -> PathBuf {
+        self.root.join("progetti").join(id).join("src")
+    }
+
+    /// Un progetto nuovo, con dentro un esempio che funziona. Se c'è già, cambia solo il nome per esteso.
+    pub fn create(&self, id: &str, name: &str) -> Result<PathBuf, Error> {
+        check(id)?;
+        let name = title(name);
+        if name.is_empty() {
+            return Err(Error::Name("il nome per esteso è vuoto"));
+        }
+        let src = self.source(id);
+        fs::create_dir_all(&src)?;
+        fs::write(self.root.join("progetti").join(id).join("name.txt"), &name)?;
+        if !src.join("lib.rs").exists() {
+            fs::write(src.join("lib.rs"), TEMPLATE)?;
+        }
+        self.frame(id)?;
+        Ok(src)
+    }
+
+    /// Riscrive ciò che non è di chi programma: dipendenze e programma.
+    fn frame(&self, id: &str) -> Result<(), Error> {
+        let repo = self.repo.display();
+        let project = format!(
+            "# La scrive l'officina.\n[package]\nname = \"app-{id}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\nbuild = false\n\n\
+             [lints.rust]\nunsafe_code = \"forbid\"\n\n[dependencies]\n\
+             rusty-sdk = {{ path = \"{repo}/crates/rusty-sdk\", features = [\"alloc\"] }}\n\
+             rusty-ppu = {{ path = \"{repo}/crates/rusty-ppu\" }}\nrusty-ui = {{ path = \"{repo}/crates/rusty-ui\" }}\nlibm = \"0.2\"\n"
+        );
+        put(&self.root.join("progetti").join(id).join("Cargo.toml"), project.as_bytes())?;
+        let bench = self.root.join("banco").join(id);
+        fs::create_dir_all(bench.join("src"))?;
+        let manifest = format!(
+            "# La scrive l'officina.\n[package]\nname = \"banco-{id}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+             [dependencies]\napp-{id} = {{ path = \"../../progetti/{id}\" }}\n\
+             rusty-sdk = {{ path = \"{repo}/crates/rusty-sdk\", features = [\"alloc\"] }}\n\n\
+             [target.'cfg(target_os = \"none\")'.dependencies]\nrusty-ppu = {{ path = \"{repo}/crates/rusty-ppu\", features = [\"esp32p4\"] }}\n\n\
+             [target.'cfg(not(target_os = \"none\"))'.dependencies]\nrusty-build = {{ path = \"{repo}/tools/build-server\" }}\n"
+        );
+        put(&bench.join("Cargo.toml"), manifest.as_bytes())?;
+        let main = format!(
+            "// La scrive l'officina.\n#![cfg_attr(target_os = \"none\", no_std, no_main)]\n\n\
+             #[cfg(target_os = \"none\")]\nrusty_sdk::app!(app_{id}::main);\n\n\
+             #[cfg(not(target_os = \"none\"))]\nfn main() {{\n    rusty_build::bench::run(app_{id}::main)\n}}\n"
+        );
+        put(&bench.join("src/main.rs"), main.as_bytes())
+    }
+
+    /// Un giro intero: controlla, prova sul PC, compila per il tablet, impacchetta.
+    pub fn build(&self, id: &str) -> Result<Report, Error> {
+        check(id)?;
+        let started = Instant::now();
+        let src = self.source(id);
+        if !src.join("lib.rs").exists() {
+            return Err(Error::Missing(id.into()));
+        }
+        let mut report = Report { outcome: Outcome::Stuck, log: String::new(), frames: 0, pictures: Vec::new(), size: 0, took: Duration::ZERO };
+        report.outcome = self.turn(id, &src, &mut report)?;
+        report.took = started.elapsed();
+        Ok(report)
+    }
+
+    fn turn(&self, id: &str, src: &Path, report: &mut Report) -> Result<Outcome, Error> {
+        let mut bad = Vec::new();
+        forbidden(src, src, &mut bad)?;
+        if !bad.is_empty() {
+            return Ok(Outcome::Forbidden(bad));
+        }
+        self.frame(id)?;
+        let package = format!("banco-{id}");
+        const PC: &str = "x86_64-pc-windows-msvc";
+        if let Some(errors) = self.cargo(&["build", "-p", &package, "--target", PC])? {
+            return Ok(Outcome::Broken(errors));
+        }
+
+        let out = self.root.join("uscita");
+        let pictures = ["prima", "dopo"].map(|w| out.join(format!("{id}-{w}.png")));
+        for p in &pictures {
+            let _ = fs::remove_file(p);
+        }
+        let mut trial = Command::new(self.root.join("target").join(PC).join("debug").join(format!("{package}.exe")));
+        trial.args(&pictures).arg(TRIAL.as_millis().to_string()).current_dir(&out);
+        let ran = run(trial, TRIAL_LIMIT)?;
+        let (marks, log): (Vec<&str>, Vec<&str>) = ran.out.lines().partition(|l| l.starts_with(bench::MARK));
+        report.log = cut(&log.join("\n"));
+        report.pictures = pictures.into_iter().filter(|p| p.exists()).collect();
+        report.frames = marks.iter().filter_map(|l| l[bench::MARK.len()..].trim().parse().ok()).next_back().unwrap_or(0);
+        match ran.code {
+            None => return Ok(Outcome::Stuck),
+            Some(0) if report.frames == 0 => return Ok(Outcome::Stuck),
+            Some(0) => {}
+            Some(_) => return Ok(Outcome::Fell(cut(ran.err.trim()))),
+        }
+
+        if let Some(errors) = self.cargo(&["build", "--release", "-p", &package])? {
+            return Ok(Outcome::Broken(errors));
+        }
+        let program = fs::read(self.root.join("target/riscv32imafc-unknown-none-elf/release").join(&package))?;
+        report.size = program.len() as u64;
+        let name = title(&fs::read_to_string(self.root.join("progetti").join(id).join("name.txt")).unwrap_or_default());
+        let name = if name.is_empty() { id } else { &name };
+        let app = out.join(format!("{id}.app"));
+        fs::create_dir_all(app.join("bin"))?;
+        let card = format!("id = officina.{id}\nname = {name}\nversion = 0.1.0\nmain = bin/app\nstack = 24\nmemory = 4096\n");
+        fs::write(app.join("app.toml"), card)?;
+        fs::write(app.join("icon.bin"), ICON)?;
+        fs::write(app.join("bin/app"), program)?;
+        Ok(Outcome::Ready(app))
+    }
+
+    /// Gli errori di cargo, se ce ne sono.
+    fn cargo(&self, args: &[&str]) -> Result<Option<String>, Error> {
+        let mut c = Command::new("cargo");
+        c.args(args).args(["-q", "--color", "never"]).current_dir(&self.root);
+        // Se l'officina parte da `cargo run`, le opzioni di quel giro non sono le sue.
+        for (name, _) in std::env::vars() {
+            if name.starts_with("CARGO_") && name != "CARGO_HOME" || matches!(name.as_str(), "RUSTFLAGS" | "RUSTC" | "RUSTDOC") {
+                c.env_remove(name);
+            }
+        }
+        let ran = run(c, BUILD_LIMIT)?;
+        Ok(match ran.code {
+            Some(0) => None,
+            Some(_) => Some(cut(ran.err.trim())),
+            None => Some("il compilatore non ha finito in cinque minuti".into()),
+        })
+    }
+}
+
+/// Scrive solo se è cambiato: cargo guarda le date, e rifarebbe tutto.
+fn put(path: &Path, data: &[u8]) -> Result<(), Error> {
+    if fs::read(path).ok().as_deref() != Some(data) {
+        fs::write(path, data)?;
+    }
+    Ok(())
+}
+
+/// L'inizio, se è troppo lungo: il primo errore è quello che conta.
+fn cut(s: &str) -> String {
+    let mut end = s.len().min(TEXT);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    if end == s.len() { s.into() } else { format!("{}\n[…]", &s[..end]) }
+}
+
+fn forbidden(root: &Path, dir: &Path, bad: &mut Vec<(String, usize, &'static str)>) -> Result<(), Error> {
+    for e in fs::read_dir(dir)? {
+        let path = e?.path();
+        if path.is_dir() {
+            forbidden(root, &path, bad)?;
+        } else if path.extension().is_some_and(|x| x == "rs") {
+            let file = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+            let text = String::from_utf8_lossy(&fs::read(&path)?).into_owned();
+            for (n, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                bad.extend(FORBIDDEN.iter().filter(|f| code.contains(*f)).map(|f| (file.clone(), n + 1, *f)));
+            }
+        }
+    }
+    Ok(())
+}
+
+struct Ran {
+    /// `None`: fermato perché non finiva.
+    code: Option<i32>,
+    out: String,
+    err: String,
+}
+
+fn run(mut c: Command, limit: Duration) -> Result<Ran, Error> {
+    let mut child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    fn read(mut from: impl io::Read + Send + 'static) -> thread::JoinHandle<String> {
+        thread::spawn(move || {
+            let mut all = Vec::new();
+            let _ = from.read_to_end(&mut all);
+            String::from_utf8_lossy(&all).into_owned()
+        })
+    }
+    let (out, err) = (read(child.stdout.take().unwrap()), read(child.stderr.take().unwrap()));
+    let start = Instant::now();
+    let code = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status.code().unwrap_or(-1));
+        }
+        if start.elapsed() > limit {
+            child.kill()?;
+            child.wait()?;
+            break None;
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    Ok(Ran { code, out: out.join().unwrap_or_default(), err: err.join().unwrap_or_default() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn i_nomi_brevi() {
+        for good in ["orologio", "gioco2"] {
+            assert!(check(good).is_ok());
+        }
+        for bad in ["", "a", "../fuori", "Orologio", "due parole", "2gioco", "è", "unnomemoltopiulungodiventiquattro"] {
+            assert!(check(bad).is_err(), "{bad}");
+        }
+        assert_eq!(title(" Gioco\nnuovo\tbello "), "Gioconuovobello");
+    }
+
+    #[test]
+    fn il_testo_lungo_si_taglia_senza_rompere_le_lettere() {
+        let long = "è".repeat(TEXT);
+        assert!(cut(&long).starts_with("èè") && cut(&long).len() < TEXT + 10);
+        assert_eq!(cut("breve"), "breve");
+    }
+}

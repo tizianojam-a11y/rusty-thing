@@ -5,3 +5,4 @@ factory/*.bin
 factory/*.py
 *.log
 .vscode/
+officina/
