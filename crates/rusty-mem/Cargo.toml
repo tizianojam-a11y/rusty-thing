@@ -1,0 +1,8 @@
+[package]
+name = "rusty-mem"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Rusty-thing: la memoria divisa in regioni, ognuna di un padrone solo."
+
+[dependencies]

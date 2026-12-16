@@ -18,3 +18,6 @@ ESP_HAL_CONFIG_STACK_GUARD_MONITORING = "false"
 # Il programma si copia nella PSRAM all'avvio e gira da lì. Dalla flash ogni riga di cache mancata
 # fermava il core fino a 3 us, anche dentro un'interruzione (docs/adr/0004 e bench).
 ESP_HAL_CONFIG_CODE_IN_PSRAM = "true"
+# Le regioni della PMP le programma `rusty_rt::user`. esp-hal ne bloccherebbe quattro fino al riavvio, e aperte anche al
+# livello utente: un'app leggerebbe e scriverebbe la RAM del kernel (ADR 0014).
+ESP_HAL_CONFIG_ENABLE_PMP = "false"

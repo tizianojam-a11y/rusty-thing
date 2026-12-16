@@ -747,6 +747,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-mem"
+version = "0.0.1"
+
+[[package]]
 name = "rusty-ppu"
 version = "0.0.1"
 

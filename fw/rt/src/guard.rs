@@ -21,7 +21,7 @@ pub const MARGIN: usize = 64;
 /// Indirizzo del blocco (PAC, `lib.rs`); [`init`] controlla che sia ancora quello.
 const BASE: usize = 0x3FF0_6000;
 /// I registri del core 1 stanno 0x80 più avanti di quelli del core 0.
-const NEXT_CORE: usize = 0x80;
+pub(crate) const NEXT_CORE: usize = 0x80;
 const ENABLE: usize = 0x00;
 const RAW: usize = 0x04;
 const RELEASE: usize = 0x08;

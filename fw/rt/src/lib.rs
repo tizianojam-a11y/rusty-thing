@@ -19,6 +19,7 @@ mod guard;
 pub mod late;
 pub mod switch;
 pub mod timer;
+pub mod user;
 
 use core::{
     cell::UnsafeCell,
@@ -41,7 +42,7 @@ use rusty_kernel::{
 use static_cell::ConstStaticCell;
 
 /// Quanti task possono esistere, in tutto.
-pub const MAX_TASKS: usize = 24;
+pub const MAX_TASKS: usize = 32;
 /// Parola in fondo a ogni pila: se cambia, il task è andato oltre.
 const CANARY: u32 = 0xC0DE_F10D;
 /// Riempie le pile nuove: dove si legge ancora, nessuno è mai arrivato.
@@ -83,9 +84,11 @@ struct Info {
     switches: u32,
     /// Quante volte si è fermato ad aspettare.
     parks: u32,
+    /// Ospita un'app (`user::run`): può usare la CPU finché vuole senza essere un guasto.
+    hosting: bool,
 }
 
-const EMPTY: Info = Info { name: "", sp: core::ptr::null_mut(), bottom: core::ptr::null_mut(), limit: 0, ticks: 0, switches: 0, parks: 0 };
+const EMPTY: Info = Info { name: "", sp: core::ptr::null_mut(), bottom: core::ptr::null_mut(), limit: 0, ticks: 0, switches: 0, parks: 0, hosting: false };
 
 struct Kernel {
     sched: Scheduler<MAX_TASKS>,
@@ -544,6 +547,9 @@ pub fn stuck(watch: &mut Watch<MAX_TASKS>) -> Option<&'static str> {
                 return None;
             }
             let (info, core) = (&k.tasks[i], k.sched.core_of(i as TaskId));
+            if info.hosting {
+                return None;
+            }
             // I consumi si aggiornano a ogni cambio: di chi sta girando manca l'ultimo pezzo.
             let running = if state == State::Running { timer::ticks().saturating_sub(k.since[core]) } else { 0 };
             Some((info.name, info.parks, info.ticks + running))

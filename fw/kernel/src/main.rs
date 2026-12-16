@@ -3,7 +3,9 @@
 #![no_std]
 #![no_main]
 
+mod app;
 mod regs;
+mod user;
 
 use core::{
     cell::RefCell,
@@ -55,6 +57,14 @@ fn main() -> ! {
     // La seriale USB riparte col chip: si aspetta che il PC la riapra.
     esp_hal::delay::Delay::new().delay_millis(1500);
 
+    let psram = esp_hal::psram::Psram::new(p.PSRAM, Default::default()).raw_parts().0.cast::<u32>();
+    if cfg!(feature = "user") {
+        usb_log::direct();
+        user::probe(psram);
+        loop {
+            esp_hal::interrupt::wait_for_interrupt();
+        }
+    }
     rt::start(20);
     let mut cpu = CpuControl::new(p.CPU_CTRL);
     let _core1 = cpu.start_app_core(BOOT1.take(), || rt::run_second_core()).expect("secondo core");
@@ -64,6 +74,7 @@ fn main() -> ! {
     // SAFETY: registri di sola lettura qui, sempre mappati.
     let cache = unsafe { &*esp32p4::CACHE::PTR };
     info!("cache L2: dimensione {:#x}, riga {:#x}", cache.l2_cache_cachesize_conf().read().bits(), cache.l2_cache_blocksize_conf().read().bits());
+    app::prove(psram as usize);
     hardware();
     interrupt(p.FROM_CPU_INTR3);
     direct_interrupt();

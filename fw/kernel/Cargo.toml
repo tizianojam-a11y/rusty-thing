@@ -8,6 +8,8 @@ description = "Prove e misure del kernel sulla scheda."
 [features]
 # Ultima prova: un task che esaurisce la pila. Finisce in panico, apposta.
 overflow = []
+# Prova prima di tutto che cosa sa fare il livello utente del chip (src/user.rs).
+user = []
 
 [dependencies]
 rusty-bsp = { path = "../bsp" }
