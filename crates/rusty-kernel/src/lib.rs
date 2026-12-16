@@ -4,6 +4,7 @@
 //!
 //! - [`executor`]: executor async a priorità fissa (0-31) con round-robin a
 //!   parità; i driver espongono future, i task di sistema le attendono.
+//! - [`pipe`]: byte tra due task, senza che nessuno aspetti l'altro.
 //! - [`channel`]: canali tipizzati a capacità fissa tra task.
 //! - [`sched`]: lo scheduler preemptive dei task con pila propria, un core alla volta; il cambio
 //!   di contesto per il P4 sta in `fw/rt`.
@@ -22,6 +23,7 @@ extern crate std;
 
 pub mod channel;
 pub mod executor;
+pub mod pipe;
 pub mod sched;
 pub mod time;
 pub mod waiters;

@@ -11,6 +11,7 @@ alloc = ["dep:rlsf"]
 
 [target.'cfg(not(target_os = "none"))'.dependencies]
 rusty-files = { path = "../rusty-files", features = ["std"] }
+getrandom = "0.4"
 
 [dependencies]
 rusty-abi = { path = "../rusty-abi" }

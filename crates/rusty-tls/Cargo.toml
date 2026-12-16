@@ -1,0 +1,20 @@
+[package]
+name = "rusty-tls"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Collegamenti cifrati per le app: TLS 1.3 e 1.2 sopra una presa di rete."
+
+[dependencies]
+rustls = { version = "0.23.49", default-features = false, features = ["tls12"] }
+# Le operazioni di RustCrypto: Rust puro. Il suo avviso "non per la produzione" riguarda la mancanza di una revisione esterna.
+rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, features = ["alloc", "tls12"] }
+webpki-roots = "1"
+rusty-sdk = { path = "../rusty-sdk", features = ["alloc"] }
+
+[target.'cfg(target_os = "none")'.dependencies]
+getrandom = { version = "0.4", default-features = false }
+
+[dev-dependencies]
+# Solo nelle prove c'è un server.
+rustls = { version = "0.23.49", default-features = false, features = ["std", "tls12"] }

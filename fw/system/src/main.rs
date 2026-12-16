@@ -665,6 +665,9 @@ fn main() -> ! {
     let halves = psram.split_off_mut(..2 * catalog::HALF).and_then(|m| m.try_into().ok()).expect("PSRAM finita");
     let halves = catalog::Halves::new(halves);
     let trip = trip::Trip::new(psram.split_off_mut(..16 * 1024).expect("PSRAM finita"));
+    let wires = psram.split_off_mut(..rusty_net::sockets::MEMORY).expect("PSRAM finita");
+    let vault = psram.split_off_mut(..memory::ROOM.next_multiple_of(128)).expect("PSRAM finita");
+    memory::give(vault);
     let screen = Task::current();
     // Il driver del controller si crea dentro il task: le sue interruzioni sono del core che lo usa.
     // Dopo troppi errori di fila si parte senza radio, microSD e camera: almeno lo schermo risponde.
@@ -695,7 +698,7 @@ fn main() -> ! {
                 .into_async();
             let card = Sd::new(card, rusty_net::turns::give_way);
             rt::spawn("archivio", PRIO_STORE, Cpu::AppCpu, STORE.take(), move || storage::run(card, screen, space, halves));
-            service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage, memory::remember, memory::remember_gamepad)
+            service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage, wires, memory::remember, memory::remember_gamepad)
         });
     }
     if let Some(journal) = journal {
@@ -830,7 +833,7 @@ fn main() -> ! {
         {
             let program = include_bytes!(concat!(env!("APPS"), "/guest")).as_slice();
             let relay = [program!("relay")];
-            let launch = Launch { id: relay[0].0, quota: rusty_bundle::Quota { stack: 24, memory: 4 << 10, card: true }, place: "", file: "" };
+            let launch = Launch { id: relay[0].0, quota: rusty_bundle::Quota { stack: 24, memory: 4 << 10, card: true, net: false }, place: "", file: "" };
             let mut hosts = Hosts { hall: &mut hall, trip: &mut *trip, panel: &mut panel, light: &mut light, idle: &mut idle, lane: &mut lane, helper };
             info!("prova: prepara, {:?}", hosts.travel(launch, &relay, screen));
             // Grande come un'app vera, per misurare quanto ci mette ad aprirsi.
@@ -841,7 +844,7 @@ fn main() -> ! {
             until(screen, false);
         }
         let mut open = |(name, file): (&'static str, &[u8]), card: bool, memory: u32| {
-            let quota = rusty_bundle::Quota { stack: 24, memory, card };
+            let quota = rusty_bundle::Quota { stack: if name == "wires" { 40 } else { 24 }, memory, card, net: name == "wires" || card };
             trip.start(rusty_bundle::Launch { id: name, quota, place: "", file: "" });
             let (_, note, baton) = trip.now();
             let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, english: false, opener: &|_| None, baton };
@@ -891,6 +894,14 @@ fn main() -> ! {
             info!("prova: file, chiusa a metà, {:?}", go_with!(program!("reader"), true));
         }
         info!("prova: file, e rimette in ordine, {:?}", go_with!(program!("papers"), true));
+        // Due volte: la seconda ritrova ciò che ha affidato la prima.
+        for _ in 0..2 {
+            info!("prova: rete, {:?}", go!(program!("wires")));
+        }
+        for n in 0..4 {
+            kill_after(300_000 + n * 170_000);
+            info!("prova: rete, chiusa a metà, {:?}", go!(program!("wires")));
+        }
         kill_after(21_000_000);
         info!("prova: scene, {:?}", go!(program!("scenes")));
         kill_after(1_000_000);

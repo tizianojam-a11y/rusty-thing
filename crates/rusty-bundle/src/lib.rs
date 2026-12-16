@@ -115,7 +115,17 @@ struct Fields<'a> {
     stack: Option<&'a str>,
     memory: Option<&'a str>,
     card: Option<&'a str>,
+    net: Option<&'a str>,
     opens: Option<&'a str>,
+}
+
+/// Un permesso: `yes`, o `no` come quando non c'è.
+fn permit(key: &'static str, value: Option<&str>) -> Result<bool, Error> {
+    match value {
+        None | Some("no") => Ok(false),
+        Some("yes") => Ok(true),
+        Some(_) => Err(Error::Choice(key)),
+    }
 }
 
 /// Un numero di KB, o `usual` se la chiave non c'è.
@@ -142,6 +152,7 @@ impl<'a> Fields<'a> {
                 "stack" => f.stack = value,
                 "memory" => f.memory = value,
                 "card" => f.card = value,
+                "net" => f.net = value,
                 "opens" => f.opens = value,
                 "needs" => f.needs = value,
                 "needs.en" => f.needs_en = value,
@@ -166,11 +177,8 @@ impl<'a> Manifest<'a> {
             quota: Quota {
                 stack: kilobytes("stack", f.stack, Quota::USUAL.stack)?,
                 memory: kilobytes("memory", f.memory, Quota::USUAL.memory)?,
-                card: match f.card {
-                    None | Some("no") => false,
-                    Some("yes") => true,
-                    Some(_) => return Err(Error::Choice("card")),
-                },
+                card: permit("card", f.card)?,
+                net: permit("net", f.net)?,
             },
         })
     }
@@ -185,10 +193,12 @@ pub struct Quota {
     pub memory: u32,
     /// `card = yes`: leggere e cambiare tutti i file della microSD.
     pub card: bool,
+    /// Può parlare con internet.
+    pub net: bool,
 }
 
 impl Quota {
-    pub const USUAL: Self = Self { stack: 16, memory: 2 << 10, card: false };
+    pub const USUAL: Self = Self { stack: 16, memory: 2 << 10, card: false, net: false };
 }
 
 /// La scheda di una suite.

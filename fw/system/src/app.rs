@@ -19,7 +19,7 @@ use core::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicBool, Ordering},
 };
-use crate::{files, trip::{Baton, Note}};
+use crate::{files, memory, trip::{Baton, Note}};
 use critical_section::Mutex;
 use esp_hal::dma::Mem2MemEngine;
 use log::{info, warn};
@@ -33,7 +33,7 @@ use rusty_gfx::{Blits, Lane, MAX_COPY, Room};
 use rusty_hal::{Display, SCREEN_H, SCREEN_W, TouchState};
 use rusty_loader::{self as loader, Elf};
 use rusty_mem::Regions;
-use rusty_net::service;
+use rusty_net::{ip, service, sockets};
 use rusty_rt::{
     self as rt, Task,
     user::{self, Exit, GRAIN, Region, Reply, Rights, Space, System},
@@ -89,6 +89,10 @@ struct Front<'a> {
     sp: usize,
     /// L'app può usare i file della microSD.
     card: bool,
+    /// L'app può parlare con internet.
+    net: bool,
+    /// Come si chiama, per ritrovare ciò che ha affidato.
+    id: &'a str,
     /// Le dita già giù all'apertura non contano finché non si staccano.
     held: bool,
     frames: u32,
@@ -115,6 +119,15 @@ struct Door<'a, 's, E: Mem2MemEngine> {
     blits: Blits<'a, E>,
     front: Option<Front<'s>>,
     screen: Task,
+}
+
+fn over(end: sockets::End) -> Error {
+    match end {
+        sockets::End::Over => Error::Over,
+        sockets::End::NoName => Error::NotFound,
+        sockets::End::Refused => Error::Refused,
+        sockets::End::Lost => Error::Gone,
+    }
 }
 
 fn fingers() -> TouchState {
@@ -281,6 +294,84 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
         Ok(0)
     }
 
+    fn random(&self, at: u32, len: u32) -> Result<u32, Error> {
+        let mut dice = [0; 256];
+        let dice = dice.get_mut(..len as usize).ok_or(Error::Value)?;
+        if !self.memory.holds(at, len, true) {
+            return Err(Error::Pointer);
+        }
+        rusty_bsp::dice::fill(dice);
+        // SAFETY: memoria dell'app, controllata qui sopra.
+        unsafe { dice.as_ptr().copy_to_nonoverlapping(at as *mut u8, dice.len()) };
+        Ok(0)
+    }
+
+    /// Solo il primo filo di un'app col permesso può usare le prese.
+    fn online(&self) -> Result<(), Error> {
+        if self.front.as_ref().ok_or(Error::Busy)?.net { Ok(()) } else { Err(Error::Denied) }
+    }
+
+    fn connect(&mut self, at: u32, len: u32, port: u32) -> Result<u32, Error> {
+        self.online()?;
+        if len as usize > abi::NAME {
+            return Err(Error::Value);
+        }
+        let port = u16::try_from(port).ok().filter(|p| *p != 0).ok_or(Error::Value)?;
+        let (name, n) = self.read::<{ abi::NAME }>(at, len)?;
+        let name = core::str::from_utf8(&name[..n]).ok().filter(|n| !n.is_empty()).ok_or(Error::Value)?;
+        const { assert!(abi::NAME == sockets::NAME && abi::SOCKETS == sockets::MOST) };
+        sockets::connect(name, port).ok_or(Error::Busy)
+    }
+
+    fn send(&mut self, socket: u32, at: u32, len: u32) -> Result<u32, Error> {
+        self.online()?;
+        if !self.memory.holds(at, len, false) {
+            return Err(Error::Pointer);
+        }
+        // SAFETY: memoria dell'app, controllata qui sopra, ferma finché questo filo sta qui. Se l'altro filo la sta scrivendo
+        // partono byte qualunque, ma suoi.
+        let from = unsafe { core::slice::from_raw_parts(at as *const u8, len as usize) };
+        sockets::send(socket, from).map(|n| n as u32).map_err(over)
+    }
+
+    fn recv(&mut self, socket: u32, at: u32, len: u32) -> Result<u32, Error> {
+        self.online()?;
+        if !self.memory.holds(at, len, true) {
+            return Err(Error::Pointer);
+        }
+        // SAFETY: come in `send`.
+        let to = unsafe { core::slice::from_raw_parts_mut(at as *mut u8, len as usize) };
+        sockets::recv(socket, to).map(|n| n as u32).map_err(over)
+    }
+
+    fn keep(&mut self, at: u32, len: u32) -> Result<u32, Error> {
+        let front = self.front.as_ref().ok_or(Error::Busy)?;
+        const { assert!(abi::KEPT == rusty_settings::vault::MOST) };
+        if len as usize > abi::KEPT {
+            return Err(Error::Full);
+        }
+        if len > 0 && !self.memory.holds(at, len, false) {
+            return Err(Error::Pointer);
+        }
+        // SAFETY: memoria dell'app, controllata qui sopra; vuota non si guarda.
+        let what = if len == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(at as *const u8, len as usize) } };
+        memory::keep(front.id, what).map(|()| 0)
+    }
+
+    fn kept(&mut self, at: u32, len: u32) -> Result<u32, Error> {
+        let front = self.front.as_ref().ok_or(Error::Busy)?;
+        if !self.memory.holds(at, len, true) {
+            return Err(Error::Pointer);
+        }
+        let mut n = 0;
+        memory::kept(front.id, |what| {
+            n = what.len().min(len as usize);
+            // SAFETY: memoria dell'app, controllata qui sopra.
+            unsafe { what.as_ptr().copy_to_nonoverlapping(at as *mut u8, n) };
+        })?;
+        Ok(n as u32)
+    }
+
     fn filed(&mut self, at: u32, len: u32) -> Result<u32, Error> {
         let len = len.min(size_of::<file::Answer>() as u32);
         if self.front.is_none() {
@@ -343,6 +434,26 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
             call::FILE => one(self.file(a, b)),
             call::FILED => one(self.filed(a, b)),
             call::OPENER => one(self.opener(a, b, c, d)),
+            call::RANDOM => one(self.random(a, b)),
+            call::CLOCK => {
+                if a % 8 != 0 || !self.memory.holds(a, 8, true) {
+                    return Err(Error::Pointer);
+                }
+                let now: i64 = ip::clock().ok_or(Error::NotFound)?;
+                // SAFETY: memoria dell'app, controllata e allineata qui sopra.
+                unsafe { (a as *mut i64).write(now) };
+                Ok((0, 0))
+            }
+            call::CONNECT => one(self.connect(a, b, c)),
+            call::SEND => one(self.send(a, b, c)),
+            call::RECV => one(self.recv(a, b, c)),
+            call::HANG_UP => {
+                self.online()?;
+                sockets::close(a);
+                Ok((0, 0))
+            }
+            call::KEEP => one(self.keep(a, b)),
+            call::KEPT => one(self.kept(a, b)),
             call::SHOW => one(self.front.as_mut().ok_or(Error::Busy)?.show()),
             _ => Err(Error::Unknown),
         }
@@ -483,7 +594,7 @@ impl Hall {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn host<E: Mem2MemEngine>(&mut self, owner: rusty_mem::Owner, name: &str, file: &[u8], quota: Quota, stage: Stage, note: &Note, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
+    fn host<'s, E: Mem2MemEngine>(&mut self, owner: rusty_mem::Owner, name: &'s str, file: &[u8], quota: Quota, stage: Stage<'s>, note: &Note, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
         let begin = rt::now();
         let bad = |e: loader::Error| {
             log::error!("{name}: il programma non va, {e:?}");
@@ -582,7 +693,7 @@ impl Hall {
             memory: &memory,
             space: &space,
             blits: lane.blits(),
-            front: Some(Front { stage, helper, sp: stack_2 + pile, card: quota.card, held, frames: 0 }),
+            front: Some(Front { stage, helper, sp: stack_2 + pile, card: quota.card, net: quota.net, id: name, held, frames: 0 }),
             screen: Task::current(),
         };
         OPEN.store(true, Ordering::Release);
@@ -603,6 +714,9 @@ impl Hall {
         }
         if quota.card {
             files::close();
+        }
+        if quota.net {
+            sockets::close_all();
         }
         let shown = door.front.as_ref().map_or(0, |f| f.frames);
         // Aspetta la copia in corso, se c'è.

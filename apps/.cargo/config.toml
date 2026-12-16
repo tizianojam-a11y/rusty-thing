@@ -5,6 +5,8 @@ target = "riscv32imafc-unknown-none-elf"
 # `crates/rusty-loader/tests/elf.rs`.
 [target.riscv32imafc-unknown-none-elf]
 rustflags = [
+  # I numeri a caso li dà il sistema: `crates/rusty-tls`.
+  "--cfg", "getrandom_backend=\"custom\"",
   "-C", "relocation-model=pic",
   "-C", "link-arg=-pie",
   "-C", "link-arg=--no-dynamic-linker",

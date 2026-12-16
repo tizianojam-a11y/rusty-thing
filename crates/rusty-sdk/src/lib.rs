@@ -31,6 +31,7 @@ extern crate alloc;
 pub mod files;
 #[cfg(all(feature = "alloc", target_os = "none"))]
 mod heap;
+pub mod net;
 #[cfg(not(target_os = "none"))]
 pub mod pc;
 #[cfg(target_os = "none")]
@@ -118,6 +119,27 @@ pub unsafe fn enter(start: *const Start, main: fn(App)) -> ! {
 /// Microsecondi dall'accensione.
 pub fn now() -> u64 {
     sys::now()
+}
+
+/// Microsecondi dal 1970, ora universale. `None` finché la scheda non l'ha saputa da internet.
+pub fn clock() -> Option<i64> {
+    sys::clock()
+}
+
+/// Numeri imprevedibili, dal generatore del chip.
+pub fn random(to: &mut [u8]) {
+    sys::random(to);
+}
+
+/// Affida al sistema ciò che l'app vuole ritrovare la prossima volta, al massimo [`abi::KEPT`] byte, al posto di ciò che
+/// c'era. Niente byte: dimentica. Le altre app non lo vedono. È nella memoria della scheda, non cifrato.
+pub fn keep(what: &[u8]) -> Result<(), abi::Error> {
+    sys::keep(what)
+}
+
+/// Ciò che l'app aveva affidato con [`keep`]: quanti byte ha scritto in `to`.
+pub fn kept(to: &mut [u8]) -> Option<usize> {
+    sys::kept(to).ok()
 }
 
 /// Ferma l'app finché non c'è un tocco nuovo, la risposta di un file, o arriva `deadline`. Intanto il core è di chi ne ha bisogno, o riposa. Può

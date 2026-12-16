@@ -52,7 +52,7 @@ fn main() -> ! {
             .with_data2(p.GPIO16)
             .with_data3(p.GPIO17)
             .into_async();
-        service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage, |_, _| (), |_| ())
+        service::run(slot, Output::new(p.GPIO54, Level::High, OutputConfig::default()), storage, &mut [], |_, _| (), |_| ())
     });
 
     // Il Bluetooth, per mezzo minuto insieme alle prove del Wi-Fi. Niente nomi né indirizzi nel log.

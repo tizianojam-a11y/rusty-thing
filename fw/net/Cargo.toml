@@ -12,6 +12,7 @@ speed-test = []
 [dependencies]
 rusty-hal = { path = "../../crates/rusty-hal" }
 rusty-hosted = { path = "../../crates/rusty-hosted" }
+rusty-bsp = { path = "../bsp" }
 rusty-rt = { path = "../rt" }
 rusty-time = { path = "../../crates/rusty-time" }
 rusty-kernel = { path = "../../crates/rusty-kernel" }

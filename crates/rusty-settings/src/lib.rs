@@ -7,6 +7,8 @@
 
 #![cfg_attr(not(test), no_std)]
 
+pub mod vault;
+
 /// Parole in una registrazione: una pagina della flash, che si programma in un colpo solo.
 pub const WORDS: usize = 64;
 const PAGE: u32 = 4 * WORDS as u32;
@@ -179,6 +181,11 @@ impl<S: Store> Journal<S> {
             }
         }
         Ok(Self { store, last, saved })
+    }
+
+    /// La flash su cui scrive.
+    pub fn store(&mut self) -> &mut S {
+        &mut self.store
     }
 
     /// Le impostazioni che si ritroverebbero dopo uno spegnimento adesso.

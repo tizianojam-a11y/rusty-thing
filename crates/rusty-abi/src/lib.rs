@@ -12,8 +12,9 @@
 
 #![no_std]
 
-/// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD. 3: aprire un file con un'altra app.
-pub const VERSION: u32 = 3;
+/// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD. 3: aprire un file con un'altra app. 4: internet,
+/// numeri a caso, l'ora, e ciò che l'app vuole ritrovare.
+pub const VERSION: u32 = 4;
 
 /// I numeri delle chiamate.
 pub mod call {
@@ -55,6 +56,26 @@ pub mod call {
     /// da lì questa riparte, e ritrova lo stato, al massimo [`STATE`](super::STATE) byte, in [`Start`](super::Start). Torna
     /// solo se non si può. La vuole il permesso `card = yes`. Solo il primo filo.
     pub const HAND: u32 = 13;
+    /// `(dove, byte)`. Numeri imprevedibili, dal generatore del chip. Al massimo 256 byte.
+    pub const RANDOM: u32 = 14;
+    /// `(dove)`. L'ora universale in microsecondi dal 1970, 8 byte. [`Error::NotFound`](super::Error) se non si sa ancora.
+    pub const CLOCK: u32 = 15;
+    /// `(nome, byte, porta) -> presa`. Comincia un collegamento TCP e torna subito. Ce ne sono [`SOCKETS`](super::SOCKETS).
+    /// La vuole, come le altre sulle prese, il permesso `net = yes`. Solo il primo filo, che ogni novità sveglia.
+    pub const CONNECT: u32 = 16;
+    /// `(presa, da, byte) -> byte`. Quanti ne ha presi: zero se non c'è posto o se non è ancora collegata. Se non può più,
+    /// dice com'è andata: `NotFound` il nome non esiste, `Refused` nessuno risponde, `Over` l'altra parte ha chiuso, `Gone`
+    /// si è persa la rete.
+    pub const SEND: u32 = 17;
+    /// `(presa, a, byte) -> byte`. Ciò che è arrivato, zero se per ora niente. Gli errori di [`SEND`], dopo l'ultimo byte.
+    pub const RECV: u32 = 18;
+    /// `(presa)`. Spedisce ciò che resta e chiude. Il numero non vale più.
+    pub const HANG_UP: u32 = 19;
+    /// `(dove, byte)`. Affida al sistema ciò che l'app vuole ritrovare la prossima volta, al massimo [`KEPT`](super::KEPT)
+    /// byte, al posto di ciò che c'era. Zero byte: dimentica. Ci mette un decimo di secondo. Solo il primo filo.
+    pub const KEEP: u32 = 20;
+    /// `(dove, byte) -> byte`. Ciò che aveva affidato. [`Error::NotFound`](super::Error) se niente. Solo il primo filo.
+    pub const KEPT: u32 = 21;
 }
 
 /// I file della microSD.
@@ -202,10 +223,12 @@ pub enum Error {
     Broken = 12,
     /// Un volume in un formato che non si legge.
     Format = 13,
-    /// La microSD non c'è, o non c'è più.
+    /// La microSD o la rete non c'è, o non c'è più.
     Gone = 14,
     /// L'app non ha chiesto questo permesso nella sua scheda.
     Denied = 15,
+    /// L'altra parte ha finito e ha chiuso.
+    Over = 16,
 }
 
 impl Error {
@@ -231,6 +254,7 @@ impl Error {
             13 => Err(Error::Format),
             14 => Err(Error::Gone),
             15 => Err(Error::Denied),
+            16 => Err(Error::Over),
             _ => Err(Error::Unknown),
         }
     }
@@ -253,6 +277,13 @@ pub const TOO_OLD: u32 = 102;
 
 /// Byte di [`call::HAND`] che un'app ritrova quando riparte.
 pub const STATE: usize = 1024;
+
+/// Prese di rete aperte insieme.
+pub const SOCKETS: usize = 4;
+/// Byte di un nome di internet.
+pub const NAME: usize = 253;
+/// Byte di [`call::KEEP`].
+pub const KEPT: usize = 3968;
 
 /// Quanti framebuffer ha lo schermo.
 pub const FRAMES: usize = 3;
@@ -336,7 +367,7 @@ mod tests {
                 Ok(_) => panic!("{n}"),
             }
         }
-        assert_eq!(known, Error::Denied as u32);
+        assert_eq!(known, Error::Over as u32);
         assert_eq!(Error::check(0), Ok(0));
         assert_eq!(Error::check(0x4800_0000), Ok(0x4800_0000));
         assert_eq!(Error::check((-100i32) as u32), Err(Error::Unknown));

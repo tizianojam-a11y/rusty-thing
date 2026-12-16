@@ -132,3 +132,46 @@ pub fn hand(path: &str, state: &[u8]) -> Error {
     let (n, _) = unsafe { ask(call::HAND, [path.as_ptr() as u32, path.len() as u32, state.as_ptr() as u32, state.len() as u32]) };
     Error::check(n).err().unwrap_or(Error::Unknown)
 }
+
+pub fn random(to: &mut [u8]) {
+    for piece in to.chunks_mut(256) {
+        // SAFETY: il sistema scrive solo i byte detti.
+        sure(unsafe { ask(call::RANDOM, [piece.as_mut_ptr() as u32, piece.len() as u32, 0, 0]) }.0);
+    }
+}
+
+pub fn clock() -> Option<i64> {
+    let mut now = 0i64;
+    // SAFETY: il sistema scrive 8 byte, che vanno bene tutti.
+    Error::check(unsafe { ask(call::CLOCK, [&raw mut now as u32, 0, 0, 0]) }.0).ok().map(|_| now)
+}
+
+pub fn connect(name: &str, port: u16) -> Result<u32, Error> {
+    // SAFETY: il sistema copia il nome.
+    Error::check(unsafe { ask(call::CONNECT, [name.as_ptr() as u32, name.len() as u32, port as u32, 0]) }.0)
+}
+
+pub fn send(socket: u32, from: &[u8]) -> Result<usize, Error> {
+    // SAFETY: il sistema legge i byte detti, prima di tornare.
+    Error::check(unsafe { ask(call::SEND, [socket, from.as_ptr() as u32, from.len() as u32, 0]) }.0).map(|n| n as usize)
+}
+
+pub fn recv(socket: u32, to: &mut [u8]) -> Result<usize, Error> {
+    // SAFETY: il sistema scrive al massimo i byte detti, prima di tornare.
+    Error::check(unsafe { ask(call::RECV, [socket, to.as_mut_ptr() as u32, to.len() as u32, 0]) }.0).map(|n| n as usize)
+}
+
+pub fn hang_up(socket: u32) {
+    // SAFETY: non ha puntatori.
+    unsafe { ask(call::HANG_UP, [socket, 0, 0, 0]) };
+}
+
+pub fn keep(what: &[u8]) -> Result<(), Error> {
+    // SAFETY: il sistema legge i byte detti, prima di tornare.
+    Error::check(unsafe { ask(call::KEEP, [what.as_ptr() as u32, what.len() as u32, 0, 0]) }.0).map(|_| ())
+}
+
+pub fn kept(to: &mut [u8]) -> Result<usize, Error> {
+    // SAFETY: il sistema scrive al massimo i byte detti, prima di tornare.
+    Error::check(unsafe { ask(call::KEPT, [to.as_mut_ptr() as u32, to.len() as u32, 0, 0]) }.0).map(|n| n as usize)
+}

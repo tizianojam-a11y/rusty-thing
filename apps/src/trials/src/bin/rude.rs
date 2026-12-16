@@ -64,6 +64,43 @@ fn files(mine: u32, code: u32, end: u32, want: &mut impl FnMut(&str, Result<u32,
     want("risposta a niente", ask(call::FILED, mine, 24, 0), Busy);
 }
 
+/// Le bugie sulla rete e su ciò che si affida al sistema. Nessuna arriva fino a un altro computer.
+fn outside(mine: u32, code: u32, end: u32, want: &mut impl FnMut(&str, Result<u32, Error>, Error)) {
+    use Error::*;
+    for far in [0, 0x4000_0000, 0x4FF0_0000, 0x500A_5000, 0xFFFF_FFC0, end] {
+        want("caso fuori", ask(call::RANDOM, far, 64, 0), Pointer);
+        want("ora fuori", ask(call::CLOCK, far, 0, 0), Pointer);
+        want("affida da fuori", ask(call::KEEP, far, 64, 0), Pointer);
+        want("ritrova fuori", ask(call::KEPT, far, 64, 0), Pointer);
+    }
+    want("caso sul codice", ask(call::RANDOM, code, 64, 0), Pointer);
+    want("caso, troppo", ask(call::RANDOM, mine, 257, 0), Value);
+    want("ora storta", ask(call::CLOCK, mine + 4, 0, 0), Pointer);
+    want("affida troppo", ask(call::KEEP, mine, 3969, 0), Full);
+    want("ritrova sul codice", ask(call::KEPT, code, 64, 0), Pointer);
+    if ask(call::CONNECT, 0, 4, 80) == Err(Denied) {
+        want("presa senza permesso", ask(call::CONNECT, mine, 4, 80), Denied);
+        for n in [call::SEND, call::RECV, call::HANG_UP] {
+            want("presa senza permesso", ask(n, 0, mine, 4), Denied);
+        }
+        return;
+    }
+    for far in [0, 0x4FF0_0000, 0xFFFF_FFC0, end] {
+        want("nome fuori", ask(call::CONNECT, far, 8, 80), Pointer);
+        want("spedisce da fuori", ask(call::SEND, 0, far, 64), Pointer);
+        want("riceve fuori", ask(call::RECV, 0, far, 64), Pointer);
+    }
+    want("riceve sul codice", ask(call::RECV, 0, code, 64), Pointer);
+    want("nome lungo", ask(call::CONNECT, mine, 254, 80), Value);
+    want("nome vuoto", ask(call::CONNECT, mine, 0, 80), Value);
+    want("porta zero", ask(call::CONNECT, mine, 4, 0), Value);
+    want("porta enorme", ask(call::CONNECT, mine, 4, 65_536), Value);
+    for n in [0, 3, 4, u32::MAX] {
+        want("spedisce a nessuno", ask(call::SEND, n, mine, 8), Gone);
+        want("riceve da nessuno", ask(call::RECV, n, mine, 8), Gone);
+    }
+}
+
 fn main(app: App) {
     let mine = app.fast.as_mut_ptr() as u32;
     let code = main as *const () as u32 & !63;
@@ -95,7 +132,8 @@ fn main(app: App) {
     want("filo nel kernel", ask(call::THREAD, 0x4800_0000, 0, 0), Pointer);
     want("filo nei dati", ask(call::THREAD, mine, 0, 0), Pointer);
     files(mine, code, end, &mut want);
-    for n in [14, 100, 0x8000_0000, u32::MAX] {
+    outside(mine, code, end, &mut want);
+    for n in [22, 100, 0x8000_0000, u32::MAX] {
         want("chiamata che non c'è", ask(n, mine, mine, mine), Unknown);
     }
     rusty_sdk::exit(bad);

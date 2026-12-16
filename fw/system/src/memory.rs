@@ -4,7 +4,7 @@
 //! rete continuano, perché questo task cede il passo a tutti.
 
 use core::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     sync::atomic::{AtomicBool, Ordering},
 };
 use critical_section::Mutex;
@@ -16,7 +16,8 @@ use log::{error, info, warn};
 use rusty_bsp::settings::Region;
 use rusty_hosted::peer::Bond;
 use rusty_rt as rt;
-use rusty_settings::{Journal, SavedNetwork, Settings};
+use rusty_abi::Error;
+use rusty_settings::{vault, Journal, SavedNetwork, Settings};
 
 static CURRENT: Mutex<Cell<Settings>> = Mutex::new(Cell::new(Settings::DEFAULT));
 /// L'ultima modifica non è ancora sulla flash.
@@ -79,12 +80,115 @@ pub fn remember_gamepad(bond: Option<Bond>) {
     change(|s| s.gamepad = bond.map(|b| b.to_bytes()));
 }
 
+/// La cassaforte delle app sta in fondo alla flash, dove il programma non arriva mai: caricarne uno nuovo non la tocca.
+const VAULT: u32 = 16 * rusty_settings::SECTOR;
+
+/// Una richiesta alla cassaforte, dal task dello schermo.
+struct Post {
+    key: heapless::String<{ vault::KEY }>,
+    /// Byte da affidare, in `data`; `None` per riavere ciò che c'è.
+    keep: Option<usize>,
+    data: &'static mut [u8],
+    room: &'static mut vault::Room,
+    answer: Result<usize, Error>,
+}
+
+static POST: Mutex<RefCell<Option<Post>>> = Mutex::new(RefCell::new(None));
+/// La richiesta è del task che salva.
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+/// Memoria per lavorare: un settore, e il più che si può affidare.
+pub const ROOM: usize = size_of::<vault::Room>() + vault::MOST;
+
+/// La dà, allineata a 4.
+pub fn give(space: &'static mut [u8]) {
+    let (room, data) = space.split_at_mut(size_of::<vault::Room>());
+    // SAFETY: byte visti come parole: ogni contenuto va bene, e `align_to_mut` pensa all'allineamento.
+    let room = unsafe { room.align_to_mut::<vault::Room>() }.1.first_mut().expect("memoria allineata");
+    let data = &mut data[..vault::MOST];
+    critical_section::with(|cs| *POST.borrow_ref_mut(cs) = Some(Post { key: heapless::String::new(), keep: None, data, room, answer: Ok(0) }));
+}
+
+/// Passa una richiesta e aspetta. La memoria intanto è fuori da [`POST`]: la tocca uno solo.
+fn vault(key: &str, keep: Option<&[u8]>, take: impl FnOnce(&[u8])) -> Result<usize, Error> {
+    let saver = critical_section::with(|cs| SAVER.borrow(cs).get()).ok_or(Error::Device)?;
+    let mut post = critical_section::with(|cs| POST.borrow_ref_mut(cs).take()).ok_or(Error::Busy)?;
+    post.key.clear();
+    let fits = keep.is_none_or(|k| k.len() <= post.data.len()) && post.key.push_str(key).is_ok();
+    if fits {
+        if let Some(k) = keep {
+            post.data[..k.len()].copy_from_slice(k);
+        }
+        post.keep = keep.map(<[u8]>::len);
+        critical_section::with(|cs| *POST.borrow_ref_mut(cs) = Some(post));
+        ASKED.store(true, Ordering::Release);
+        while ASKED.load(Ordering::Acquire) {
+            saver.unpark();
+            rt::sleep(2_000);
+        }
+        post = critical_section::with(|cs| POST.borrow_ref_mut(cs).take()).ok_or(Error::Device)?;
+    } else {
+        post.answer = Err(Error::Full);
+    }
+    let answer = post.answer;
+    if let (Ok(n), None) = (answer, keep) {
+        take(&post.data[..n]);
+    }
+    // Qui passano password: non restano in memoria.
+    post.data.fill(0);
+    critical_section::with(|cs| *POST.borrow_ref_mut(cs) = Some(post));
+    answer
+}
+
+/// Affida `what` a nome dell'app `id`.
+pub fn keep(id: &str, what: &[u8]) -> Result<(), Error> {
+    vault(id, Some(what), |_| ()).map(|_| ())
+}
+
+/// Dà a `take` ciò che l'app `id` aveva affidato.
+pub fn kept(id: &str, take: impl FnOnce(&[u8])) -> Result<usize, Error> {
+    vault(id, None, take)
+}
+
+fn attend(journal: &mut Journal<Region>) {
+    let Some(mut post) = critical_section::with(|cs| POST.borrow_ref_mut(cs).take()) else { return };
+    let Post { key, keep, data, room, answer } = &mut post;
+    let t = rt::now();
+    let mut store = journal.store().tail(VAULT);
+    let done = match *keep {
+        Some(n) => vault::save(&mut store, key, &data[..n], room).map(|()| Some(n)),
+        None => vault::load(&mut store, key, room).inspect(|n| {
+            if let Some(n) = *n {
+                // SAFETY: parole viste come byte; `load` non ne dice mai più di quante ce ne stanno.
+                let from = unsafe { core::slice::from_raw_parts(room[vault::START..].as_ptr().cast::<u8>(), n) };
+                data[..n].copy_from_slice(from);
+            }
+        }),
+    };
+    let done = match done {
+        Ok(n) => n.ok_or(Error::NotFound),
+        Err(vault::Error::Full) => Err(Error::Full),
+        Err(e) => {
+            error!("cassaforte: {e:?}");
+            Err(Error::Device)
+        }
+    };
+    room.fill(0);
+    info!("cassaforte: {} in {} us", if keep.is_some() { "scritta" } else { "letta" }, rt::now() - t);
+    *answer = done;
+    critical_section::with(|cs| *POST.borrow_ref_mut(cs) = Some(post));
+    ASKED.store(false, Ordering::Release);
+}
+
 /// Il task che salva.
 pub fn run(mut journal: Journal<Region>) -> ! {
     critical_section::with(|cs| SAVER.borrow(cs).set(Some(rt::Task::current())));
     #[cfg(feature = "memory-test")]
     test(&mut journal);
     loop {
+        if ASKED.load(Ordering::Acquire) {
+            attend(&mut journal);
+        }
         let wanted = current();
         if wanted == *journal.saved() {
             // Dentro la stessa sezione di `change`: una modifica arrivata adesso resta segnata.

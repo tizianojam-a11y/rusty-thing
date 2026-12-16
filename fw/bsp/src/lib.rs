@@ -9,6 +9,7 @@ pub mod camera;
 pub mod i2c;
 pub mod pixels;
 pub mod diag;
+pub mod dice;
 pub mod fate;
 pub mod gt911;
 pub mod jd9165;
@@ -23,9 +24,10 @@ use esp_hal::{clock::CpuClock, peripherals::Peripherals};
 pub const FLASH_MB: u16 = 16;
 pub const PSRAM_MB: u16 = 32;
 
-/// Prima riga di ogni firmware: CPU al massimo e cache intera.
+/// Prima riga di ogni firmware: CPU al massimo, cache intera e numeri imprevedibili.
 pub fn init() -> Peripherals {
-    let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+    let mut p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
     cache::enlarge();
+    dice::seed(p.RNG.reborrow(), p.ADC1.reborrow());
     p
 }

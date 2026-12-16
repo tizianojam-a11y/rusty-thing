@@ -81,6 +81,8 @@ impl Drop for Credentials {
 pub enum Command {
     Scan,
     Join(Credentials),
+    /// Un'app ha qualcosa per la rete: vedi [`crate::sockets`].
+    Attend,
     /// Torna in una rete in cui si è già stati: riprova finché non ci riesce.
     Rejoin(Credentials),
     Leave,
@@ -202,7 +204,7 @@ fn publish(f: impl FnOnce(&mut View)) {
     wake();
 }
 
-fn wake() {
+pub(crate) fn wake() {
     if let Ok(id) = WATCHER.load(atomic::Ordering::Acquire).try_into()
         && (id as usize) < rt::MAX_TASKS
     {
@@ -267,8 +269,8 @@ struct Service<'d> {
 }
 
 /// Esegue la rete, per sempre. Se il chip radio smette di rispondere lo riavvia e rientra nella rete.
-/// `proven` riceve nome e password di ogni rete nuova in cui si è entrati davvero, per salvarli.
-pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut Storage, proven: fn(&[u8], &[u8]), paired: fn(Option<Bond>)) -> ! {
+/// `space` è la memoria delle prese delle app, [`crate::sockets::MEMORY`] byte. `proven` riceve nome e password di ogni rete nuova in cui si è entrati davvero, per salvarli.
+pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut Storage, space: &'static mut [u8], proven: fn(&[u8], &[u8]), paired: fn(Option<Bond>)) -> ! {
     let Storage { buffers, assembler, bluetooth, memory } = storage;
     let mut wifi = Wifi::new(Link::new(slot, buffers), assembler, bluetooth);
     let mac = loop {
@@ -279,7 +281,7 @@ pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut St
     };
     let mut service = Service {
         wifi,
-        ip: Ip::new(memory, mac),
+        ip: Ip::new(memory, mac, space),
         proven,
         paired,
         wanted: None,
@@ -420,6 +422,8 @@ impl Service<'_> {
 
     fn obey(&mut self, command: Command) -> Result<(), Error> {
         match command {
+            // `advance` guarda le prese a ogni giro.
+            Command::Attend => {}
             Command::Scan => {
                 self.scan = true;
                 publish(|v| v.scanning = true);

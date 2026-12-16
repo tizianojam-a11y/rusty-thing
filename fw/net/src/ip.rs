@@ -3,7 +3,10 @@
 //! Nessuna copia: un pacchetto in arrivo si legge dal buffer in cui l'ha messo il DMA, uno in
 //! partenza si scrive in quello da cui partirà.
 
-use crate::link::{Error, Packet, Wire};
+use crate::{
+    link::{Error, Packet, Wire},
+    sockets::{self, Sockets},
+};
 use aligned::Aligned;
 use core::cell::Cell;
 use critical_section::Mutex;
@@ -22,8 +25,8 @@ use smoltcp::{
 const OUTGOING: usize = 8;
 /// Pausa fra due tentativi mentre il chip chiede di rallentare.
 const SLOW_REST: u64 = 20_000;
-/// Prese di rete: indirizzo, nomi, ora, e quattro per i programmi.
-const SOCKETS: usize = 7;
+/// Prese di rete: indirizzo, nomi, ora, due per la prova di velocità, e quelle delle app.
+const SOCKETS: usize = 5 + sockets::MOST;
 
 const TIME_SERVER: &str = "pool.ntp.org";
 /// L'ora si ricontrolla ogni sei ore; se fallisce si riprova dopo un minuto abbondante.
@@ -44,7 +47,7 @@ pub fn clock() -> Option<UnixMicros> {
 pub struct Memory {
     outgoing: [Packet; OUTGOING],
     sockets: [SocketStorage<'static>; SOCKETS],
-    queries: [Option<dns::DnsQuery>; 2],
+    queries: [Option<dns::DnsQuery>; 1 + sockets::MOST],
     udp: [[u8; 2 * sntp::PACKET]; 2],
     meta: [[udp::PacketMetadata; 2]; 2],
 }
@@ -54,7 +57,7 @@ impl Memory {
         Self {
             outgoing: [const { Aligned([0; MAX_FRAME]) }; OUTGOING],
             sockets: [SocketStorage::EMPTY; SOCKETS],
-            queries: [const { None }; 2],
+            queries: [const { None }; 1 + sockets::MOST],
             udp: [[0; 2 * sntp::PACKET]; 2],
             meta: [[udp::PacketMetadata::EMPTY; 2]; 2],
         }
@@ -160,6 +163,7 @@ pub struct Ip {
     dns: SocketHandle,
     time: SocketHandle,
     step: TimeStep,
+    apps: Sockets,
     #[cfg(feature = "speed-test")]
     speed: crate::speed::Server,
     /// Entrati in una rete: senza, non si spedisce niente.
@@ -171,7 +175,7 @@ fn instant() -> Instant {
 }
 
 impl Ip {
-    pub fn new(memory: &'static mut Memory, mac: [u8; 6]) -> Self {
+    pub fn new(memory: &'static mut Memory, mac: [u8; 6], space: &'static mut [u8]) -> Self {
         let Memory { outgoing, sockets, queries, udp: [rx, tx], meta: [rx_meta, tx_meta] } = memory;
         let mut outgoing = Outgoing { packets: outgoing, lengths: [0; OUTGOING], head: 0, len: 0 };
         let mut config = Config::new(HardwareAddress::Ethernet(EthernetAddress(mac)));
@@ -187,9 +191,11 @@ impl Ip {
         dhcp.set_retry_config(retry);
         #[cfg(feature = "speed-test")]
         let speed = crate::speed::Server::new(&mut sockets);
+        let apps = Sockets::new(&mut sockets, space);
         Self {
             #[cfg(feature = "speed-test")]
             speed,
+            apps,
             iface,
             outgoing,
             dhcp: sockets.add(dhcp),
@@ -230,21 +236,25 @@ impl Ip {
     /// Fa avanzare i protocolli e spedisce. Restituisce quando richiamarla, se non arriva niente.
     pub fn advance(&mut self, wire: &mut Wire) -> Result<u64, Error> {
         if !self.up {
+            self.follow_apps();
             return Ok(u64::MAX);
         }
         loop {
             self.follow_dhcp();
             self.follow_time();
+            self.follow_apps();
             #[cfg(feature = "speed-test")]
             self.speed.follow(&mut self.sockets, wire);
             let mut port = Port { arrived: None, outgoing: &mut self.outgoing };
             self.iface.poll(instant(), &mut port, &mut self.sockets);
+            self.follow_apps();
             if self.outgoing.len == 0 || wire.slow {
                 break;
             }
             self.outgoing.flush(wire)?;
         }
         let protocols = self.iface.poll_at(instant(), &self.sockets).map_or(u64::MAX, |t| t.total_micros() as u64);
+        let apps = self.apps.due();
         let time = match self.step {
             _ if self.address().is_none() => u64::MAX,
             TimeStep::Rest(at) => at,
@@ -256,7 +266,12 @@ impl Ip {
         // Con l'anello fermo i protocolli chiedono di essere richiamati subito: si girerebbe a vuoto.
         // Quando il chip si libera chiama lui.
         let soonest = if wire.slow { rt::now() + SLOW_REST } else { 0 };
-        Ok(protocols.min(time).max(soonest))
+        Ok(protocols.min(time).min(apps).max(soonest))
+    }
+
+    fn follow_apps(&mut self) {
+        let online = self.up && self.address().is_some();
+        self.apps.follow(&mut self.iface, &mut self.sockets, self.dns, online);
     }
 
     fn lose_address(&mut self) {
@@ -331,6 +346,5 @@ impl Ip {
 
 /// Numeri imprevedibili dal generatore del chip.
 pub(crate) fn random() -> u64 {
-    let rng = esp_hal::rng::Rng::new();
-    (rng.random() as u64) << 32 | rng.random() as u64
+    rusty_bsp::dice::number()
 }

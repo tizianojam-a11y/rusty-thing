@@ -217,3 +217,105 @@ pub fn show() -> u32 {
     s.back.store(back, Ordering::Relaxed);
     back as u32
 }
+
+/// La rete del PC, e la sua cassaforte: un file in meno, perché qui vive in memoria.
+mod outside {
+    use rusty_abi::Error;
+    use std::{
+        io::{ErrorKind, Read, Write},
+        net::TcpStream,
+        string::ToString,
+        sync::{Arc, Mutex},
+        thread,
+        time::{SystemTime, UNIX_EPOCH},
+        vec::Vec,
+    };
+
+    enum Wire {
+        Opening,
+        Open(TcpStream),
+        Over(Error),
+    }
+    static WIRES: Mutex<Vec<Option<Arc<Mutex<Wire>>>>> = Mutex::new(Vec::new());
+    pub static KEPT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+    pub fn random(to: &mut [u8]) {
+        getrandom::fill(to).expect("numeri a caso del PC");
+    }
+
+    pub fn clock() -> Option<i64> {
+        SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|t| t.as_micros() as i64)
+    }
+
+    pub fn connect(name: &str, port: u16) -> Result<u32, Error> {
+        let mut all = WIRES.lock().unwrap();
+        if all.iter().flatten().count() == rusty_abi::SOCKETS {
+            return Err(Error::Busy);
+        }
+        let wire = Arc::new(Mutex::new(Wire::Opening));
+        let (ours, name) = (wire.clone(), name.to_string());
+        thread::spawn(move || {
+            let done = match TcpStream::connect((&*name, port)) {
+                Ok(s) => (s.set_nonblocking(true).unwrap(), s.set_nodelay(true).unwrap(), Wire::Open(s)).2,
+                Err(e) if e.kind() == ErrorKind::ConnectionRefused => Wire::Over(Error::Refused),
+                Err(_) => Wire::Over(Error::NotFound),
+            };
+            *ours.lock().unwrap() = done;
+            super::unpark(0);
+        });
+        let n = all.iter().position(Option::is_none).unwrap_or(all.len());
+        if n == all.len() {
+            all.push(None);
+        }
+        all[n] = Some(wire);
+        Ok(n as u32)
+    }
+
+    fn on(n: u32, f: impl FnOnce(&mut TcpStream) -> std::io::Result<usize>) -> Result<usize, Error> {
+        let wire = WIRES.lock().unwrap().get(n as usize).cloned().flatten().ok_or(Error::Value)?;
+        let mut wire = wire.lock().unwrap();
+        match &mut *wire {
+            Wire::Opening => Ok(0),
+            Wire::Over(e) => Err(*e),
+            Wire::Open(s) => match f(s) {
+                Ok(0) => Err(Error::Over),
+                Ok(n) => Ok(n),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => Ok(0),
+                Err(_) => Err(Error::Gone),
+            },
+        }
+    }
+
+    pub fn send(n: u32, from: &[u8]) -> Result<usize, Error> {
+        if from.is_empty() { Ok(0) } else { on(n, |s| s.write(from)) }
+    }
+
+    pub fn recv(n: u32, to: &mut [u8]) -> Result<usize, Error> {
+        if to.is_empty() { Ok(0) } else { on(n, |s| s.read(to)) }
+    }
+
+    pub fn hang_up(n: u32) {
+        if let Some(w) = WIRES.lock().unwrap().get_mut(n as usize) {
+            *w = None;
+        }
+    }
+
+    pub fn keep(what: &[u8]) -> Result<(), Error> {
+        if what.len() > rusty_abi::KEPT {
+            return Err(Error::Full);
+        }
+        *KEPT.lock().unwrap() = what.to_vec();
+        Ok(())
+    }
+
+    pub fn kept(to: &mut [u8]) -> Result<usize, Error> {
+        let kept = KEPT.lock().unwrap();
+        if kept.is_empty() {
+            return Err(Error::NotFound);
+        }
+        let n = kept.len().min(to.len());
+        to[..n].copy_from_slice(&kept[..n]);
+        Ok(n)
+    }
+}
+pub use outside::*;
