@@ -1,0 +1,10 @@
+[package]
+name = "rusty-calc"
+version = "0.0.1"
+edition = "2024"
+publish = false
+description = "Rusty-thing: i fogli di calcolo. Celle, formule, formati dei numeri, .xlsx e CSV."
+
+[dependencies]
+libm = "0.2"
+rusty-zip = { path = "../rusty-zip" }

@@ -83,6 +83,11 @@ impl<'a> Reader<'a> {
         self.at
     }
 
+    /// Un pezzo com'è scritto.
+    pub fn cut(&self, from: usize, to: usize) -> &'a str {
+        &self.all[from..to]
+    }
+
     /// Dopo un `Open`, salta tutto fino alla sua chiusura compresa, e dice dove finisce.
     pub fn close(&mut self) -> usize {
         let mut deep = 1;
@@ -167,6 +172,11 @@ impl<'a> Iterator for Reader<'a> {
             return Some(Piece { what: What::Open { tag: Tag { name, rest }, empty }, from, to });
         }
     }
+}
+
+/// L'elemento che contiene tutto: salta la testata e ciò che le sta intorno.
+pub fn root(text: &str) -> Option<Piece<'_>> {
+    Reader::new(text).find(|p| matches!(p.what, What::Open { .. }))
 }
 
 /// Il testo vero, senza sigle.

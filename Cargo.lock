@@ -1859,6 +1859,14 @@ name = "rusty-bundle"
 version = "0.0.1"
 
 [[package]]
+name = "rusty-calc"
+version = "0.0.1"
+dependencies = [
+ "libm",
+ "rusty-zip",
+]
+
+[[package]]
 name = "rusty-camera"
 version = "0.0.1"
 
