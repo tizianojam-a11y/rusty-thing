@@ -1,5 +1,11 @@
 # Log delle sessioni
 
+## 2026-12-16 (le app sono davvero chiuse? e la suite Office)
+- **Verificato sulla scheda**: nuova app di prova `jail`, un divieto per apertura. 60 risposte giuste su 60, sui due core: registri macchina, PMP, RAM e flash del kernel, PSRAM altrui, periferiche, eFuse.
+- Valutata la suite Office proposta dall'utente: `docs/suite-office.md`, tredici compiti. Si può fare; il pezzo duro è il PDF.
+- Il JPEG del chip c'è, ma esp-hal sa solo comprimere: per leggere serve un driver nostro.
+- Prossimo: la scelta dell'utente fra suite Office e B3.
+
 ## 2026-12-16 (Sfoglia, i file della microSD)
 - **Nuova app Sfoglia**, nella suite SD: cartelle, elenco, anteprima di foto e testi; tenendo premuto un file copia, sposta, rinomina, elimina. `docs/adr/0015`.
 - Nuovo `rusty-image`: JPEG (anche progressivi), PNG e BMP, sciolti già piccoli. Confrontato sul PC con un'altra libreria, e con migliaia di file rovinati.

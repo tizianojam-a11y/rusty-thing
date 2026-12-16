@@ -51,7 +51,7 @@ A App e launcher ──> B File ──> C Sistema completo ──> D Sviluppo da
 | ⬜ A2 | **Si guida anche col controller**: levetta sinistra e destra girano le due orbite, A apre, B torna | nuovo `rusty-input`, `rusty-ui` | tutte le impostazioni si usano senza toccare lo schermo |
 | ✅ A3 | **Memoria a regioni**: ogni app la sua, restituita intera | nuovo `rusty-mem` | ✅ un giorno simulato di apri e chiudi senza perdere un byte |
 | ✅ A4 | **Chiamate di sistema**: elenco, versioni, controllo dei parametri | nuovo `rusty-abi`, `rusty-kernel` | ✅ 173 cicli, 0,43 us. Dodici chiamate, due per i file ([ADR 0015](adr/0015-i-file-per-le-app.md)) |
-| ✅ A5 | **Isolamento**: l'app vede solo la sua memoria (PMP) | `fw/rt` | ✅ un'app che scrive dove non deve muore sola, e il sistema va avanti: 21 sbagli diversi, sui due core |
+| ✅ A5 | **Isolamento**: l'app vede solo la sua memoria (PMP) | `fw/rt` | ✅ un'app che scrive dove non deve muore sola, e il sistema va avanti: 21 sbagli diversi, sui due core. Riprovato il 2026-12-16 dentro al sistema intero: 29 divieti per core, tutti fermati (app `jail`) |
 | 🔶 A6 | **Caricatore**: avvia il programma di una cartella e gli collega i moduli della sua `lib/`, poi quelli in comune della suite. Dalla flash interna finché non c'è la microSD | nuovo `rusty-loader`, `rusty-bundle` | ✅ 100 aperture su 100 sulla scheda. Manca: i moduli di `lib/`, che il caricatore sa già collegare (provato sul PC) ma il sistema non cerca ancora |
 | 🔶 A7 | **SDK in Rust**, la stessa app sul PC e sulla scheda | nuovo `rusty-sdk`, `sim` | lo stesso programma gira nei due posti. Manca: confrontare i pixel, e aprire le app dalla finestra del simulatore |
 
@@ -103,6 +103,10 @@ Solo i titoli: i passi si scrivono quando la tappa si avvicina, sui numeri di qu
   se la si apre, e si vede che è accesa. Moduli: `apps/*`, `rusty-media`.
 - **G**: firme, orologio a batteria, consumi e batteria, core a basso consumo, una settimana senza riavvii. **Nessun eFuse** sulla
   scheda di sviluppo.
+
+### O. Suite Office (proposta, 2026-12-16)
+
+Scrittura, Fogli, Presentazioni e Lettore, già sul tablet alla prima accensione. Valutazione, acceleratori e tredici compiti: **[suite-office.md](suite-office.md)**.
 
 ### I mondi della schermata iniziale: da che cosa dipendono
 

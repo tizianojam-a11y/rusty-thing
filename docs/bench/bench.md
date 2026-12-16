@@ -119,5 +119,7 @@
 | 2026-12-16 | dopo 0f593b4 | chiudere un'app mentre scrive sulla microSD, 8 volte in momenti diversi | 6-380 ms, niente rovinato | app `reader`, poi `papers` |
 | 2026-12-16 | dopo 0f593b4 | Sfoglia aperta 17 s con un lancio dell'elenco: quadri disegnati | 108, prima 658 | corretta la frenata dell'elenco; da ferma 0 |
 | 2026-12-16 | dopo 0f593b4 | task dello schermo a sistema fermo, in 10 s | 0,5 ms, prima 8,6 | tolti i risvegli a ogni quadro; due finestre di log, disegni esclusi, quindi indicativo |
+| 2026-12-16 | dopo 6075015 | gesti vietati a un'app, uno per apertura: fermati dal chip | **58 su 58**, 29 per core; 2 leciti su 2 riusciti | `app-test`, app `jail`: 8 istruzioni del livello macchina, il resto PMP e PMS |
+| 2026-12-16 | dopo 6075015 | rimettere in ordine dopo un'app fermata | 21-32 us | come sopra |
 
 Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che sul P4 vuol dire **100 MHz**, non 400.

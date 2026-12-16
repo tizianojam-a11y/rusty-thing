@@ -265,7 +265,7 @@ fn robot(screen: Task) -> ! {
         rt::sleep(10_000);
     };
     // Prima le prove che partono da sole, in `main`.
-    rt::sleep(68_000_000);
+    rt::sleep(72_000_000);
     for turn in 0..2 {
         let mut tap = |x, y| {
             (0..5).for_each(|_| put(&[(x, y)]));
@@ -771,19 +771,28 @@ fn main() -> ! {
                 ($name, include_bytes!(concat!(env!("APPS"), "/", $name)).as_slice())
             };
         }
-        let mut go_with = |(name, file): (&str, &[u8]), card: bool| {
-            let quota = rusty_bundle::Quota { stack: 24, memory: 8 << 10, card };
+        let mut open = |(name, file): (&str, &[u8]), card: bool, memory: u32| {
+            let quota = rusty_bundle::Quota { stack: 24, memory, card };
             let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, english: false };
             let end = hall.open(name, file, quota, stage, &mut lane, helper);
             // Il registro ha 4 KB, e li scrive chi resta indietro.
             rt::sleep(20_000);
             end
         };
-        macro_rules! go {
-            ($p:expr) => {
-                go_with($p, false)
+        macro_rules! go_with {
+            ($p:expr, $card:expr) => {
+                open($p, $card, 8 << 10)
             };
         }
+        macro_rules! go {
+            ($p:expr) => {
+                go_with!($p, false)
+            };
+        }
+        // Un gesto per apertura, dai due core: solo il primo di ogni giro è lecito. Vedi `jail.rs`.
+        const TRIALS: u32 = 30;
+        let wrong = (0..2 * TRIALS).filter(|n| matches!(open(program!("jail"), false, (8 << 10) + n * 64), Ok(app::End::Well)) != (n % TRIALS == 0)).count();
+        info!("prova: divieti, {wrong} risposte sbagliate su {}", 2 * TRIALS);
         // Le app che non finiscono mai le chiude lui, all'ora scritta qui.
         static KILL_AT: Mutex<Cell<u64>> = Mutex::new(Cell::new(u64::MAX));
         static KILLER: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
@@ -802,15 +811,15 @@ fn main() -> ! {
         info!("prova: {good} aperture buone su 100, in {} ms", (rt::now() - t) / 1000);
         info!("prova: sbaglia il secondo filo, {:?}", go!(program!("fall")));
         info!("prova: dice bugie, {:?}", go!(program!("rude")));
-        info!("prova: dice bugie sui file, {:?}", go_with(program!("rude"), true));
-        info!("prova: file, {:?}", go_with(program!("papers"), true));
-        info!("prova: album, {:?}", go_with(program!("album"), true));
+        info!("prova: dice bugie sui file, {:?}", go_with!(program!("rude"), true));
+        info!("prova: file, {:?}", go_with!(program!("papers"), true));
+        info!("prova: album, {:?}", go_with!(program!("album"), true));
         // Ogni volta in un punto diverso del lavoro.
         for n in 0..8 {
             kill_after(400_000 + n * 37_000);
-            info!("prova: file, chiusa a metà, {:?}", go_with(program!("reader"), true));
+            info!("prova: file, chiusa a metà, {:?}", go_with!(program!("reader"), true));
         }
-        info!("prova: file, e rimette in ordine, {:?}", go_with(program!("papers"), true));
+        info!("prova: file, e rimette in ordine, {:?}", go_with!(program!("papers"), true));
         kill_after(21_000_000);
         info!("prova: scene, {:?}", go!(program!("scenes")));
         kill_after(1_000_000);
