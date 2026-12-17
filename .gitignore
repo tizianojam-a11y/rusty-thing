@@ -6,3 +6,4 @@ factory/*.py
 *.log
 .vscode/
 officina/
+target-*/
