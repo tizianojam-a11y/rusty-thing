@@ -213,6 +213,11 @@ impl BluetoothScreen {
         }
     }
 
+    /// Tasti e levette dell'ultima [`BluetoothScreen::set_pad`].
+    pub fn pad(&self) -> Pad {
+        self.pad
+    }
+
     /// Tasti e levette in questo istante.
     pub fn set_pad(&mut self, pad: Pad) {
         if pad.buttons != self.pad.buttons {

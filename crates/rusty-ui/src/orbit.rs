@@ -120,6 +120,12 @@ impl Orbit {
         self.grip.is_some() || self.at != self.target
     }
 
+    /// Un corpo più in là (`1`, giù) o più in qua (`-1`, su), senza uscire dai capi.
+    pub fn step(&mut self, by: i8) {
+        let to = (self.nearest(self.target) as i32 + by as i32).clamp(0, (self.count - 1).max(0));
+        (self.grip, self.target) = (None, to * ONE);
+    }
+
     pub fn turn_to(&mut self, i: usize) {
         self.target = i as i32 * ONE;
     }

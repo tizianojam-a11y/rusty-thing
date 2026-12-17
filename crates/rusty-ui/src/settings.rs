@@ -386,6 +386,23 @@ impl SettingsScreen {
         self.dirty = Bands::ALL;
     }
 
+    /// Il tasto B del gamepad: come "Indietro".
+    pub fn back(&mut self, touch: &TouchState) -> Option<Action<'static>> {
+        match self.view {
+            Page::Bluetooth => {
+                if self.root != Page::Bluetooth {
+                    self.go(Page::Menu, touch);
+                }
+                Some(Action::SearchBluetooth(false))
+            }
+            page if page == self.root => Some(Action::Close),
+            _ => {
+                self.go(Page::Menu, touch);
+                None
+            }
+        }
+    }
+
     /// Un passo: lo stato del touch e l'istante in microsecondi. Restituisce al massimo un'azione.
     pub fn handle(&mut self, touch: &TouchState, now: u64) -> Option<Action<'_>> {
         match self.view {

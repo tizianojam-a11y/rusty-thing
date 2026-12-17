@@ -50,6 +50,7 @@ mod orbit;
 mod paint;
 pub mod settings;
 pub mod splash;
+pub mod steer;
 pub mod storage;
 pub mod strings;
 mod tear;

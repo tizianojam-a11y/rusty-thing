@@ -1,7 +1,7 @@
 //! La schermata iniziale usata come farà la scheda.
 
 use rusty_bundle::{File, Item, Package, Suite};
-use rusty_hal::{SCREEN_H, SCREEN_W, TouchPoint, TouchState};
+use rusty_hal::{Pad, SCREEN_H, SCREEN_W, TouchPoint, TouchState, button};
 use rusty_time::DateTime;
 use rusty_ui::{
     BAND, Buffers, Painter,
@@ -121,6 +121,61 @@ fn two_taps_reach_any_app_of_a_near_world() {
     r.tap(START);
     assert!(folder == r.pixels(), "il pulsante è spento");
     r.tap(BACK);
+    assert_eq!(r.h.view(), View::Space);
+}
+
+#[test]
+fn the_gamepad_alone_reaches_every_app() {
+    let mut r = Rig::new(&SYSTEM);
+    r.settle();
+    let start = r.pixels();
+    // Un tasto o una levetta per un quadro, poi tutto lasciato.
+    let press = |r: &mut Rig, pad: Pad| {
+        r.h.settings.bluetooth.set_pad(pad);
+        let a = r.step(NOBODY);
+        r.h.settings.bluetooth.set_pad(Pad::IDLE);
+        a.or(r.step(NOBODY)).or(r.settle())
+    };
+    let key = |bit| Pad { buttons: bit, ..Pad::IDLE };
+    // A apre l'app nel fuoco, B torna, e tutto è com'era.
+    assert_eq!(press(&mut r, key(button::A)), None);
+    assert_eq!(r.h.view(), View::Running(At::App(0)));
+    assert_eq!(press(&mut r, key(button::B)), None);
+    assert!(r.h.view() == View::Space && start == r.pixels());
+    // Levetta destra giù: il Bluetooth, che cerca finché è aperto.
+    assert_eq!(press(&mut r, Pad { right: (0, 30_000), ..Pad::IDLE }), None);
+    assert_eq!(press(&mut r, key(button::A)).as_deref(), Some("SearchBluetooth(true)"));
+    assert_eq!(r.h.view(), View::Running(At::App(1)));
+    assert_eq!(press(&mut r, key(button::B)).as_deref(), Some("SearchBluetooth(false)"));
+    assert_eq!(r.h.view(), View::Space);
+    // X apre il menu del mondo; dentro, B torna alla schermata iniziale.
+    assert_eq!(press(&mut r, key(button::X)), None);
+    assert_eq!(r.h.view(), View::Running(At::World(0)));
+    assert_eq!(press(&mut r, key(button::B)), None);
+    assert_eq!(r.h.view(), View::Space);
+    // Su, al primo mondo, non si va oltre; giù con le frecce, il mondo dopo, e Y ne mostra la cartella.
+    press(&mut r, key(button::UP));
+    assert!(r.pixels() != start, "le app a destra sono di nuovo quelle delle impostazioni, ma il Bluetooth è nel fuoco");
+    press(&mut r, key(button::DOWN));
+    let other = r.pixels();
+    assert_eq!(press(&mut r, key(button::Y)), None);
+    assert_eq!(r.h.view(), View::Folder(At::App(0)));
+    // A sul pulsante spento non fa niente; B chiude.
+    assert_eq!(press(&mut r, key(button::A)), None);
+    assert_eq!(r.h.view(), View::Folder(At::App(0)));
+    assert_eq!(press(&mut r, key(button::B)), None);
+    assert!(r.h.view() == View::Space && other == r.pixels());
+}
+
+#[test]
+fn a_button_still_down_from_an_app_does_not_count() {
+    let mut r = Rig::new(&SYSTEM);
+    r.settle();
+    // Si torna da un'app chiusa con A ancora giù: non deve riaprire niente.
+    r.h.settings.bluetooth.set_pad(Pad { buttons: button::A, ..Pad::IDLE });
+    r.h.enter(&NOBODY);
+    assert_eq!(r.step(NOBODY), None);
+    r.settle();
     assert_eq!(r.h.view(), View::Space);
 }
 

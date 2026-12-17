@@ -32,7 +32,12 @@
   PMP, e `Start::fonts` (contratto versione 8, la stessa del fuso: non era ancora uscita). Sul PC `rusty-type` le prende dai suoi file.
   Spazio dei programmi delle app: da circa 70 KB a **2,3 MB liberi**. Voci della PMP: ogni app ha 2 segmenti, quindi al più 17 su 19;
   il numero vero lo scrive il registro a ogni app chiusa. **Non ancora provato sul tablet.**
-- Prossimo, col tablet: joystick vero, misura, driver audio, la pagina Data e ora, i caratteri condivisi.
+- **Il gamepad guida la schermata iniziale** (A2): levetta sinistra o frecce su e giù per i mondi, levetta destra per le app, A apre l'app nel
+  fuoco, X il mondo, Y la cartella, B torna indietro (cartella, pagine delle impostazioni). Tenuta, la levetta ripete come una tastiera: un
+  passo, poi dopo 400 ms uno ogni 130. Un tasto ancora giù tornando da un'app non conta (chi esce da Rusty-troopers con B non fa danni).
+  `rusty-ui::steer`, provato con i test; **non ancora sul tablet**. Dentro le pagine delle impostazioni manca ancora: serve un segno di
+  dove si è, da far approvare.
+- Prossimo, col tablet: joystick vero (gioco e schermata iniziale), misura, driver audio, la pagina Data e ora, i caratteri condivisi.
 
 ## 2026-12-17: Paratrooper, e la posta che dice dove si ferma
 - **Paratrooper** (`apps/src/paratrooper`): regole nostre a passi fissi, provate con partite intere giocate dal PC; disegni fatti all'avvio

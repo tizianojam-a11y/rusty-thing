@@ -21,6 +21,7 @@ use crate::{
     input::{Gesture, Pointer},
     orbit::{BODY as BODY_R, Body, ONE, Orbit, PIVOT, RADIUS, Side},
     settings::{Action, Page, SettingsScreen},
+    steer::{Step, Steer},
     strings::{Lang, MONTHS, Text, WEEKDAYS},
     tear::{self, Tear},
     theme::{Color, blend, mix},
@@ -28,7 +29,7 @@ use crate::{
 };
 use core::fmt::Write;
 use rusty_bundle::{File, Flaw, ICON_BYTES, ICON_SIDE, Item, Launch, Main, Manifest, Package, Suite, SuiteManifest};
-use rusty_hal::{SCREEN_H, SCREEN_W, TouchState};
+use rusty_hal::{SCREEN_H, SCREEN_W, TouchState, button};
 use rusty_time::DateTime;
 
 /// Ciò che fa parte del sistema. Le cartelle vere sono in `apps/`.
@@ -208,6 +209,8 @@ pub struct HomeScreen {
     view: View,
     dirty: Bands,
     pointer: Pointer,
+    /// Il gamepad: levetta sinistra (o frecce) i mondi, destra le app; A apre l'app, X il mondo, Y la cartella, B indietro.
+    steer: Steer,
     worlds: Grid,
     /// Quanti mondi sono del sistema: gli altri vengono dalla microSD.
     own: usize,
@@ -263,6 +266,7 @@ impl HomeScreen {
             start: Button::new(Rect::new(CARD.x + 24, CARD.bottom() - 88, CARD.w - 48, 64)),
             clock: None,
             gamepad: false,
+            steer: Steer::new(),
             settings: SettingsScreen::new(lang, brightness),
         }
     }
@@ -407,7 +411,7 @@ impl HomeScreen {
     /// Qualcosa cambia da solo: `handle` va chiamata a ogni quadro anche se il touch tace.
     pub fn animating(&self) -> bool {
         match self.view {
-            View::Space => self.power < 256 || self.thumb.is_some() || self.left.moving() || self.right.moving(),
+            View::Space => self.power < 256 || self.thumb.is_some() || self.left.moving() || self.right.moving() || self.steer.holding(),
             View::Folder(_) => false,
             View::Running(_) => self.settings.animating(),
         }
@@ -417,6 +421,8 @@ impl HomeScreen {
     /// finché non si staccano.
     pub fn enter(&mut self, touch: &TouchState) {
         self.pointer.ignore(touch);
+        // Il tasto che ha chiuso l'app è ancora giù: qui non conta.
+        self.steer.ignore(&self.settings.bluetooth.pad());
         self.dirty = Bands::ALL;
     }
 
@@ -429,10 +435,17 @@ impl HomeScreen {
 
     /// Un passo: lo stato del touch e l'istante in microsecondi. Restituisce al massimo un'azione.
     pub fn handle(&mut self, touch: &TouchState, now: u64) -> Option<Action<'_>> {
+        let (pad, mut steer, mut back) = (self.settings.bluetooth.pad(), core::mem::take(&mut self.steer), false);
+        steer.update(&pad, now, |step| back |= self.press(step));
+        self.steer = steer;
         if let View::Running(at) = self.view {
             // Entrando dal Bluetooth, la fine della ricerca è anche la chiusura della pagina.
             let bluetooth = matches!(self.get(at), Some(Shown::App(a)) if a.page() == Some(Page::Bluetooth));
-            let action = self.settings.handle(touch, now)?;
+            let action = if back { self.settings.back(touch) } else { None };
+            let action = match action {
+                Some(action) => action,
+                None => self.settings.handle(touch, now)?,
+            };
             if action == Action::Close || bluetooth && action == Action::SearchBluetooth(false) {
                 self.pointer.ignore(touch);
                 (self.view, self.dirty) = (View::Space, Bands::ALL);
@@ -477,6 +490,23 @@ impl HomeScreen {
         self.show(View::Running(at));
         self.settings.open(page, touch);
         (page == Page::Bluetooth).then_some(Action::SearchBluetooth(true))
+    }
+
+    /// Un passo del gamepad. `true` se è un "indietro" per le impostazioni aperte.
+    fn press(&mut self, step: Step) -> bool {
+        match (self.view, step) {
+            (View::Running(_), step) => return step == Step::Press(button::B),
+            (View::Folder(_), Step::Press(button::B)) => self.show(View::Space),
+            (View::Folder(at), Step::Press(button::A)) => self.start_folder(at),
+            (View::Space, Step::Left(by)) => self.left.step(by),
+            (View::Space, Step::Right(by)) => self.right.step(by),
+            (View::Space, Step::Press(button::A)) => self.launch(At::App(self.right.focus())),
+            (View::Space, Step::Press(button::X)) => self.launch(At::World(self.left.focus())),
+            (View::Space, Step::Press(button::Y)) if self.apps[self.right.focus()].is_some() => self.show(View::Folder(At::App(self.right.focus()))),
+            _ => return false,
+        }
+        self.dirty = Bands::ALL;
+        false
     }
 
     fn show(&mut self, view: View) {
@@ -564,17 +594,25 @@ impl HomeScreen {
     fn touch_folder(&mut self, g: Gesture, at: At) {
         if self.back.touch(g, &mut self.dirty) {
             self.show(View::Space);
-        } else if self.start.touch(g, &mut self.dirty) && self.get(at).is_some_and(|s| s.ready(self.programs)) {
-            self.show(View::Space);
-            // La cartella di un mondo che non era quello scelto.
-            if let At::World(i) = at
-                && i != self.world
-            {
-                self.left.turn_to(i);
-                self.load_world(i);
-            }
-            self.launch(at);
+        } else if self.start.touch(g, &mut self.dirty) {
+            self.start_folder(at);
         }
+    }
+
+    /// "Avvia", dalla cartella.
+    fn start_folder(&mut self, at: At) {
+        if !self.get(at).is_some_and(|s| s.ready(self.programs)) {
+            return;
+        }
+        self.show(View::Space);
+        // La cartella di un mondo che non era quello scelto.
+        if let At::World(i) = at
+            && i != self.world
+        {
+            self.left.turn_to(i);
+            self.load_world(i);
+        }
+        self.launch(at);
     }
 
     /// Disegna la parte di schermata che cade nella fascia di `p`.
