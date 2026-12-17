@@ -23,6 +23,10 @@ word = { path = "../apps/src/word" }
 xcel = { path = "../apps/src/xcel" }
 prez = { path = "../apps/src/prez" }
 paratrooper = { path = "../apps/src/paratrooper" }
+projects = { path = "../apps/src/projects" }
+# L'officina vera, con un finto Claude: `tests/projects.rs`.
+rusty-build = { path = "../tools/build-server" }
+rusty-link = { path = "../crates/rusty-link" }
 rusty-calc = { path = "../crates/rusty-calc" }
 rusty-show = { path = "../crates/rusty-show" }
 rusty-type = { path = "../crates/rusty-type" }

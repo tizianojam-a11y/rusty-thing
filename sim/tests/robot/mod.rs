@@ -34,6 +34,8 @@ pub struct Stage {
     pub document: String,
     /// I tipi di file che un'altra app sa aprire.
     pub opens: &'static [&'static str],
+    /// Com'è andata l'app provata, se si riparte dopo una prova.
+    pub tale: String,
     /// A chi ha passato la mano, e con quale stato.
     pub handed: Option<(String, Vec<u8>)>,
 }
@@ -66,6 +68,9 @@ impl pc::Board for Robot {
         let s = self.0.lock().unwrap();
         (s.document.clone(), s.state.clone())
     }
+    fn tale(&mut self) -> String {
+        self.0.lock().unwrap().tale.clone()
+    }
     fn opener(&mut self, path: &str) -> Option<String> {
         let opens = self.0.lock().unwrap().opens;
         opens.iter().any(|k| path.ends_with(k)).then(|| "Rusty-PDF".into())
@@ -91,14 +96,24 @@ impl Robot {
         Self::launch(reader, english, main, ("", state), opens)
     }
 
+    /// Come se l'app ripartisse dopo averne provata un'altra, che è finita così.
+    pub fn after(reader: Reader, main: fn(App), state: &[u8], tale: &str, opens: &'static [&'static str]) -> (Self, thread::JoinHandle<u32>) {
+        let (r, app) = Self::launch_with(reader, false, main, ("", state), opens, tale);
+        (r, app)
+    }
+
     /// Come se l'app si aprisse per un file.
     pub fn open(reader: Reader, main: fn(App), document: &str) -> (Self, thread::JoinHandle<u32>) {
         Self::launch(reader, false, main, (document, b""), &[])
     }
 
-    fn launch(reader: Reader, english: bool, main: fn(App), (document, state): (&str, &[u8]), opens: &'static [&'static str]) -> (Self, thread::JoinHandle<u32>) {
+    fn launch(reader: Reader, english: bool, main: fn(App), start: (&str, &[u8]), opens: &'static [&'static str]) -> (Self, thread::JoinHandle<u32>) {
+        Self::launch_with(reader, english, main, start, opens, "")
+    }
+
+    fn launch_with(reader: Reader, english: bool, main: fn(App), (document, state): (&str, &[u8]), opens: &'static [&'static str], tale: &str) -> (Self, thread::JoinHandle<u32>) {
         assert!(READER.set(reader).is_ok());
-        let stage = Stage { finger: None, frame: vec![0; 1024 * 600], shown: Instant::now(), frames: 0, ready: false, over: false, state: state.into(), document: document.into(), opens, handed: None };
+        let stage = Stage { finger: None, frame: vec![0; 1024 * 600], shown: Instant::now(), frames: 0, ready: false, over: false, state: state.into(), document: document.into(), opens, tale: tale.into(), handed: None };
         let robot = Self(Arc::new(Mutex::new(stage)));
         assert!(STAGE.set(robot.clone()).is_ok());
         let board = Box::new(robot.clone());

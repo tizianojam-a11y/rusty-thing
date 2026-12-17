@@ -40,6 +40,10 @@ pub trait Board: Send {
     fn start(&mut self) -> (std::string::String, vec::Vec<u8>) {
         Default::default()
     }
+    /// Com'è andata l'app provata, se si riparte dopo.
+    fn tale(&mut self) -> std::string::String {
+        Default::default()
+    }
     /// Come si chiama l'app che apre questo file.
     fn opener(&mut self, _path: &str) -> Option<std::string::String> {
         None
@@ -74,7 +78,7 @@ struct Over(u32);
 
 /// Esegue l'app finché non finisce, e ne restituisce il codice.
 pub fn run(main: fn(crate::App), english: bool, mut board: Box<dyn Board>) -> u32 {
-    let (document, state) = board.start();
+    let ((document, state), tale) = (board.start(), board.tale());
     let files = board.reader().map(|r| rusty_files::pc::Service::start(r, || unpark(0)));
     // I framebuffer e le stanze sono allineati come sulla scheda.
     #[repr(C, align(128))]
@@ -102,6 +106,7 @@ pub fn run(main: fn(crate::App), english: bool, mut board: Box<dyn Board>) -> u3
                 english,
                 document: Some(&*document.leak()).filter(|d| !d.is_empty()),
                 state: state.leak(),
+                tale: tale.leak(),
             }
         };
         main(app);

@@ -42,6 +42,11 @@ impl Desk {
         Self { lang: if app.english { Lang::En } else { Lang::It }, t: Type::new(), dirty: Bands::ALL }
     }
 
+    /// Come [`Desk::new`], senza corsivo: [`Type::upright`].
+    pub fn upright(app: &App) -> Self {
+        Self { lang: if app.english { Lang::En } else { Lang::It }, t: Type::upright(), dirty: Bands::ALL }
+    }
+
     pub fn redraw(&mut self) {
         self.dirty = Bands::ALL;
     }

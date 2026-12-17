@@ -1,5 +1,16 @@
 # Log delle sessioni
 
+## 2026-12-17: le app le chiede il tablet, le scrive Claude Code
+- **Officina con Claude** (ADR 0024 accettata): Claude Code sul PC, con l'abbonamento, scrive l'app; l'officina la prova e gliela fa sistemare. Prima
+  richiesta vera: un cronometro, venuto giusto al primo colpo. **Progetti** sul tablet parla con l'officina su un filo cifrato (`rusty-link`), installa
+  e apre l'app, e se cade fa sistemare col registro del tablet (ABI 7, `App::tale`). Provato nel simulatore; **manca la prova sul tablet**.
+- **Posta, trovata la causa** dal registro del tablet: `rete: Pointer` dopo 0 ms. Prima di collegarsi la posta spedisce zero byte per sapere se la
+  rete c'è; per un pezzo vuoto Rust dà l'indirizzo finto 1, e il sistema lo rifiutava come fuori dalla memoria dell'app. Ora zero byte vanno bene
+  dovunque (`fw/system/src/app.rs`, `holds`). Sul PC il controllo non c'è: per questo lì funzionava.
+- Le app non stavano più nella PSRAM loro (mancavano 195 KB): via le tabelle per risalire la pila (`apps/leggero.ld`, −2 %), e Progetti senza i due
+  corsivi (`Type::upright`, −257 KB). Da fare: i caratteri una volta sola nel sistema, invece che in sei app.
+- Prossimo: provare la posta sul tablet, misurare Paratrooper, la pagina Data e ora.
+
 ## 2026-12-17: Paratrooper, e la posta che dice dove si ferma
 - **Paratrooper** (`apps/src/paratrooper`): regole nostre a passi fissi, provate con partite intere giocate dal PC; disegni fatti all'avvio
   (sfondo in 926 tile diversi su 9600, niente immagini da caricare); dito e gamepad; pausa; il record resta. Fuori dalla partita lo schermo è

@@ -98,6 +98,12 @@ impl Halves {
     }
 }
 
+/// La cartella di un'app installata da sola: `1/App/orologio.app`.
+pub fn is_app(path: &str) -> bool {
+    let name = path.split_once('/').and_then(|(_, p)| p.strip_prefix(FOLDER)?.strip_prefix('/'));
+    name.is_some_and(|n| n.len() > 4 && n.ends_with(".app") && !n.contains('/'))
+}
+
 /// È di un'app del sistema: una copiata non può prenderne il posto.
 fn known(id: &str) -> bool {
     let apps = SYSTEM.iter().flat_map(|i| match i {

@@ -16,4 +16,6 @@ rustflags = [
   # La grana della protezione della memoria: i due pezzi non si dividono mai una riga.
   "-C", "link-arg=-zmax-page-size=128",
   "-C", "target-feature=+zba,+zbb,+zbs",
+  # Un'app che cade si chiude e basta: le tabelle per risalire la pila sarebbero solo peso.
+  "-C", "link-arg=-Tleggero.ld",
 ]

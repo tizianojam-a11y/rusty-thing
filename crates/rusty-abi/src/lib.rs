@@ -14,7 +14,7 @@
 
 /// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD. 3: aprire un file con un'altra app. 4: internet,
 /// numeri a caso, l'ora, e ciò che l'app vuole ritrovare. 5: le foto JPEG sciolte dal chip.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 /// I numeri delle chiamate.
 pub mod call {
@@ -366,6 +366,9 @@ pub const TOO_OLD: u32 = 102;
 /// Byte di [`call::HAND`] che un'app ritrova quando riparte.
 pub const STATE: usize = 1024;
 
+/// Byte che il sistema racconta di un'app provata, al massimo: vedi [`Start::tale`].
+pub const TALE: usize = 1024;
+
 /// Prese di rete aperte insieme.
 pub const SOCKETS: usize = 4;
 /// Byte di un nome di internet.
@@ -400,6 +403,21 @@ pub struct Start {
     pub document: Span,
     /// Ciò che aveva lasciato con [`call::HAND`], se sta ripartendo dopo.
     pub state: Span,
+    /// Se quella a cui aveva passato la mano era un'app installata, com'è andata: la prima riga è [`tale::WELL`] o una delle altre, e sotto
+    /// ci sono le ultime righe che ha scritto nel registro. Altrimenti vuoto. Dalla versione 7.
+    pub tale: Span,
+}
+
+/// Com'è finita un'app provata.
+pub mod tale {
+    /// È uscita da sola.
+    pub const WELL: &str = "well";
+    /// L'ha chiusa l'utente.
+    pub const CLOSED: &str = "closed";
+    /// Si è fermata per un errore.
+    pub const FELL: &str = "fell";
+    /// Non è nemmeno partita.
+    pub const ABSENT: &str = "absent";
 }
 
 pub const FINGERS: usize = 5;
@@ -436,7 +454,7 @@ mod tests {
     /// Le misure fanno parte del patto: cambiarle rompe le app già scritte.
     #[test]
     fn layout() {
-        assert_eq!((size_of::<Start>(), align_of::<Start>()), (72, 4));
+        assert_eq!((size_of::<Start>(), align_of::<Start>()), (80, 4));
         assert_eq!((size_of::<Input>(), align_of::<Input>()), (48, 4));
         assert_eq!(core::mem::offset_of!(Input, buttons), 44);
         assert_eq!((size_of::<file::Request>(), align_of::<file::Request>()), (40, 8));

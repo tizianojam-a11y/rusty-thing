@@ -9,6 +9,8 @@ description = "L'officina delle app: compila, prova e impacchetta un'app scritta
 rusty-sdk = { path = "../../crates/rusty-sdk", features = ["alloc"] }
 png = "0.17"
 serde_json = "1"
+rusty-link = { path = "../../crates/rusty-link" }
+getrandom = "0.2"
 
 [[bin]]
 name = "officina"

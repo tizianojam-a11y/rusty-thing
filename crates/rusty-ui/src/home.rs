@@ -321,6 +321,11 @@ impl HomeScreen {
         self.packages().filter_map(App::read).filter(|a| a.manifest.opens.file(name)).find_map(|a| Some((a.program(self.programs)?, Shown::App(a).name(lang))))
     }
 
+    /// L'app installata in questa cartella della microSD.
+    pub fn installed(&self, place: &str) -> Option<Launch<'static>> {
+        self.packages().filter(|p| p.place == place).filter_map(App::read).find_map(|a| a.program(self.programs))
+    }
+
     /// Gli `id` delle app di cui il sistema ha il programma: le altre si vedono spente.
     pub fn set_programs(&mut self, programs: &'static [&'static str]) {
         self.programs = programs;
@@ -901,7 +906,7 @@ mod tests {
             let Shown::Suite(suite, m) = world else { panic!() };
             assert_eq!(home.apps.iter().flatten().count(), suite.apps.len(), "{}", suite.folder);
             // Una suite accesa ha almeno un'app che si apre.
-            let opens = home.apps.iter().flatten().any(|a| a.ready(&["rusty.sd.files", "rusty.games.paratrooper", "rusty.office.mail", "rusty.office.pdf", "rusty.office.word", "rusty.office.xcel", "rusty.office.prez"]));
+            let opens = home.apps.iter().flatten().any(|a| a.ready(&["rusty.sd.files", "rusty.games.paratrooper", "rusty.sandbox.projects", "rusty.office.mail", "rusty.office.pdf", "rusty.office.word", "rusty.office.xcel", "rusty.office.prez"]));
             assert_eq!(opens, world.ready(&[]), "{}", suite.folder);
             for lang in Lang::ALL {
                 assert!(TITLE.width(world.name(lang).chars()) <= WORLD_AT.w);

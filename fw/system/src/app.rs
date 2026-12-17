@@ -55,8 +55,13 @@ type Map = heapless::Vec<Region, 10>;
 struct Memory(Map);
 
 impl Memory {
+    /// Zero byte non toccano niente, e vanno bene dovunque: per un pezzo vuoto Rust dà un indirizzo finto (`NonNull::dangling`,
+    /// cioè 1), e la posta, che spedisce zero byte per sapere se la rete c'è, riceveva `Pointer`.
     fn holds(&self, at: u32, len: u32, write: bool) -> bool {
         let (at, len) = (at as usize, len as usize);
+        if len == 0 {
+            return true;
+        }
         self.0.iter().any(|r| (!write || r.rights == Rights::ReadWrite) && at >= r.start && len <= r.end - r.start && at - r.start <= r.end - r.start - len)
     }
 
@@ -80,6 +85,8 @@ struct Part {
 static PART: Mutex<RefCell<Option<Part>>> = Mutex::new(RefCell::new(None));
 static SECOND: Mutex<Cell<Option<Exit>>> = Mutex::new(Cell::new(None));
 static BUSY: AtomicBool = AtomicBool::new(false);
+/// Le ultime righe che l'app ha scritto nel registro: servono a chi la sta provando.
+pub static SAID: Mutex<RefCell<heapless::String<{ abi::TALE }>>> = Mutex::new(RefCell::new(heapless::String::new()));
 /// C'è un'app: il touch guarda se l'utente la vuole chiudere.
 static OPEN: AtomicBool = AtomicBool::new(false);
 
@@ -122,6 +129,19 @@ struct Door<'a, 's, E: Mem2MemEngine> {
     screen: Task,
     /// La foto che questo filo sta sciogliendo. Si lascia prima che la memoria dell'app torni libera.
     photo: Option<jpeg::Work>,
+}
+
+/// Aggiunge una riga a [`SAID`]. Se non c'è posto se ne vanno le più vecchie.
+fn say(line: &str) {
+    critical_section::with(|cs| {
+        let said = &mut *SAID.borrow_ref_mut(cs);
+        let room = line.len() + 1;
+        if said.len() + room > said.capacity() {
+            let cut = said.ceil_char_boundary(said.len() / 2 + room);
+            said.drain(..cut.min(said.len()));
+        }
+        let _ = said.push_str(line).and_then(|()| said.push('\n'));
+    });
 }
 
 fn over(end: sockets::End) -> Error {
@@ -202,6 +222,7 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
         let (text, n) = self.read::<256>(at, len)?;
         for line in text[..n].utf8_chunks() {
             info!("app: {}", line.valid());
+            say(line.valid());
         }
         Ok(0)
     }
@@ -718,9 +739,9 @@ impl Hall {
         let frames = stage.panel.frames();
         // In cima alla memoria libera: `Start`, e ciò che l'app deve trovare.
         let card = heap.next_multiple_of(64);
-        let (document, state) = (note.path().as_bytes(), note.state());
+        let (document, state, tale) = (note.path().as_bytes(), note.state(), note.tale());
         let texts = card + size_of::<Start>();
-        let after = (texts + document.len() + state.len()).next_multiple_of(64);
+        let after = (texts + document.len() + state.len() + tale.len()).next_multiple_of(64);
         if after >= room.end() {
             return Err(Trouble::Memory);
         }
@@ -728,6 +749,7 @@ impl Hall {
         unsafe {
             document.as_ptr().copy_to_nonoverlapping(texts as *mut u8, document.len());
             state.as_ptr().copy_to_nonoverlapping((texts + document.len()) as *mut u8, state.len());
+            tale.as_ptr().copy_to_nonoverlapping((texts + document.len() + state.len()) as *mut u8, tale.len());
         }
         let start = Start {
             version: abi::VERSION,
@@ -741,6 +763,7 @@ impl Hall {
             lang: stage.english as u32,
             document: Span { start: texts as u32, len: document.len() as u32 },
             state: Span { start: (texts + document.len()) as u32, len: state.len() as u32 },
+            tale: Span { start: (texts + document.len() + state.len()) as u32, len: tale.len() as u32 },
         };
         const { assert!(FRAMES == panel::BUFFERS && abi::ROOM == size_of::<Room>()) };
         // SAFETY: in cima alla memoria libera dell'app, allineato a 64.
@@ -770,7 +793,10 @@ impl Hall {
             Trouble::Chip
         })?;
 
-        critical_section::with(|cs| SECOND.borrow(cs).set(None));
+        critical_section::with(|cs| {
+            SECOND.borrow(cs).set(None);
+            SAID.borrow_ref_mut(cs).clear();
+        });
         let held = fingers().count > 0;
         let mut door = Door {
             memory: &memory,
@@ -821,6 +847,7 @@ impl Hall {
                 // Gli indirizzi si contano dall'inizio del programma: così si cercano nel file con `addr2line`.
                 let from = |at: u32| at.wrapping_sub(room.start as u32);
                 warn!("{name}: {} all'indirizzo {:#x}, istruzione {:#x}, chiamata da {:#x}", f.name(), f.value, from(f.pc), from(f.ra));
+                say(f.name());
                 End::Badly
             }
         };

@@ -48,6 +48,24 @@ impl fmt::Display for Trouble {
     }
 }
 
+/// C'è, e qualcuno ci è entrato?
+pub fn ready(program: &Path) -> Result<(), Trouble> {
+    let mut c = Command::new(program);
+    clean(&mut c);
+    let out = c.args(["auth", "status"]).stdin(Stdio::null()).output().map_err(|_| Trouble::Missing)?;
+    let status: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    if status["loggedIn"] == true { Ok(()) } else { Err(Trouble::SignedOut) }
+}
+
+/// Toglie ciò che farebbe usare a Claude Code un altro accesso: chiavi API, o quello di un programma che ci ha lanciati.
+fn clean(c: &mut Command) {
+    for (name, _) in env::vars() {
+        if name.starts_with("ANTHROPIC_") || name.starts_with("CLAUDE") && name != "CLAUDE_CONFIG_DIR" {
+            c.env_remove(name);
+        }
+    }
+}
+
 /// Com'è andata a finire una richiesta.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Reply {
@@ -64,11 +82,7 @@ pub fn ask(program: &Path, (folder, guide): (&Path, &Path), session: Option<&str
     if let Some(s) = session {
         c.args(["--resume", s]);
     }
-    for (name, _) in env::vars() {
-        if name.starts_with("ANTHROPIC_") || name.starts_with("CLAUDE") && name != "CLAUDE_CONFIG_DIR" {
-            c.env_remove(name);
-        }
-    }
+    clean(&mut c);
     let mut child = c.current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|_| Trouble::Missing)?;
     // La richiesta passa di qui e non fra gli argomenti: non è mai una riga di comando.
     let mut to = child.stdin.take().expect("stdin");

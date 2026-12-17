@@ -122,6 +122,12 @@ impl Type {
         Self { faces: [REGULAR, BOLD, ITALIC, BOLD_ITALIC].map(face), sheets: Vec::new(), glyphs: vec![Glyph::default()], bits: Vec::new() }
     }
 
+    /// Senza corsivo: il corsivo si scrive dritto. Per le app che non lo usano: le sue due facce sono 250 KB di programma.
+    pub fn upright() -> Self {
+        let face = |data| ttf_parser::Face::parse(data, 0).expect("le facce le prepara typegen");
+        Self { faces: [REGULAR, BOLD, REGULAR, BOLD].map(face), sheets: Vec::new(), glyphs: vec![Glyph::default()], bits: Vec::new() }
+    }
+
     /// Prepara un aspetto.
     pub fn sheet(&mut self, look: Look) -> SheetId {
         if let Some(i) = self.sheets.iter().position(|s| s.look == look) {

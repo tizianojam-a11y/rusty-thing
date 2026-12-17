@@ -20,6 +20,11 @@ fn main() {
     let mut wish = String::new();
     std::io::stdin().read_to_string(&mut wish).unwrap();
     let resumed = has("--resume");
+    // Chi prova l'officina può guardare che cosa le è arrivato.
+    fs::write("ultima-richiesta.txt", &wish).unwrap();
+    let mut all = fs::read_to_string("richieste.log").unwrap_or_default();
+    all += &wish;
+    fs::write("richieste.log", all + "\n---\n").unwrap();
     let write = |name: &str, text: &str| {
         println!("{}", json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Write", "input": {"file_path": name}}]}}));
         fs::write(name, text).unwrap();

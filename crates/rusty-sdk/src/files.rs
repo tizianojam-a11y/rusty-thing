@@ -464,6 +464,9 @@ pub fn opener(path: &str) -> Option<String> {
 
 /// Passa la mano all'app che apre questo file. Questa finisce; quando l'utente esce dall'altra riparte, e trova `state` in
 /// [`App::state`](crate::App::state). Torna solo se non si può.
+///
+/// Se `path` è la cartella di un'app installata, come `1/App/orologio.app`, si prova quella: comunque finisca si torna qui, e
+/// [`App::tale`](crate::App::tale) racconta com'è andata.
 pub fn hand(path: &str, state: &[u8]) -> Error {
     sys::hand(path, &state[..state.len().min(abi::STATE)])
 }

@@ -114,6 +114,7 @@ static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::ne
 
 /// I programmi delle app del sistema, per `id` della loro scheda. Li compila `build.rs`.
 static PROGRAMS: &[(&str, Program)] = &[
+    ("rusty.sandbox.projects", program!("projects")),
     ("rusty.sandbox.try", program!("scenes")),
     ("rusty.games.paratrooper", program!("paratrooper")),
     ("rusty.sd.files", program!("files")),
@@ -282,17 +283,33 @@ struct Hosts<'a, E: esp_hal::dma::Mem2MemEngine> {
 impl<E: esp_hal::dma::Mem2MemEngine> Hosts<'_, E> {
     /// Apre un'app, e quelle a cui passa la mano, finché non si torna alla schermata iniziale. Dice l'ultima che si è vista, e
     /// se si è chiusa per un errore.
-    fn travel(&mut self, first: Launch<'static>, programs: &[(&str, Program)], screen: &HomeScreen) -> (&'static str, bool) {
+    fn travel(&mut self, first: Launch<'static>, programs: &[(&str, Program)], screen: &mut HomeScreen) -> (&'static str, bool) {
         self.trip.start(first);
         loop {
             let (brightness, english) = (screen.settings.brightness(), screen.settings.lang() == Lang::En);
+            let may_try = self.trip.may_try();
             let (launch, note, baton) = self.trip.now();
-            let opener = |path: &str| screen.opener(path).map(|o| o.1);
+            let opener = |path: &str| if may_try && catalog::is_app(path) { Some("") } else { screen.opener(path).map(|o| o.1) };
             let stage = app::Stage { panel: &mut *self.panel, light: &mut *self.light, idle: &mut *self.idle, brightness, english, opener: &opener, baton };
             let end = match programs.iter().find(|p| launch.place.is_empty() && p.0 == launch.id) {
                 Some((_, program)) => self.hall.open(launch.id, *program, launch.quota, stage, note, self.lane, self.helper),
                 None => self.hall.open_card(&launch, stage, note, self.lane, self.helper),
             };
+            if let (Ok(app::End::Well), Some(place)) = (&end, self.trip.wants_trial()) {
+                let found = installed(screen, place);
+                self.trip.try_out(found);
+                continue;
+            }
+            let how = match end {
+                Ok(app::End::Well) => rusty_abi::tale::WELL,
+                Ok(app::End::Closed) => rusty_abi::tale::CLOSED,
+                Ok(app::End::Badly) => rusty_abi::tale::FELL,
+                Err(_) => rusty_abi::tale::ABSENT,
+            };
+            let said = critical_section::with(|cs| app::SAID.borrow_ref(cs).clone());
+            if self.trip.tried(how, &said) {
+                continue;
+            }
             match end {
                 Ok(app::End::Well) if self.trip.next(|path| screen.opener(path).map(|o| o.0)) => {}
                 // Chi chiude con due dita vuole la schermata iniziale, da qualunque app.
@@ -300,6 +317,21 @@ impl<E: esp_hal::dma::Mem2MemEngine> Hosts<'_, E> {
             }
         }
     }
+}
+
+/// L'app di questa cartella. Se non c'è ancora si aspetta che la microSD venga riguardata: chi la vuole provare può averla appena scritta.
+fn installed(screen: &mut HomeScreen, place: &str) -> Option<Launch<'static>> {
+    storage::watch(false, true);
+    let late = rt::now() + 3_000_000;
+    let found = loop {
+        catalog::take(screen);
+        match screen.installed(place) {
+            None if rt::now() < late => rt::park_until(rt::now() + 10_000),
+            found => break found,
+        }
+    };
+    storage::watch(false, false);
+    found
 }
 
 /// Aspetta che l'app della prova compaia tra quelle installate, o sparisca.
@@ -709,7 +741,7 @@ fn main() -> ! {
     let space = psram.split_off_mut(..storage::SPACE).expect("PSRAM finita");
     let halves = psram.split_off_mut(..2 * catalog::HALF).and_then(|m| m.try_into().ok()).expect("PSRAM finita");
     let halves = catalog::Halves::new(halves);
-    let trip = trip::Trip::new(psram.split_off_mut(..16 * 1024).expect("PSRAM finita"));
+    let trip = trip::Trip::new(psram.split_off_mut(..trip::ROOM).expect("PSRAM finita"));
     let wires = psram.split_off_mut(..rusty_net::sockets::MEMORY).expect("PSRAM finita");
     let vault = psram.split_off_mut(..memory::ROOM.next_multiple_of(128)).expect("PSRAM finita");
     memory::give(vault);

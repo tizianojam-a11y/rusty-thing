@@ -13,17 +13,7 @@ use std::{
 /// Quante volte Claude può rimediare prima di arrendersi.
 const REPAIRS: u32 = 4;
 
-/// A che punto si è.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stage {
-    Thinking,
-    Writing,
-    Trying,
-    /// Qualcosa non andava: Claude la sistema.
-    Fixing,
-    /// Claude guarda com'è venuta.
-    Looking,
-}
+pub use rusty_link::Stage;
 
 #[derive(Debug)]
 pub struct Done {

@@ -17,6 +17,7 @@
 pub mod bench;
 pub mod claude;
 pub mod job;
+pub mod serve;
 
 use std::{
     fmt, fs, io,
@@ -155,6 +156,7 @@ impl Workshop {
         let plain = |p: PathBuf| PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\").replace('\\', "/"));
         let w = Self { claude: "claude".into(), root: plain(root.canonicalize()?), repo: plain(repo.canonicalize()?) };
         put(&w.root.join(".cargo/config.toml"), &fs::read(w.repo.join("apps/.cargo/config.toml"))?)?;
+        put(&w.root.join("leggero.ld"), &fs::read(w.repo.join("apps/leggero.ld"))?)?;
         let manifest = "# La scrive l'officina.\n[workspace]\nresolver = \"2\"\nmembers = [\"progetti/*\", \"banco/*\"]\n\n\
             [profile.release]\nopt-level = 3\nlto = \"fat\"\ncodegen-units = 1\nstrip = true\n\n[profile.dev]\nopt-level = 1\n";
         put(&w.root.join("Cargo.toml"), manifest.as_bytes())?;
@@ -169,6 +171,32 @@ impl Workshop {
     /// Dove si scrive il sorgente di `id`.
     pub fn source(&self, id: &str) -> PathBuf {
         self.project(id).join("src")
+    }
+
+    /// Dove sta il codice che lega i tablet a questa officina.
+    pub fn code_file(&self) -> PathBuf {
+        self.root.join("codice.txt")
+    }
+
+    /// I file di un'app pronta, da mettere nella sua cartella sul tablet: percorso e contenuto.
+    pub fn parcel(&self, id: &str) -> Result<Vec<(String, Vec<u8>)>, Error> {
+        check(id)?;
+        fn walk(dir: &Path, under: &str, all: &mut Vec<(String, Vec<u8>)>) -> Result<(), Error> {
+            for e in fs::read_dir(dir)? {
+                let e = e?;
+                let name = format!("{under}{}", e.file_name().to_string_lossy());
+                if e.file_type()?.is_dir() {
+                    walk(&e.path(), &(name + "/"), all)?;
+                } else {
+                    all.push((name, fs::read(e.path())?));
+                }
+            }
+            Ok(())
+        }
+        let mut all = Vec::new();
+        walk(&self.root.join("uscita").join(format!("{id}.app")), "", &mut all).map_err(|_| Error::Missing(id.into()))?;
+        all.sort();
+        Ok(all)
     }
 
     /// Ciò che si dice a Claude.
