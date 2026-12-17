@@ -9,7 +9,7 @@ use core::fmt::Write;
 use rusty_ppu::{MAX_LAYERS, Rgb565, Scene, rgb};
 use rusty_sdk::Picture;
 use rusty_ui::{
-    Align, Painter, Rect,
+    Align, Painter, R12, Rect,
     font::{BODY, SMALL, TITLE},
     theme::{Color, DARK, mix},
 };
@@ -18,6 +18,8 @@ use rusty_ui::{
 const SPRITES: usize = 512;
 /// Dove si tocca per fermarsi.
 pub const PAUSE: Rect = Rect { x: W as i32 - 88, y: 0, w: 88, h: 64 };
+/// Il tasto per tornare alla schermata iniziale del tablet: c'è quando il gioco è fermo.
+pub const EXIT: Rect = Rect { x: W as i32 / 2 - 100, y: 420, w: 200, h: 60 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -38,6 +40,7 @@ struct Words {
     over: &'static str,
     best: &'static str,
     again: &'static str,
+    exit: &'static str,
 }
 
 const ITALIAN: Words = Words {
@@ -50,6 +53,7 @@ const ITALIAN: Words = Words {
     over: "Cannone distrutto",
     best: "Nuovo record",
     again: "Tocca per rigiocare",
+    exit: "Esci",
 };
 const ENGLISH: Words = Words {
     start: "Touch to start",
@@ -61,6 +65,7 @@ const ENGLISH: Words = Words {
     over: "Gun destroyed",
     best: "New best",
     again: "Touch to play again",
+    exit: "Exit",
 };
 
 /// Una riga corta, scritta senza chiedere memoria.
@@ -246,6 +251,10 @@ impl Picture for Frame<'_> {
             p.label(&TITLE, Rect::new(24, 0, 300, 64), Align::Left, self.score.text().chars(), Color::Text, Color::Screen);
             p.label(&SMALL, Rect::new(362, 0, 300, 64), Align::Center, self.wave.text().chars(), Color::Dim, Color::Screen);
             p.label(&SMALL, Rect::new(640, 0, 280, 64), Align::Right, self.record.text().chars(), Color::Dim, Color::Screen);
+        }
+        if self.mode != Mode::Play {
+            p.round(EXIT, R12, Color::Key, Color::Screen);
+            p.label(&BODY, EXIT, Align::Center, w.exit.chars(), Color::Text, Color::Key);
         }
         let mut line = |font, y, text: &str, ink| p.label(font, Rect::new(0, y, width as i32, 44), Align::Center, text.chars(), ink, Color::Screen);
         match self.mode {

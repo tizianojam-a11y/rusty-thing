@@ -9,7 +9,11 @@
   dovunque (`fw/system/src/app.rs`, `holds`). Sul PC il controllo non c'è: per questo lì funzionava.
 - Le app non stavano più nella PSRAM loro (mancavano 195 KB): via le tabelle per risalire la pila (`apps/leggero.ld`, −2 %), e Progetti senza i due
   corsivi (`Type::upright`, −257 KB). Da fare: i caratteri una volta sola nel sistema, invece che in sei app.
-- Prossimo: provare la posta sul tablet, misurare Paratrooper, la pagina Data e ora.
+- **Posta, seconda causa**: corretta la prima, cadeva a metà del collegamento ("scrittura vietata" sotto la pila). Il controllo di una firma RSA
+  di Gmail scende da solo 44 KB, tutto il collegamento circa 70 (`tools/stacks.py` sul programma con i nomi): la pila della posta passa da 48 a 80 KB.
+  **Provato sul tablet**: collegamento cifrato con Gmail in 233 ms, accesso riuscito, account salvato.
+- Paratrooper: il tasto **Esci** (e B sul gamepad) in pausa, all'inizio e a fine partita. Prima si poteva solo mettere in pausa.
+- Prossimo: Paratrooper più bello e misurato sul tablet, la pagina Data e ora (idea da approvare), i caratteri una volta sola nel sistema.
 
 ## 2026-12-17: Paratrooper, e la posta che dice dove si ferma
 - **Paratrooper** (`apps/src/paratrooper`): regole nostre a passi fissi, provate con partite intere giocate dal PC; disegni fatti all'avvio

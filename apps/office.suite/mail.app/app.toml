@@ -5,5 +5,7 @@ main = bin/mail
 # Gli allegati si salvano sulla microSD.
 card = yes
 net = yes
-stack = 48
+# Il controllo di una firma RSA (Gmail) scende da solo 44 KB: tutto il collegamento cifrato circa 70 (misurato con
+# tools/stacks.py sul programma con i nomi). Con 48 la posta cadeva a metà del collegamento.
+stack = 80
 memory = 8192

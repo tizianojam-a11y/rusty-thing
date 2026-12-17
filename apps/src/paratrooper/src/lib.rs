@@ -16,7 +16,7 @@ use alloc::boxed::Box;
 use art::Art;
 use game::{Event, Game, Phase, STEP_US, Wish};
 use rusty_sdk::{App, BAND, Pad, TouchPoint, button, input, keep, kept, log, now, random, wait_until};
-use view::{Frame, Mode, PAUSE, Stage};
+use view::{EXIT, Frame, Mode, PAUSE, Stage};
 
 /// Quanto si aspetta prima di credere a un tocco su una schermata appena comparsa: chi stava sparando ha ancora il dito giù.
 const SETTLE_US: u64 = 700_000;
@@ -74,12 +74,17 @@ pub fn main(mut app: App) {
     loop {
         let (touch, pad) = input();
         let finger = touch.primary();
-        let keys = pad.buttons & (button::A | button::MENU);
+        let keys = pad.buttons & (button::A | button::B | button::MENU);
         let down = finger.is_some() || keys != 0;
         let tap = down && !pressed;
         pressed = down;
 
         let (was, t) = (mode, now());
+        // A gioco fermo si torna al tablet: col tasto, o con B.
+        let on_exit = finger.is_some_and(|f| EXIT.contains(f.x as i32, f.y as i32));
+        if mode != Mode::Play && tap && (on_exit || keys & button::B != 0) {
+            return;
+        }
         match mode {
             Mode::Play => {
                 let on_pause = finger.is_some_and(|f| f.x as i32 >= PAUSE.x && (f.y as i32) < PAUSE.h);
