@@ -4,7 +4,8 @@
 //! officina/                 fuori dal repo: ci sono le app di chi la usa
 //!   progetti/orologio/
 //!     src/                  l'unica parte che si scrive
-//!     name.txt              come si chiama
+//!     name.txt, icon.txt    come si chiama e com'è la sua icona
+//!     sdk/, schermo/        ciò che Claude può leggere: copie, e l'ultima prova
 //!   banco/orologio/         rifatto a ogni giro: il programma per il tablet e quello per la prova
 //!   uscita/orologio.app/    pronta da installare
 //!   uscita/orologio-*.png   che cosa si vede
@@ -14,6 +15,8 @@
 //! codice di chi scrive (niente `build.rs`, niente macro sue), e un'app nuova non ha né rete né microSD.
 
 pub mod bench;
+pub mod claude;
+pub mod job;
 
 use std::{
     fmt, fs, io,
@@ -36,6 +39,7 @@ const TEXT: usize = 12_000;
 /// regola, non un muro: ferma gli sbagli, e sul tablet il muro vero è il livello utente (ADR 0014).
 const FORBIDDEN: [&str; 9] = ["std::", "extern crate std", "include!", "include_str!", "include_bytes!", "env!", "#[path", "asm!", "extern \"C\""];
 
+const GUIDE: &str = include_str!("guida.md");
 const TEMPLATE: &str = include_str!("template.rs");
 /// L'icona finché non ne ha una sua.
 const ICON: &[u8] = include_bytes!("../../../apps/sandbox.suite/try.app/icon.bin");
@@ -136,6 +140,8 @@ fn title(name: &str) -> String {
 }
 
 pub struct Workshop {
+    /// Il programma di Claude Code.
+    pub claude: PathBuf,
     root: PathBuf,
     repo: PathBuf,
 }
@@ -147,17 +153,123 @@ impl Workshop {
             fs::create_dir_all(root.join(part))?;
         }
         let plain = |p: PathBuf| PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\").replace('\\', "/"));
-        let w = Self { root: plain(root.canonicalize()?), repo: plain(repo.canonicalize()?) };
+        let w = Self { claude: "claude".into(), root: plain(root.canonicalize()?), repo: plain(repo.canonicalize()?) };
         put(&w.root.join(".cargo/config.toml"), &fs::read(w.repo.join("apps/.cargo/config.toml"))?)?;
         let manifest = "# La scrive l'officina.\n[workspace]\nresolver = \"2\"\nmembers = [\"progetti/*\", \"banco/*\"]\n\n\
             [profile.release]\nopt-level = 3\nlto = \"fat\"\ncodegen-units = 1\nstrip = true\n\n[profile.dev]\nopt-level = 1\n";
         put(&w.root.join("Cargo.toml"), manifest.as_bytes())?;
+        put(&w.guide(), GUIDE.as_bytes())?;
         Ok(w)
+    }
+
+    fn project(&self, id: &str) -> PathBuf {
+        self.root.join("progetti").join(id)
     }
 
     /// Dove si scrive il sorgente di `id`.
     pub fn source(&self, id: &str) -> PathBuf {
-        self.root.join("progetti").join(id).join("src")
+        self.project(id).join("src")
+    }
+
+    /// Ciò che si dice a Claude.
+    pub fn guide(&self) -> PathBuf {
+        self.root.join("guida.md")
+    }
+
+    /// Le app che ci sono: nome breve e nome per esteso, dall'ultima toccata.
+    pub fn projects(&self) -> Result<Vec<(String, String)>, Error> {
+        let mut all = Vec::new();
+        for e in fs::read_dir(self.root.join("progetti"))? {
+            let id = e?.file_name().to_string_lossy().into_owned();
+            if check(&id).is_ok() && self.source(&id).join("lib.rs").exists() {
+                all.push((self.stamp(&id).into_iter().map(|f| f.1).max(), id));
+            }
+        }
+        all.sort_by(|a, b| b.cmp(a));
+        Ok(all.into_iter().map(|(_, id)| (id.clone(), self.name(&id))).collect())
+    }
+
+    /// Il nome per esteso, o quello breve se non c'è.
+    pub fn name(&self, id: &str) -> String {
+        let name = title(&fs::read_to_string(self.project(id).join("name.txt")).unwrap_or_default());
+        if name.is_empty() { id.into() } else { name }
+    }
+
+    /// Un progetto nuovo per Claude, col primo nome breve libero.
+    fn fresh(&self) -> Result<String, Error> {
+        let id = (1..).map(|n| format!("app{n}")).find(|id| !self.project(id).exists()).expect("c'è sempre un numero libero");
+        self.create(&id, "App nuova")?;
+        Ok(id)
+    }
+
+    /// Toglie un progetto appena nato.
+    fn forget(&self, id: &str) {
+        for part in ["progetti", "banco"] {
+            let _ = fs::remove_dir_all(self.root.join(part).join(id));
+        }
+    }
+
+    /// Il progetto c'è?
+    fn build_check(&self, id: &str) -> Result<(), Error> {
+        check(id)?;
+        if self.source(id).join("lib.rs").exists() { Ok(()) } else { Err(Error::Missing(id.into())) }
+    }
+
+    /// Mette nel progetto ciò che Claude può leggere, e restituisce la cartella.
+    fn furnish(&self, id: &str) -> Result<PathBuf, Error> {
+        let sdk = self.project(id).join("sdk");
+        for (from, to) in [("crates/rusty-sdk/src", "rusty-sdk"), ("crates/rusty-ui/src", "rusty-ui"), ("crates/rusty-ppu/src", "rusty-ppu"), ("apps/src/paratrooper/src", "esempio-gioco")] {
+            fs::create_dir_all(sdk.join(to))?;
+            for e in fs::read_dir(self.repo.join(from))? {
+                let e = e?;
+                if e.file_type()?.is_file() {
+                    put(&sdk.join(to).join(e.file_name()), &fs::read(e.path())?)?;
+                }
+            }
+        }
+        fs::create_dir_all(self.project(id).join("schermo"))?;
+        Ok(self.project(id))
+    }
+
+    /// Mette l'ultima prova dove Claude la può guardare.
+    fn show(&self, id: &str, report: &Report) -> Result<(), Error> {
+        let to = self.project(id).join("schermo");
+        for (name, from) in ["prima.png", "dopo.png"].into_iter().zip(&report.pictures) {
+            fs::copy(from, to.join(name))?;
+        }
+        Ok(fs::write(to.join("registro.txt"), report.to_string())?)
+    }
+
+    /// Il discorso con Claude su questa app. Sta fuori dalla cartella dove lui scrive.
+    fn session(&self, id: &str) -> Option<String> {
+        fs::read_to_string(self.root.join("banco").join(id).join("discorso.txt")).ok().filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    }
+
+    fn remember(&self, id: &str, session: &str) -> Result<(), Error> {
+        Ok(fs::write(self.root.join("banco").join(id).join("discorso.txt"), session)?)
+    }
+
+    /// Che cosa c'è di scritto, per sapere se è cambiato: file e data.
+    fn stamp(&self, id: &str) -> Vec<(PathBuf, std::time::SystemTime)> {
+        fn walk(path: &Path, all: &mut Vec<(PathBuf, std::time::SystemTime)>) {
+            for e in fs::read_dir(path).into_iter().flatten().flatten() {
+                if e.path().is_dir() {
+                    walk(&e.path(), all);
+                } else if let Ok(t) = e.metadata().and_then(|m| m.modified()) {
+                    all.push((e.path(), t));
+                }
+            }
+        }
+        let mut all = Vec::new();
+        walk(&self.source(id), &mut all);
+        for name in ["name.txt", "icon.txt"] {
+            let p = self.project(id).join(name);
+            if let Ok(t) = fs::metadata(&p).and_then(|m| m.modified()) {
+                all.push((p, t));
+            }
+        }
+        all.sort();
+        all
     }
 
     /// Un progetto nuovo, con dentro un esempio che funziona. Se c'è già, cambia solo il nome per esteso.
@@ -169,7 +281,7 @@ impl Workshop {
         }
         let src = self.source(id);
         fs::create_dir_all(&src)?;
-        fs::write(self.root.join("progetti").join(id).join("name.txt"), &name)?;
+        fs::write(self.project(id).join("name.txt"), &name)?;
         if !src.join("lib.rs").exists() {
             fs::write(src.join("lib.rs"), TEMPLATE)?;
         }
@@ -186,7 +298,7 @@ impl Workshop {
              rusty-sdk = {{ path = \"{repo}/crates/rusty-sdk\", features = [\"alloc\"] }}\n\
              rusty-ppu = {{ path = \"{repo}/crates/rusty-ppu\" }}\nrusty-ui = {{ path = \"{repo}/crates/rusty-ui\" }}\nlibm = \"0.2\"\n"
         );
-        put(&self.root.join("progetti").join(id).join("Cargo.toml"), project.as_bytes())?;
+        put(&self.project(id).join("Cargo.toml"), project.as_bytes())?;
         let bench = self.root.join("banco").join(id);
         fs::create_dir_all(bench.join("src"))?;
         let manifest = format!(
@@ -207,12 +319,9 @@ impl Workshop {
 
     /// Un giro intero: controlla, prova sul PC, compila per il tablet, impacchetta.
     pub fn build(&self, id: &str) -> Result<Report, Error> {
-        check(id)?;
+        self.build_check(id)?;
         let started = Instant::now();
         let src = self.source(id);
-        if !src.join("lib.rs").exists() {
-            return Err(Error::Missing(id.into()));
-        }
         let mut report = Report { outcome: Outcome::Stuck, log: String::new(), frames: 0, pictures: Vec::new(), size: 0, took: Duration::ZERO };
         report.outcome = self.turn(id, &src, &mut report)?;
         report.took = started.elapsed();
@@ -256,13 +365,13 @@ impl Workshop {
         }
         let program = fs::read(self.root.join("target/riscv32imafc-unknown-none-elf/release").join(&package))?;
         report.size = program.len() as u64;
-        let name = title(&fs::read_to_string(self.root.join("progetti").join(id).join("name.txt")).unwrap_or_default());
-        let name = if name.is_empty() { id } else { &name };
+        let name = self.name(id);
         let app = out.join(format!("{id}.app"));
         fs::create_dir_all(app.join("bin"))?;
         let card = format!("id = officina.{id}\nname = {name}\nversion = 0.1.0\nmain = bin/app\nstack = 24\nmemory = 4096\n");
         fs::write(app.join("app.toml"), card)?;
-        fs::write(app.join("icon.bin"), ICON)?;
+        let drawn = fs::read_to_string(self.project(id).join("icon.txt")).ok().and_then(|t| icon(&t));
+        fs::write(app.join("icon.bin"), drawn.as_deref().unwrap_or(ICON))?;
         fs::write(app.join("bin/app"), program)?;
         Ok(Outcome::Ready(app))
     }
@@ -284,6 +393,23 @@ impl Workshop {
             None => Some("il compilatore non ha finito in cinque minuti".into()),
         })
     }
+}
+
+/// Un'icona scritta con le lettere, 32 × 32, portata a 64 × 64 sfumando: due pixel per byte. `None` se non è un'icona.
+fn icon(text: &str) -> Option<Vec<u8>> {
+    const N: usize = 32;
+    let rows: Vec<Vec<u32>> = text.lines().map(|l| l.trim().chars().map(|c| if c == '.' { 0 } else { c.to_digit(16).unwrap_or(0) }).collect()).filter(|r: &Vec<u32>| !r.is_empty()).collect();
+    if rows.len() != N || rows.iter().any(|r| r.len() != N) || rows.iter().flatten().all(|&v| v == 0) {
+        return None;
+    }
+    // Ogni punto nuovo sta a un quarto del vecchio: pesa tre contro uno sui due assi.
+    let axis = |i: usize| (i / 2, (i / 2 + i % 2 * 2).checked_sub(1).filter(|&k| k < N));
+    let at = |y: Option<usize>, x: Option<usize>| y.zip(x).map_or(0, |(y, x)| rows[y][x]);
+    let point = |y: usize, x: usize| {
+        let ((y, y2), (x, x2)) = (axis(y), axis(x));
+        (9 * rows[y][x] + 3 * at(y2, Some(x)) + 3 * at(Some(y), x2) + at(y2, x2) + 8) / 16
+    };
+    Some((0..4 * N * N).step_by(2).map(|i| (point(i / 64, i % 64) << 4 | point(i / 64, i % 64 + 1)) as u8).collect())
 }
 
 /// Scrive solo se è cambiato: cargo guarda le date, e rifarebbe tutto.
@@ -365,6 +491,17 @@ mod tests {
             assert!(check(bad).is_err(), "{bad}");
         }
         assert_eq!(title(" Gioco\nnuovo\tbello "), "Gioconuovobello");
+    }
+
+    #[test]
+    fn un_icona_scritta_a_lettere() {
+        let mut lines = vec![".".repeat(32); 32];
+        lines[0] = "f".to_owned() + &".".repeat(31);
+        let i = icon(&lines.join("\r\n")).unwrap();
+        assert_eq!(i.len(), ICON.len());
+        // L'angolo in alto a sinistra, sfumato verso il basso e verso destra.
+        assert_eq!((i[0], i[1], i[32], i[64]), (0x88, 0x30, 0x88, 0x33));
+        assert!(icon("ciao").is_none() && icon(&vec![".".repeat(32); 32].join("\n")).is_none());
     }
 
     #[test]

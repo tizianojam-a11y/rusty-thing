@@ -8,7 +8,14 @@ description = "L'officina delle app: compila, prova e impacchetta un'app scritta
 [dependencies]
 rusty-sdk = { path = "../../crates/rusty-sdk", features = ["alloc"] }
 png = "0.17"
+serde_json = "1"
 
 [[bin]]
 name = "officina"
 path = "src/main.rs"
+
+# Solo per le prove.
+[[bin]]
+name = "claude-finto"
+path = "tests/aiuto/finto.rs"
+test = false
