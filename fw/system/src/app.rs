@@ -11,6 +11,7 @@
 //! | codice e dati, poi memoria libera | PSRAM | una regione sola, che alla fine torna intera |
 //! | stanze per comporre | RAM interna | quelle del sistema, che intanto non compone |
 //! | pile e memoria veloce | RAM interna | ciò che avanza dalla pila di `main` |
+//! | caratteri | PSRAM | quelli di `rusty-type`, una volta sola per tutte, in sola lettura ([`crate::fonts`]) |
 //!
 //! **Niente di ciò che dice un'app è fidato.** Ogni puntatore si controlla contro [`Memory`] prima di usarlo, e la sua
 //! memoria si legge una volta sola, copiandola: intanto l'altro suo filo può cambiarla.
@@ -48,7 +49,7 @@ const HOLD_US: u64 = 600_000;
 const CORNER: u16 = 120;
 
 /// Un pezzo di memoria dell'app.
-type Map = heapless::Vec<Region, 10>;
+type Map = heapless::Vec<Region, 12>;
 
 /// La memoria dell'app, come la vede chi controlla i suoi puntatori.
 #[derive(Clone)]
@@ -603,6 +604,8 @@ pub enum End {
 /// Di chi è un pezzo di memoria.
 const APP: rusty_mem::Owner = 1;
 const FILE: rusty_mem::Owner = 2;
+#[cfg(not(feature = "usb-boot"))]
+const FONTS: rusty_mem::Owner = 3;
 
 /// Un programma già in memoria, pronto a partire.
 struct Image {
@@ -618,6 +621,8 @@ pub struct Hall {
     psram: Regions<4, 4096>,
     fast: Span,
     rooms: [u32; 2],
+    /// I caratteri delle app.
+    fonts: Span,
 }
 
 impl Hall {
@@ -629,7 +634,20 @@ impl Hall {
             Span { start: start as u32, len: (end - start) as u32 }
         };
         info!("per le app: {} KB di PSRAM, {} KB di RAM interna", psram.len() / 1024, fast.len() / 1024);
-        Self { psram: Regions::new(psram.as_ptr() as usize, psram.len()), fast: span(fast), rooms: rooms.map(|r| r as u32) }
+        let regions = Regions::new(psram.as_ptr() as usize, psram.len());
+        let shelf = crate::fonts::shelf();
+        #[cfg(feature = "usb-boot")]
+        let fonts = Span { start: shelf.as_ptr() as u32, len: shelf.len() as u32 };
+        #[cfg(not(feature = "usb-boot"))]
+        let mut regions = regions;
+        #[cfg(not(feature = "usb-boot"))]
+        let fonts = {
+            let r = regions.take(FONTS, shelf.len(), GRAIN).expect("PSRAM per i caratteri");
+            // SAFETY: regione presa adesso, per sempre, dalla memoria data a `Hall`; nessun altro la usa.
+            unsafe { core::slice::from_raw_parts_mut(r.start as *mut u8, shelf.len()) }.copy_from_slice(shelf);
+            Span { start: r.start as u32, len: shelf.len() as u32 }
+        };
+        Self { psram: regions, fast: span(fast), rooms: rooms.map(|r| r as u32), fonts }
     }
 
     /// Apre il programma `file` e torna quando l'app è finita, comunque sia finita. `name` serve al registro.
@@ -765,6 +783,7 @@ impl Hall {
             state: Span { start: (texts + document.len()) as u32, len: state.len() as u32 },
             tale: Span { start: (texts + document.len() + state.len()) as u32, len: tale.len() as u32 },
             zone: crate::memory::current().zone as u32,
+            fonts: crate::fonts::FACES.map(|(at, len)| Span { start: self.fonts.start + at as u32, len: len as u32 }),
         };
         const { assert!(FRAMES == panel::BUFFERS && abi::ROOM == size_of::<Room>()) };
         // SAFETY: in cima alla memoria libera dell'app, allineato a 64.
@@ -787,6 +806,7 @@ impl Hall {
         }
         add(stack_2, stack_2 + pile, Rights::ReadWrite)?;
         add(stack, fast_end, Rights::ReadWrite)?;
+        add(self.fonts.start as usize, (self.fonts.start + self.fonts.len) as usize, Rights::Read)?;
         map.sort_unstable_by_key(|r| r.start);
         let memory = Memory(map);
         let space = Space::new(&memory.0).map_err(|e| {
@@ -852,7 +872,14 @@ impl Hall {
                 End::Badly
             }
         };
-        info!("{name}: {end:?}; aperta in {} us, {shown} quadri in {} ms, chiusa in {} us", ready - begin, (over - ready) / 1000, rt::now() - over);
+        info!(
+            "{name}: {end:?}; aperta in {} us, {shown} quadri in {} ms, chiusa in {} us; {} voci della PMP su {}",
+            ready - begin,
+            (over - ready) / 1000,
+            rt::now() - over,
+            space.used(),
+            user::PMP_ROOM
+        );
         Ok(end)
     }
 

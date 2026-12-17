@@ -53,6 +53,8 @@ const ROWS: [(usize, usize); 2] = [(4, 10), (14, 25)];
 const FLASH_DOOR: usize = 11;
 const LAST_DOOR: usize = 26;
 const ENTRIES: usize = 27;
+/// Quante voci restano per le regioni delle app.
+pub const PMP_ROOM: usize = ROWS[0].1 + 1 - ROWS[0].0 + ROWS[1].1 + 1 - ROWS[1].0;
 
 const OFF: u8 = 0;
 const TOR: u8 = 1 << 3;
@@ -76,6 +78,8 @@ pub enum Error {
 #[derive(Clone, Copy)]
 pub struct Space {
     entries: [(u32, u8); ENTRIES],
+    /// Le voci usate dalle regioni.
+    used: u8,
 }
 
 impl Space {
@@ -86,7 +90,7 @@ impl Space {
         entries[LAST_DOOR] = (u32::MAX >> 1, NAPOT);
         entries[FLASH_DOOR] = ((0x4000_0000 + 0x0400_0000 / 2 - 1) >> 2, NAPOT);
         let (mut row, mut at) = (0, ROWS[0].0);
-        let mut end = 0;
+        let (mut end, mut used) = (0, 0);
         for (i, r) in regions.iter().enumerate() {
             if r.start % GRAIN != 0 || r.end % GRAIN != 0 || r.start >= r.end || r.start < end {
                 return Err(Error::BadRegion);
@@ -102,12 +106,19 @@ impl Space {
             if fresh {
                 entries[at] = ((r.start >> 2) as u32, OFF);
                 at += 1;
+                used += 1;
             }
             entries[at] = ((r.end >> 2) as u32, TOR | r.rights as u8);
             at += 1;
+            used += 1;
             end = r.end;
         }
-        Ok(Self { entries })
+        Ok(Self { entries, used })
+    }
+
+    /// Le voci della PMP che servono: al massimo [`PMP_ROOM`].
+    pub fn used(&self) -> usize {
+        self.used as usize
     }
 }
 

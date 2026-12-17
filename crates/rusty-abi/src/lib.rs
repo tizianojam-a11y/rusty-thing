@@ -408,6 +408,9 @@ pub struct Start {
     pub tale: Span,
     /// Il fuso orario scelto dall'utente, come lo numera `rusty_time::Zone`. Dalla versione 8.
     pub zone: u32,
+    /// I caratteri di `rusty-type` (regolare, grassetto, corsivo, grassetto corsivo), in sola lettura: li tiene il sistema una
+    /// volta sola, invece di mezzo MB in ogni app che scrive. Dalla versione 8.
+    pub fonts: [Span; 4],
 }
 
 /// Com'è finita un'app provata.
@@ -456,7 +459,7 @@ mod tests {
     /// Le misure fanno parte del patto: cambiarle rompe le app già scritte.
     #[test]
     fn layout() {
-        assert_eq!((size_of::<Start>(), align_of::<Start>()), (84, 4));
+        assert_eq!((size_of::<Start>(), align_of::<Start>()), (116, 4));
         assert_eq!((size_of::<Input>(), align_of::<Input>()), (48, 4));
         assert_eq!(core::mem::offset_of!(Input, buttons), 44);
         assert_eq!((size_of::<file::Request>(), align_of::<file::Request>()), (40, 8));

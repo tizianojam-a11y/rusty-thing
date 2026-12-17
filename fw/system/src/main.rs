@@ -13,6 +13,7 @@ mod app;
 mod camera;
 mod catalog;
 mod files;
+mod fonts;
 #[cfg(feature = "usb-boot")]
 mod keep;
 mod memory;

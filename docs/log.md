@@ -27,7 +27,12 @@
   Il fuso si salva con le impostazioni (le vecchie valgono Europa centrale) e vale per la home, le date dei file, il registro e le app:
   arriva nel `Start` (contratto delle app alla **versione 8**), e l'SDK lo dà con `rusty_sdk::zone()`; posta e fogli lo usano.
   Provata con i test e nelle foto `target/sim/settings-clock*.png`, **non ancora sul tablet**.
-- Prossimo, col tablet: joystick vero, misura, driver audio, la pagina Data e ora. Senza: i caratteri una volta sola nel sistema.
+- **I caratteri una volta sola**: le quattro facce di Inter (505 KB) stavano dentro ognuna delle 9 app che scrivono. Ora le mette in fila
+  `fw/system/build.rs`, il sistema le tiene accanto ai programmi delle app, e ogni app le vede in sola lettura: una regione in più della
+  PMP, e `Start::fonts` (contratto versione 8, la stessa del fuso: non era ancora uscita). Sul PC `rusty-type` le prende dai suoi file.
+  Spazio dei programmi delle app: da circa 70 KB a **2,3 MB liberi**. Voci della PMP: ogni app ha 2 segmenti, quindi al più 17 su 19;
+  il numero vero lo scrive il registro a ogni app chiusa. **Non ancora provato sul tablet.**
+- Prossimo, col tablet: joystick vero, misura, driver audio, la pagina Data e ora, i caratteri condivisi.
 
 ## 2026-12-17: Paratrooper, e la posta che dice dove si ferma
 - **Paratrooper** (`apps/src/paratrooper`): regole nostre a passi fissi, provate con partite intere giocate dal PC; disegni fatti all'avvio

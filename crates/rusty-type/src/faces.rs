@@ -1,7 +1,7 @@
 //! Le facce da sole, per chi disegna le lettere a modo suo: girate, strette, a ogni grandezza. Non si ricorda niente di ciò
 //! che disegna, e così la possono usare due core insieme.
 
-use crate::{BOLD, BOLD_ITALIC, ITALIC, REGULAR, hidden};
+use crate::{files, hidden};
 use alloc::vec::Vec;
 use rusty_pen::El;
 use ttf_parser::{GlyphId, OutlineBuilder};
@@ -25,7 +25,7 @@ pub const DESCENT: f32 = 0.241;
 
 impl Faces {
     pub fn new() -> Self {
-        let faces = [REGULAR, BOLD, ITALIC, BOLD_ITALIC].map(|data| ttf_parser::Face::parse(data, 0).expect("le facce le prepara typegen"));
+        let faces = files().map(|data| ttf_parser::Face::parse(data, 0).expect("le facce le prepara typegen"));
         let em = f32::from(faces[0].units_per_em());
         let mut all = Self { faces, ascii: [[(0, 0); 95]; 4], em };
         for f in 0..4 {

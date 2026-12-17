@@ -99,6 +99,10 @@ pub unsafe fn enter(start: *const Start, main: fn(App)) -> ! {
         exit(abi::TOO_OLD);
     }
     ZONE.store(start.zone as u8, core::sync::atomic::Ordering::Relaxed);
+    for (to, span) in FONTS.iter().zip(start.fonts) {
+        to.0.store(span.start, core::sync::atomic::Ordering::Relaxed);
+        to.1.store(span.len, core::sync::atomic::Ordering::Relaxed);
+    }
     #[cfg(all(feature = "alloc", target_os = "none"))]
     // SAFETY: la memoria libera è nostra e nessun altro la usa; siamo all'inizio, e una volta sola.
     unsafe {
@@ -130,6 +134,22 @@ pub fn zone() -> u8 {
 }
 
 static ZONE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+/// I caratteri di `rusty-type` (regolare, grassetto, corsivo, grassetto corsivo): li tiene il sistema, una volta sola per tutte le
+/// app. Vedi [`abi::Start::fonts`].
+#[cfg(target_os = "none")]
+pub fn fonts() -> [&'static [u8]; 4] {
+    use core::sync::atomic::Ordering::Relaxed;
+    core::array::from_fn(|i| match FONTS[i].1.load(Relaxed) {
+        0 => &[][..],
+        // SAFETY: il sistema li lascia lì, in sola lettura, finché l'app c'è.
+        len => unsafe { core::slice::from_raw_parts(sys::pointer::<u8>(FONTS[i].0.load(Relaxed)), len as usize) },
+    })
+}
+
+#[cfg(target_os = "none")]
+static FONTS: [(core::sync::atomic::AtomicU32, core::sync::atomic::AtomicU32); 4] =
+    [const { (core::sync::atomic::AtomicU32::new(0), core::sync::atomic::AtomicU32::new(0)) }; 4];
 
 /// Microsecondi dall'accensione.
 pub fn now() -> u64 {

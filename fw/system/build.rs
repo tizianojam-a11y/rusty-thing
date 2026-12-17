@@ -1,6 +1,6 @@
 //! Compila i programmi delle app, in `apps/`, e dice al firmware dove sono: `env!("APPS")`.
 
-use std::{env, path::Path, process::Command};
+use std::{env, fs, path::{Path, PathBuf}, process::Command};
 
 fn main() {
     let root = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
@@ -14,6 +14,17 @@ fn main() {
         }
     }
     assert!(cargo.status().expect("cargo").success(), "le app non si compilano");
+    // I caratteri delle app, una volta sola: le quattro facce in fila, ognuna allineata alla grana della PMP (128 byte).
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let (mut shelf, mut faces) = (Vec::new(), Vec::new());
+    for face in ["regular", "bold", "italic", "bold-italic"] {
+        let data = fs::read(root.join("crates/rusty-type/assets").join(format!("{face}.ttf"))).expect("le facce di rusty-type");
+        faces.push((shelf.len(), data.len()));
+        shelf.extend(&data);
+        shelf.resize(shelf.len().next_multiple_of(128), 0);
+    }
+    fs::write(out.join("fonts.bin"), &shelf).unwrap();
+    fs::write(out.join("fonts.rs"), format!("/// Dove comincia ogni faccia, e quanto è lunga.\npub const FACES: [(usize, usize); 4] = {faces:?};\n")).unwrap();
     println!("cargo:rustc-env=APPS={}", apps.join("target/riscv32imafc-unknown-none-elf/release").canonicalize().unwrap().display());
     let script = if env::var_os("CARGO_FEATURE_USB_BOOT").is_some() { "apps-usb.x" } else { "apps.x" };
     println!("cargo:rustc-link-arg=-T{}", root.join("fw/system").join(script).canonicalize().unwrap().display());

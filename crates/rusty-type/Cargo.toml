@@ -10,3 +10,7 @@ rusty-pen = { path = "../rusty-pen" }
 rusty-ui = { path = "../rusty-ui" }
 ttf-parser = { version = "=0.25.1", default-features = false, features = ["no-std-float"] }
 ab_glyph_rasterizer = { version = "=0.1.10", default-features = false, features = ["libm"] }
+
+# Sulla scheda i caratteri li dà il sistema.
+[target.'cfg(target_os = "none")'.dependencies]
+rusty-sdk = { path = "../rusty-sdk" }

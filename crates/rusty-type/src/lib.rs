@@ -101,10 +101,19 @@ pub struct Type {
     bits: Vec<u8>,
 }
 
-static REGULAR: &[u8] = include_bytes!("../assets/regular.ttf");
-static BOLD: &[u8] = include_bytes!("../assets/bold.ttf");
-static ITALIC: &[u8] = include_bytes!("../assets/italic.ttf");
-static BOLD_ITALIC: &[u8] = include_bytes!("../assets/bold-italic.ttf");
+/// Le quattro facce: regolare, grassetto, corsivo, grassetto corsivo. Sulla scheda le tiene il sistema, una volta sola per tutte le
+/// app (prima erano mezzo MB dentro ognuna); sul PC stanno qui.
+fn files() -> [&'static [u8]; 4] {
+    #[cfg(target_os = "none")]
+    return rusty_sdk::fonts();
+    #[cfg(not(target_os = "none"))]
+    [
+        &include_bytes!("../assets/regular.ttf")[..],
+        &include_bytes!("../assets/bold.ttf")[..],
+        &include_bytes!("../assets/italic.ttf")[..],
+        &include_bytes!("../assets/bold-italic.ttf")[..],
+    ]
+}
 
 /// Un aspetto di cui si conoscono le misure: lo dà [`Type::sheet`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -119,13 +128,14 @@ pub fn hidden(c: char) -> bool {
 impl Type {
     pub fn new() -> Self {
         let face = |data| ttf_parser::Face::parse(data, 0).expect("le facce le prepara typegen");
-        Self { faces: [REGULAR, BOLD, ITALIC, BOLD_ITALIC].map(face), sheets: Vec::new(), glyphs: vec![Glyph::default()], bits: Vec::new() }
+        Self { faces: files().map(face), sheets: Vec::new(), glyphs: vec![Glyph::default()], bits: Vec::new() }
     }
 
-    /// Senza corsivo: il corsivo si scrive dritto. Per le app che non lo usano: le sue due facce sono 250 KB di programma.
+    /// Senza corsivo: il corsivo si scrive dritto.
     pub fn upright() -> Self {
         let face = |data| ttf_parser::Face::parse(data, 0).expect("le facce le prepara typegen");
-        Self { faces: [REGULAR, BOLD, REGULAR, BOLD].map(face), sheets: Vec::new(), glyphs: vec![Glyph::default()], bits: Vec::new() }
+        let [regular, bold, ..] = files();
+        Self { faces: [regular, bold, regular, bold].map(face), sheets: Vec::new(), glyphs: vec![Glyph::default()], bits: Vec::new() }
     }
 
     /// Prepara un aspetto.
@@ -296,7 +306,7 @@ mod tests {
 
     #[test]
     fn every_face_has_every_letter() {
-        for data in [REGULAR, BOLD, ITALIC, BOLD_ITALIC] {
+        for data in files() {
             let f = ttf_parser::Face::parse(data, 0).unwrap();
             for c in "Perché, où, ¿ñ? Łódź Ţară ẹ̀kọ́ ŋɛɔɗ Tiếng Việt Ελληνικά Русский Українська „ok“ €₺₽ → ≤ ✓ □".chars() {
                 assert!(hidden(c) || f.glyph_index(c).is_some(), "{c:?}");
