@@ -19,7 +19,7 @@ const SPRITES: usize = 512;
 /// Dove si tocca per fermarsi.
 pub const PAUSE: Rect = Rect { x: W as i32 - 88, y: 0, w: 88, h: 64 };
 /// Il tasto per tornare alla schermata iniziale del tablet: c'è quando il gioco è fermo.
-pub const EXIT: Rect = Rect { x: W as i32 / 2 - 100, y: 420, w: 200, h: 60 };
+pub const EXIT: Rect = Rect { x: W as i32 / 2 - 100, y: 372, w: 200, h: 60 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
