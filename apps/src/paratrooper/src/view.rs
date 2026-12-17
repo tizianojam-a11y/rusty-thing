@@ -303,7 +303,7 @@ impl Picture for Frame<'_> {
                 }
             }
             Mode::Title => {
-                line(&TITLE, 152, "Paratrooper", Color::Text);
+                line(&TITLE, 152, "Rusty-troopers", Color::Text);
                 line(&BODY, 202, w.start, Color::AccentPressed);
                 line(&SMALL, 256, w.how[0], Color::Dim);
                 line(&SMALL, 284, w.how[1], Color::Dim);

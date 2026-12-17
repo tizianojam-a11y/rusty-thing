@@ -20,6 +20,7 @@
   anche il joystick, e ogni nuvola sta intera nella sua striscia (prima quelle a cavallo si vedevano tagliate). Provato nel simulatore.
 - Paratrooper **non è finito**: manca il suono (non c'è ancora il driver audio), il joystick Bluetooth vero non è mai stato provato, il costo per
   quadro sul tablet non è misurato, e il nome è quello del gioco del 1982: ne serve uno nostro.
+- Il gioco si chiama **Rusty-troopers** (scelta dell'utente); cartella e id restano `paratrooper`, così il record non si perde.
 - Prossimo, col tablet: joystick vero, misura, driver audio. Senza: la pagina Data e ora (idea da approvare), i caratteri una volta sola nel sistema.
 
 ## 2026-12-17: Paratrooper, e la posta che dice dove si ferma

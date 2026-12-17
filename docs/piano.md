@@ -13,7 +13,7 @@ Segni: ✅ fatto · 🔶 in parte · ⬜ da fare · 👤 serve qualcosa dall'ute
 | 0 Ricognizione | seriale da codice nostro | ✅ | - |
 | 1 Boot e kernel | cambio di contesto sotto 2 us su due core | ✅ 1,55 us | - |
 | 2 Display, touch, simulatore | 60 quadri/s, touch sotto 20 ms | ✅ 60 quadri/s, massimo 10,7 ms | microSD: tappa B |
-| 3 PPU e audio | Paratrooper a 60 quadri/s, audio senza scatti | 🔶 PPU fatta | audio (👤 cassa) e gioco: tappe E e F |
+| 3 PPU e audio | Rusty-troopers a 60 quadri/s, audio senza scatti | 🔶 PPU fatta | audio (👤 cassa) e gioco: tappe E e F |
 | 4 Rete, app, launcher | app da SD, ricarica al volo dal build server | 🔶 Wi-Fi, ora, impostazioni, Bluetooth | Ethernet, TLS, caricatore, launcher: tappe A e D |
 | 5 Media e camera | 480p a 30 quadri/s, streaming 1080p | ⬜ | video: tappa F. La camera funziona, con anteprima a 30 quadri/s |
 | 6 Maturazione | aggiornamento con ritorno indietro, una settimana senza riavvii | ⬜ | tappa G |
@@ -114,7 +114,7 @@ Scrittura, Fogli, Presentazioni e Lettore, già sul tablet alla prima accensione
 | --- | --- | --- |
 | Impostazioni | - | ✅ |
 | Sandbox (progettare e provare software) | caricatore, SDK, build server sul PC | A3-A7, D4 |
-| Primi giochi: 🔶 Paratrooper (scritto, da provare sulla scheda), poi Alley Cat | caricatore e controller. Senza audio finché non c'è la cassa | A2-A7, poi F |
+| Primi giochi: 🔶 Rusty-troopers (scritto, da provare sulla scheda), poi un gioco di gatti nei vicoli, tutto nostro | caricatore e controller. Senza audio finché non c'è la cassa | A2-A7, poi F |
 | SD | driver microSD e file system | B1-B4 |
 | Home Assistant | HTTP e WebSocket in rete locale, e un server Home Assistant in casa 👤 | D1 |
 | YouTube | Il P4 non ha un decoder H.264 hardware: serve un PC in casa che converta i video in un formato che la scheda regge. Da verificare anche le regole di YouTube | D1, D4, F |

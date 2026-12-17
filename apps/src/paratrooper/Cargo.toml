@@ -3,7 +3,7 @@ name = "paratrooper"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Paratrooper RT: il classico del 1982, riscritto da zero con grafica e regole nostre."
+description = "Rusty-troopers: un cannone contro elicotteri e paracadutisti, con regole, disegni e nome nostri."
 
 [dependencies]
 rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc"] }

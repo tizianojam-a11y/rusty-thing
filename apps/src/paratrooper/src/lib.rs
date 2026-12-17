@@ -1,4 +1,5 @@
-//! Paratrooper RT: il classico del 1982 riscritto da zero, con regole, disegni e colori nostri.
+//! Rusty-troopers: un cannone contro elicotteri e paracadutisti, con regole, disegni, colori e nome nostri. La cartella e
+//! l'id restano `paratrooper`: cambiandoli si perderebbe il record salvato.
 //!
 //! [`game`] sono le regole, [`art`] i disegni, [`view`] il quadro; qui si leggono dito e gamepad e si tiene il tempo. Il gioco
 //! avanza a passi fissi, quindi va alla stessa velocità anche se un quadro salta. Fuori dalla partita lo schermo sta fermo.
