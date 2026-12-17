@@ -21,7 +21,13 @@
 - Paratrooper **non è finito**: manca il suono (non c'è ancora il driver audio), il joystick Bluetooth vero non è mai stato provato, il costo per
   quadro sul tablet non è misurato, e il nome è quello del gioco del 1982: ne serve uno nostro.
 - Il gioco si chiama **Rusty-troopers** (scelta dell'utente); cartella e id restano `paratrooper`, così il record non si perde.
-- Prossimo, col tablet: joystick vero, misura, driver audio. Senza: la pagina Data e ora (idea da approvare), i caratteri una volta sola nel sistema.
+- **Pagina Data e ora** (idea approvata dall'utente): ora grande e data, da quando l'ha data internet, «Riprendi l'ora» (aspetta 10 s, poi
+  dice che non ha risposto), e quattro fusi: Europa centrale, Regno Unito e Portogallo, Europa orientale, UTC. L'ora legale cambia da sola,
+  nello stesso istante ovunque (`rusty_time::Zone`). Ora a mano no: un'ora sbagliata fa più danni (posta, certificati, file) di nessuna ora.
+  Il fuso si salva con le impostazioni (le vecchie valgono Europa centrale) e vale per la home, le date dei file, il registro e le app:
+  arriva nel `Start` (contratto delle app alla **versione 8**), e l'SDK lo dà con `rusty_sdk::zone()`; posta e fogli lo usano.
+  Provata con i test e nelle foto `target/sim/settings-clock*.png`, **non ancora sul tablet**.
+- Prossimo, col tablet: joystick vero, misura, driver audio, la pagina Data e ora. Senza: i caratteri una volta sola nel sistema.
 
 ## 2026-12-17: Paratrooper, e la posta che dice dove si ferma
 - **Paratrooper** (`apps/src/paratrooper`): regole nostre a passi fissi, provate con partite intere giocate dal PC; disegni fatti all'avvio

@@ -764,6 +764,7 @@ impl Hall {
             document: Span { start: texts as u32, len: document.len() as u32 },
             state: Span { start: (texts + document.len()) as u32, len: state.len() as u32 },
             tale: Span { start: (texts + document.len() + state.len()) as u32, len: tale.len() as u32 },
+            zone: crate::memory::current().zone as u32,
         };
         const { assert!(FRAMES == panel::BUFFERS && abi::ROOM == size_of::<Room>()) };
         // SAFETY: in cima alla memoria libera dell'app, allineato a 64.

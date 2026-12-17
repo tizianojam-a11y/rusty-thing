@@ -54,18 +54,64 @@ impl DateTime {
         }
     }
 
-    /// L'ora di Italia ed Europa centrale: UTC+1, +2 dall'ultima domenica di marzo all'ultima di
-    /// ottobre, col cambio all'una UTC (direttiva 2000/84/CE).
+    /// L'ora di Italia ed Europa centrale: [`Zone::Central`].
     pub fn central_europe(at: UnixMicros) -> Self {
-        let year = Self::utc(at).year;
-        let change = |month| {
-            let last = days(year, month, 31);
-            let sunday = last - (last + 4).rem_euclid(7);
-            (sunday * DAY + 3600) * SECOND
-        };
-        let summer = (change(3)..change(10)).contains(&at);
-        Self::utc(at + (1 + summer as i64) * 3600 * SECOND)
+        Zone::Central.local(at)
     }
+}
+
+/// Un fuso orario, con l'ora legale dove c'è.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Zone {
+    /// Italia ed Europa centrale: UTC+1, d'estate +2.
+    Central = 0,
+    /// Regno Unito, Irlanda e Portogallo: UTC, d'estate +1.
+    Western = 1,
+    /// Grecia, Romania, Finlandia e l'Europa orientale dell'Unione: UTC+2, d'estate +3.
+    Eastern = 2,
+    /// Il tempo universale, senza ora legale.
+    Utc = 3,
+}
+
+impl Zone {
+    pub const ALL: [Zone; 4] = [Zone::Central, Zone::Western, Zone::Eastern, Zone::Utc];
+
+    /// Dal numero salvato. Uno che non si conosce è l'Europa centrale, come prima che si potesse scegliere.
+    pub const fn from_number(n: u8) -> Self {
+        match n {
+            1 => Zone::Western,
+            2 => Zone::Eastern,
+            3 => Zone::Utc,
+            _ => Zone::Central,
+        }
+    }
+
+    /// Ore avanti rispetto a UTC in quell'istante, ora legale compresa.
+    pub fn offset(self, at: UnixMicros) -> i64 {
+        let base = match self {
+            Zone::Western | Zone::Utc => 0,
+            Zone::Central => 1,
+            Zone::Eastern => 2,
+        };
+        base + (self != Zone::Utc && summer(at)) as i64
+    }
+
+    pub fn local(self, at: UnixMicros) -> DateTime {
+        DateTime::utc(at + self.offset(at) * 3600 * SECOND)
+    }
+}
+
+/// L'ora legale dell'Unione: dall'ultima domenica di marzo all'ultima di ottobre, col cambio all'una UTC ovunque, nello
+/// stesso istante (direttiva 2000/84/CE).
+fn summer(at: UnixMicros) -> bool {
+    let year = DateTime::utc(at).year;
+    let change = |month| {
+        let last = days(year, month, 31);
+        let sunday = last - (last + 4).rem_euclid(7);
+        (sunday * DAY + 3600) * SECOND
+    };
+    (change(3)..change(10)).contains(&at)
 }
 
 #[cfg(test)]
@@ -101,5 +147,17 @@ mod tests {
         assert_eq!((hour(at(2026, 10, 25, 0, 59)), hour(at(2026, 10, 25, 1, 0))), (2, 2));
         assert_eq!(hour(at(2026, 10, 25, 2, 0)), 3);
         assert_eq!(DateTime::central_europe(at(2026, 12, 31, 23, 30)).year, 2027);
+    }
+
+    #[test]
+    fn every_zone_changes_in_the_same_instant() {
+        let hours = |t| Zone::ALL.map(|z| z.local(t).hour);
+        // Centrale, occidentale, orientale, UTC.
+        assert_eq!(hours(at(2026, 1, 15, 12, 0)), [13, 12, 14, 12]);
+        assert_eq!(hours(at(2026, 7, 15, 12, 0)), [14, 13, 15, 12]);
+        assert_eq!(hours(at(2026, 3, 29, 0, 59)), [1, 0, 2, 0]);
+        assert_eq!(hours(at(2026, 3, 29, 1, 0)), [3, 2, 4, 1]);
+        assert_eq!(Zone::ALL.map(|z| Zone::from_number(z as u8)), Zone::ALL);
+        assert_eq!(Zone::from_number(200), Zone::Central);
     }
 }

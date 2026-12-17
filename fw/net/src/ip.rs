@@ -38,9 +38,25 @@ const TIME_ANSWER: u64 = 5_000_000;
 /// Ora universale all'accensione della scheda, se si conosce.
 static BOOT: Mutex<Cell<Option<UnixMicros>>> = Mutex::new(Cell::new(None));
 
+/// Quando internet ha dato l'ora l'ultima volta, in microsecondi dall'accensione.
+static SYNCED: Mutex<Cell<Option<u64>>> = Mutex::new(Cell::new(None));
+/// Qualcuno vuole l'ora subito, senza aspettare il prossimo controllo.
+static AGAIN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 /// L'ora esatta, quando internet l'ha data.
 pub fn clock() -> Option<UnixMicros> {
     critical_section::with(|cs| BOOT.borrow(cs).get()).map(|boot| boot + rt::now() as i64)
+}
+
+/// Quando internet ha dato l'ora l'ultima volta, in microsecondi dall'accensione.
+pub fn synced() -> Option<u64> {
+    critical_section::with(|cs| SYNCED.borrow(cs).get())
+}
+
+/// Chiede l'ora a internet adesso. Se una domanda è già in viaggio, vale quella.
+pub fn ask_time() {
+    AGAIN.store(true, core::sync::atomic::Ordering::Release);
+    crate::service::command(crate::service::Command::Attend);
 }
 
 /// Memoria della rete, una volta sola.
@@ -309,6 +325,11 @@ impl Ip {
         }
         let now = rt::now();
         let retry = TimeStep::Rest(now + TIME_RETRY);
+        if AGAIN.swap(false, core::sync::atomic::Ordering::AcqRel)
+            && let TimeStep::Rest(_) = self.step
+        {
+            self.step = TimeStep::Rest(now);
+        }
         match self.step {
             TimeStep::Rest(at) if now >= at => {
                 let dns = self.sockets.get_mut::<dns::Socket>(self.dns);
@@ -334,7 +355,10 @@ impl Ip {
                 if let Some(time) = reply {
                     // La risposta è stata scritta circa a metà del viaggio.
                     let boot = time - (asked + (now - asked) / 2) as i64;
-                    critical_section::with(|cs| BOOT.borrow(cs).set(Some(boot)));
+                    critical_section::with(|cs| {
+                        BOOT.borrow(cs).set(Some(boot));
+                        SYNCED.borrow(cs).set(Some(now));
+                    });
                     self.step = TimeStep::Rest(now + TIME_REFRESH);
                 } else if now >= asked + TIME_ANSWER {
                     self.step = retry;

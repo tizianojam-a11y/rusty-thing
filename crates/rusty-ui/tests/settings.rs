@@ -20,7 +20,7 @@ fn finger(x: i32, y: i32) -> TouchState {
 }
 
 const NOBODY: TouchState = TouchState { points: [TouchPoint { id: 0, x: 0, y: 0 }; rusty_hal::MAX_TOUCHES], count: 0 };
-const PAGES: [Page; 8] = [Page::Menu, Page::Wifi, Page::Bluetooth, Page::Screen, Page::Language, Page::System, Page::Camera, Page::Storage];
+const PAGES: [Page; 9] = [Page::Menu, Page::Wifi, Page::Bluetooth, Page::Screen, Page::Language, Page::System, Page::Camera, Page::Storage, Page::Clock];
 const BACK: (i32, i32) = (48, 48);
 const LIGHT_Y: i32 = 144;
 const ITALIAN: (i32, i32) = (500, 144);
@@ -128,8 +128,8 @@ fn back_returns_where_one_came_from() {
     let mut r = Rig::new();
     r.open(Page::Menu);
     let menu = r.pixels();
-    // Nell'ordine del menu: Schermo, Wi-Fi, Bluetooth, Lingua, Sistema, Camera, Memoria.
-    for (i, page) in [Page::Screen, Page::Wifi, Page::Bluetooth, Page::Language, Page::System, Page::Camera, Page::Storage].into_iter().enumerate() {
+    // Nell'ordine del menu: Schermo, Wi-Fi, Bluetooth, Lingua, Sistema, Camera, Memoria, Data e ora.
+    for (i, page) in [Page::Screen, Page::Wifi, Page::Bluetooth, Page::Language, Page::System, Page::Camera, Page::Storage, Page::Clock].into_iter().enumerate() {
         let search = |on| (page == Page::Bluetooth).then(|| format!("SearchBluetooth({on})"));
         assert_eq!(r.tap(tile(i as i32)), search(true));
         let inside = r.pixels();
@@ -143,7 +143,7 @@ fn back_returns_where_one_came_from() {
         r.open(Page::Menu);
     }
     // Ciò che è da costruire si vede, ma non si preme.
-    for i in 7..14 {
+    for i in 8..14 {
         assert_eq!(r.tap(tile(i)), None);
         assert!(menu == r.pixels(), "voce {i}");
     }
@@ -486,4 +486,45 @@ fn a_gamepad_connects_with_a_tap() {
     r.s.bluetooth.set_pad(rusty_hal::Pad { buttons: rusty_hal::button::A, ..Default::default() });
     assert!((1..=13).contains(&r.s.take_dirty().len()) && still != r.pixels());
     assert_eq!(r.tap(bottom).as_deref(), Some("ForgetGamepad"));
+}
+
+/// La pagina com'è, in `target/sim/settings-<nome>.ppm`, da guardare.
+fn photo(r: &Rig, name: &str) {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/sim");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut out = format!("P6 {SCREEN_W} {SCREEN_H} 255\n").into_bytes();
+    for p in r.pixels() {
+        out.extend([(p >> 11 << 3) as u8, (p >> 5 << 2) as u8, (p << 3) as u8]);
+    }
+    std::fs::write(dir.join(format!("settings-{name}.ppm")), out).unwrap();
+}
+
+#[test]
+fn the_clock_page_asks_again_and_chooses_the_zone() {
+    use rusty_time::Zone;
+    // Giovedì 17 dicembre 2026, 13:05 UTC; internet ha risposto alle 12:40.
+    const NOW: i64 = 1_797_512_700 * 1_000_000;
+    let mut r = Rig::new();
+    r.s.set_zone(Zone::Central);
+    r.open(Page::Clock);
+    r.s.set_time(None, None);
+    photo(&r, "clock-none");
+    // Senza rete il tasto non fa niente.
+    assert_eq!(r.tap((264, 512)), None);
+    r.s.wifi.set_status(Status::Connected { ip: [192, 168, 1, 20] });
+    r.s.set_time(Some(NOW), Some(NOW - 25 * 60 * 1_000_000));
+    r.s.take_dirty();
+    photo(&r, "clock");
+    assert_eq!(r.tap((264, 512)).as_deref(), Some("AskTime"));
+    assert!(r.s.animating() && !r.s.take_dirty().is_empty());
+    // Inglese e occidentale: l'ora scende di uno.
+    assert_eq!(r.tap((760, 246)).as_deref(), Some("Zone(Western)"));
+    assert_eq!(r.s.zone(), Zone::Western);
+    r.s.set_time(Some(NOW + 1_000_000), Some(NOW));
+    assert!(!r.s.animating());
+    r.tap(BACK);
+    assert_eq!(r.s.zone(), Zone::Western, "il menu ricorda la scelta");
+    r.s.set_zone(Zone::Central);
+    r.open(Page::Clock);
+    photo(&r, "clock-asked");
 }

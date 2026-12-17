@@ -14,7 +14,7 @@
 
 /// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD. 3: aprire un file con un'altra app. 4: internet,
 /// numeri a caso, l'ora, e ciò che l'app vuole ritrovare. 5: le foto JPEG sciolte dal chip.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 /// I numeri delle chiamate.
 pub mod call {
@@ -406,6 +406,8 @@ pub struct Start {
     /// Se quella a cui aveva passato la mano era un'app installata, com'è andata: la prima riga è [`tale::WELL`] o una delle altre, e sotto
     /// ci sono le ultime righe che ha scritto nel registro. Altrimenti vuoto. Dalla versione 7.
     pub tale: Span,
+    /// Il fuso orario scelto dall'utente, come lo numera `rusty_time::Zone`. Dalla versione 8.
+    pub zone: u32,
 }
 
 /// Com'è finita un'app provata.
@@ -454,7 +456,7 @@ mod tests {
     /// Le misure fanno parte del patto: cambiarle rompe le app già scritte.
     #[test]
     fn layout() {
-        assert_eq!((size_of::<Start>(), align_of::<Start>()), (80, 4));
+        assert_eq!((size_of::<Start>(), align_of::<Start>()), (84, 4));
         assert_eq!((size_of::<Input>(), align_of::<Input>()), (48, 4));
         assert_eq!(core::mem::offset_of!(Input, buttons), 44);
         assert_eq!((size_of::<file::Request>(), align_of::<file::Request>()), (40, 8));

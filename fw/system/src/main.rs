@@ -60,7 +60,6 @@ use rusty_net::{
 };
 use rusty_rt::{self as rt, Stack, Task};
 use rusty_sd::Sd;
-use rusty_time::DateTime;
 use rusty_ui::{
     Buffers, Painter,
     bluetooth::{Device, Link, MAX_DEVICES},
@@ -583,6 +582,8 @@ fn obey(action: settings::Action) {
         settings::Action::Storage(action) => return storage::obey(action),
         settings::Action::Camera(look) => return memory::change(|s| s.look = look.to_bytes()),
         settings::Action::ScreenOff(s) => return memory::change(|all| all.screen_off = s),
+        settings::Action::Zone(z) => return memory::change(|s| s.zone = z as u8),
+        settings::Action::AskTime => return ip::ask_time(),
         // Prima si saluta la rete: il punto d'accesso non deve credere che ci siamo ancora.
         settings::Action::Restart => return send(Some(Command::Leave)),
         settings::Action::Language(l) => return memory::change(|s| s.language = (l == Lang::En) as u8),
@@ -857,6 +858,7 @@ fn main() -> ! {
         log::error!("{left_out} app con la scheda illeggibile");
     }
     screen.settings.set(if settings.language == 1 { Lang::En } else { Lang::It }, settings.brightness, settings.screen_off);
+    screen.settings.set_zone(rusty_time::Zone::from_number(settings.zone));
     screen.settings.set_fell(past.fell);
     screen.settings.set_look(Look::from_bytes(settings.look));
     let revision = chip_revision();
@@ -1010,7 +1012,11 @@ fn main() -> ! {
             refresh_nearby(&mut screen.settings);
         }
         let unix = ip::clock();
-        screen.set_clock(unix.map(DateTime::central_europe));
+        let zone = memory::zone();
+        screen.set_clock(unix.map(|t| zone.local(t)));
+        // Quando ha risposto internet, sull'orologio di adesso.
+        let synced = ip::synced().zip(unix).map(|(at, now)| now - (rt::now() - at) as i64);
+        screen.settings.set_time(unix, synced);
         let pad = service::gamepad();
         screen.settings.bluetooth.set_pad(pad);
         let (fingers, at) = critical_section::with(|cs| FINGERS.borrow(cs).get());
@@ -1164,7 +1170,7 @@ impl Report {
         }
         rt::usage(|u| info!("  {:>8} core {}: {:>9} us, pila libera {:?}", u.name, u.core, u.micros, u.stack_free));
         if let Some(now) = ip::clock() {
-            let t = DateTime::central_europe(now);
+            let t = memory::zone().local(now);
             info!("  ora da internet: {:02}/{:02}/{} {:02}:{:02}:{:02}", t.day, t.month, t.year, t.hour, t.minute, t.second);
         }
         *self = Self { next: rt::now() + Self::EVERY, ..Self::default() };

@@ -67,6 +67,11 @@ pub fn current() -> Settings {
     critical_section::with(|cs| CURRENT.borrow(cs).get())
 }
 
+/// Il fuso orario scelto.
+pub fn zone() -> rusty_time::Zone {
+    rusty_time::Zone::from_number(current().zone)
+}
+
 /// Cambia le impostazioni. Arrivano sulla flash dopo mezzo secondo senza altre modifiche.
 pub fn change(f: impl FnOnce(&mut Settings)) {
     let saver = critical_section::with(|cs| {

@@ -42,6 +42,17 @@ strings! {
     Wifi: "Wi-Fi", "Wi-Fi";
     Screen: "Schermo", "Display";
     Clock: "Data e ora", "Date and time";
+    ZoneCentral: "Europa centrale", "Central Europe";
+    ZoneWestern: "Regno Unito e Portogallo", "UK and Portugal";
+    ZoneEastern: "Europa orientale", "Eastern Europe";
+    ZoneUtc: "Tempo universale", "Universal time";
+    ZoneNote: "L'ora legale cambia da sola.", "Summer time changes by itself.";
+    SummerTime: "ora legale", "summer time";
+    TimeUnknown: "Ora non ancora nota", "Time not known yet";
+    TimeNeedsWifi: "Serve il Wi-Fi: l'ora la dà internet", "Needs Wi-Fi: the internet gives the time";
+    TimeAsking: "Si chiede l'ora a internet...", "Asking the internet for the time...";
+    TimeNoAnswer: "Internet non ha risposto: riprova", "The internet did not answer: try again";
+    TimeAgain: "Riprendi l'ora", "Get the time again";
     Sound: "Suono", "Sound";
     Camera: "Camera", "Camera";
     Power: "Energia", "Power";

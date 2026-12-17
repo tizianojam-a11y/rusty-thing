@@ -17,7 +17,6 @@ use rusty_files::{Ask, Client, Data, Signal};
 use rusty_fs::{Stamp, Time};
 use rusty_net::ip;
 use rusty_rt::{self as rt, Task};
-use rusty_time::DateTime;
 
 const FREE: u32 = 0;
 const ASKED: u32 = 1;
@@ -247,8 +246,10 @@ impl Client for Session {
         let Some(at) = ip::clock() else {
             return Stamp { time: Time { year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0 }, zone: None };
         };
-        let (t, utc) = (DateTime::central_europe(at), DateTime::utc(at));
+        let zone = crate::memory::zone();
+        let t = zone.local(at);
         let time = Time { year: t.year as u16, month: t.month, day: t.day, hour: t.hour, minute: t.minute, second: t.second };
-        Stamp { time, zone: Some((t.hour as i8 - utc.hour as i8).rem_euclid(24) * 4) }
+        // In quarti d'ora: exFAT conta così.
+        Stamp { time, zone: Some(zone.offset(at) as i8 * 4) }
     }
 }

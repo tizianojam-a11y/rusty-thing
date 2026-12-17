@@ -24,6 +24,7 @@ pub const GAMEPAD: usize = 33;
 const BODY: usize = 8;
 const SCREEN_OFF: usize = BODY + 101 + GAMEPAD;
 const LOOK: usize = SCREEN_OFF + 2;
+const ZONE: usize = LOOK + 5;
 
 /// La zona di flash che ospita il registro. Gli indirizzi partono da zero.
 pub trait Store {
@@ -84,10 +85,12 @@ pub struct Settings {
     pub network: Option<SavedNetwork>,
     /// Il gamepad abbinato. Che cosa contiene lo sa chi l'ha messo, ma c'è la sua chiave.
     pub gamepad: Option<[u8; GAMEPAD]>,
+    /// Il fuso orario: che cosa vuol dire lo sa `rusty_time::Zone`. Le registrazioni di prima hanno 0, l'Europa centrale.
+    pub zone: u8,
 }
 
 impl Settings {
-    pub const DEFAULT: Self = Self { brightness: 80, language: 0, screen_off: 120, look: [0; 5], network: None, gamepad: None };
+    pub const DEFAULT: Self = Self { brightness: 80, language: 0, screen_off: 120, look: [0; 5], network: None, gamepad: None, zone: 0 };
 
     fn encode(&self, number: u32) -> [u32; WORDS] {
         let mut b = [0u8; PAGE as usize];
@@ -107,6 +110,7 @@ impl Settings {
         }
         b[SCREEN_OFF..SCREEN_OFF + 2].copy_from_slice(&self.screen_off.to_le_bytes());
         b[LOOK..LOOK + 5].copy_from_slice(&self.look);
+        b[ZONE] = self.zone;
         let mut page = [0; WORDS];
         for (w, b) in page.iter_mut().zip(b.as_chunks::<4>().0) {
             *w = u32::from_le_bytes(*b);
@@ -136,7 +140,7 @@ impl Settings {
             s => s,
         };
         let look = core::array::from_fn(|i| b[LOOK + i]);
-        Some((page[1], Self { brightness: b[BODY].min(100), language: b[BODY + 1], screen_off, look, network, gamepad }))
+        Some((page[1], Self { brightness: b[BODY].min(100), language: b[BODY + 1], screen_off, look, network, gamepad, zone: b[ZONE] }))
     }
 }
 
@@ -297,7 +301,7 @@ mod tests {
     }
 
     fn with(brightness: u8, password: &[u8]) -> Settings {
-        Settings { brightness, language: 1, screen_off: 30 + brightness as u16, look: [brightness, 2, 3, 4, 1], network: SavedNetwork::new(b"Casa", password), gamepad: Some(*b"chiave-del-gamepad-di-33-caratteri".first_chunk().unwrap()) }
+        Settings { brightness, language: 1, screen_off: 30 + brightness as u16, look: [brightness, 2, 3, 4, 1], network: SavedNetwork::new(b"Casa", password), gamepad: Some(*b"chiave-del-gamepad-di-33-caratteri".first_chunk().unwrap()), zone: brightness % 4 }
     }
 
     fn reopen(flash: &Fake) -> Settings {

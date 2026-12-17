@@ -40,6 +40,11 @@ pub trait Board: Send {
     fn start(&mut self) -> (std::string::String, vec::Vec<u8>) {
         Default::default()
     }
+    /// Il fuso orario, come lo numera `rusty_time::Zone`: l'Europa centrale, se non si dice altro.
+    fn zone(&self) -> u8 {
+        0
+    }
+
     /// Com'è andata l'app provata, se si riparte dopo.
     fn tale(&mut self) -> std::string::String {
         Default::default()
@@ -79,6 +84,7 @@ struct Over(u32);
 /// Esegue l'app finché non finisce, e ne restituisce il codice.
 pub fn run(main: fn(crate::App), english: bool, mut board: Box<dyn Board>) -> u32 {
     let ((document, state), tale) = (board.start(), board.tale());
+    crate::ZONE.store(board.zone(), core::sync::atomic::Ordering::Relaxed);
     let files = board.reader().map(|r| rusty_files::pc::Service::start(r, || unpark(0)));
     // I framebuffer e le stanze sono allineati come sulla scheda.
     #[repr(C, align(128))]

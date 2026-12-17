@@ -8,6 +8,7 @@ use crate::{
     Align, Bands, Icon, Painter, R12, R16, Rect,
     bluetooth::{self, BluetoothScreen},
     camera::{self, CameraPage},
+    clock::{self, ClockPage},
     font::{BODY, SMALL, TITLE, lossy},
     input::{Gesture, Pointer},
     storage::{self, StoragePage},
@@ -20,6 +21,7 @@ use core::fmt::Write;
 use rusty_camera::Look;
 use rusty_bundle::Launch;
 use rusty_hal::{SCREEN_H, SCREEN_W, TouchState};
+use rusty_time::{UnixMicros, Zone};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action<'a> {
@@ -39,6 +41,10 @@ pub enum Action<'a> {
     /// Arriva a ogni passo del dito.
     Camera(Look),
     Storage(storage::Action),
+    /// Il fuso orario scelto.
+    Zone(Zone),
+    /// Chiedere l'ora a internet adesso.
+    AskTime,
     /// Già confermato.
     Restart,
     /// Apre il programma dell'app con questo `id`. Quando è finito va chiamata `HomeScreen::returned`.
@@ -63,6 +69,7 @@ pub enum Page {
     System,
     Camera,
     Storage,
+    Clock,
 }
 
 /// Com'è fatta la scheda: lo dice chi la conosce.
@@ -97,7 +104,7 @@ const MENU: [Entry; 14] = [
     (Icon::Chip, Text::System, Ok(Page::System)),
     (Icon::Camera, Text::Camera, Ok(Page::Camera)),
     (Icon::Card, Text::Storage, Ok(Page::Storage)),
-    (Icon::Clock, Text::Clock, Err(Text::ToBuild)),
+    (Icon::Clock, Text::Clock, Ok(Page::Clock)),
     (Icon::Gamepad, Text::Controls, Err(Text::ToBuild)),
     (Icon::Speaker, Text::Sound, Err(Text::NeedsSpeaker)),
     (Icon::Lock, Text::Privacy, Err(Text::ToBuild)),
@@ -152,6 +159,7 @@ pub struct SettingsScreen {
     pub bluetooth: BluetoothScreen,
     camera: CameraPage,
     storage: StoragePage,
+    clock: ClockPage,
     back: Button,
     /// Parte da zero: la luminosità è [`MIN_BRIGHTNESS`] più questo.
     light: Slider,
@@ -195,6 +203,7 @@ impl SettingsScreen {
             bluetooth: BluetoothScreen::new(lang),
             camera: CameraPage::new(),
             storage: StoragePage::new(),
+            clock: ClockPage::new(),
             back: Button::new(BACK),
             light: Slider::new(light, 0, (100 - MIN_BRIGHTNESS) as i32),
             screen_off: 120,
@@ -252,6 +261,26 @@ impl SettingsScreen {
         }
     }
 
+    /// Il fuso orario salvato.
+    pub fn set_zone(&mut self, zone: Zone) {
+        let mut dirty = Bands::NONE;
+        self.clock.set_zone(zone, &mut dirty);
+        self.dirty.add(dirty);
+    }
+
+    pub fn zone(&self) -> Zone {
+        self.clock.zone()
+    }
+
+    /// L'ora universale, e quando l'ha data internet l'ultima volta. Si può chiamare a ogni quadro.
+    pub fn set_time(&mut self, now: Option<UnixMicros>, synced: Option<UnixMicros>) {
+        let mut dirty = Bands::NONE;
+        self.clock.set_time(now, synced, self.wifi.address().is_some(), &mut dirty);
+        if self.view == Page::Clock {
+            self.dirty.add(dirty);
+        }
+    }
+
     /// La pagina della memoria è aperta: solo allora vale la pena di controllare se la scheda c'è.
     pub fn shows_storage(&self) -> bool {
         self.view == Page::Storage
@@ -297,6 +326,7 @@ impl SettingsScreen {
         self.wifi.enter(touch);
         self.bluetooth.enter(touch);
         self.storage.enter();
+        self.clock.enter();
     }
 
     pub fn brightness(&self) -> u8 {
@@ -345,6 +375,7 @@ impl SettingsScreen {
         match self.view {
             Page::Wifi => self.wifi.animating(),
             Page::Bluetooth => self.bluetooth.animating(),
+            Page::Clock => self.clock.animating(),
             _ => false,
         }
     }
@@ -382,12 +413,13 @@ impl SettingsScreen {
                     }
                 });
             }
+            Page::Clock => self.clock.tick(now, &mut self.dirty),
             _ => {}
         }
         let mut action = None;
         for g in self.pointer.update(touch, false).into_iter().flatten() {
             let page = self.view;
-            action = action.or(self.touch(g));
+            action = action.or(self.touch(g, now));
             if self.view != page {
                 // Un'altra pagina: ciò che resta del dito non è per lei.
                 self.go(self.view, touch);
@@ -397,7 +429,7 @@ impl SettingsScreen {
         action
     }
 
-    fn touch(&mut self, g: Gesture) -> Option<Action<'static>> {
+    fn touch(&mut self, g: Gesture, now: u64) -> Option<Action<'static>> {
         if self.back.touch(g, &mut self.dirty) {
             if self.view == self.root {
                 return Some(Action::Close);
@@ -431,6 +463,12 @@ impl SettingsScreen {
             }
             Page::Camera => return self.camera.touch(g, &mut self.dirty).map(Action::Camera),
             Page::Storage => return self.storage.touch(g, &mut self.dirty).map(Action::Storage),
+            Page::Clock => {
+                return self.clock.touch(g, now, &mut self.dirty).map(|a| match a {
+                    clock::Action::Zone(z) => Action::Zone(z),
+                    clock::Action::Again => Action::AskTime,
+                });
+            }
             Page::Language => {
                 for (b, lang) in self.languages.iter_mut().zip(Lang::ALL) {
                     if b.touch(g, &mut self.dirty) && lang != self.lang {
@@ -470,6 +508,7 @@ impl SettingsScreen {
             Page::System => Text::System,
             Page::Camera => Text::Camera,
             Page::Storage => Text::Storage,
+            Page::Clock => Text::Clock,
         };
         p.fill(Rect::new(0, 0, W, SCREEN_H as i32), Color::Screen);
         self.back.paint_icon(p, Icon::Back, Color::Text, Color::Screen);
@@ -479,6 +518,7 @@ impl SettingsScreen {
             Page::Screen => self.paint_screen(p),
             Page::Camera => self.camera.paint(p, self.lang),
             Page::Storage => self.storage.paint(p, self.lang),
+            Page::Clock => self.clock.paint(p, self.lang),
             Page::Language => {
                 for (b, lang) in self.languages.iter().zip(Lang::ALL) {
                     b.paint(p, lang.name(), (lang == self.lang).then_some(Icon::Check), Style::Normal, true, Color::Screen);
@@ -524,6 +564,7 @@ impl SettingsScreen {
                 }
                 Ok(Page::Language) => self.lang.name(),
                 Ok(Page::Camera) => Text::Ready.get(self.lang),
+                Ok(Page::Clock) => clock::name(self.clock.zone()).get(self.lang),
                 Ok(Page::Storage) => {
                     self.storage.summary(&mut line, self.lang);
                     line.as_str()

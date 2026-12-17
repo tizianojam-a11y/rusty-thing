@@ -98,6 +98,7 @@ pub unsafe fn enter(start: *const Start, main: fn(App)) -> ! {
     if start.version < abi::VERSION {
         exit(abi::TOO_OLD);
     }
+    ZONE.store(start.zone as u8, core::sync::atomic::Ordering::Relaxed);
     #[cfg(all(feature = "alloc", target_os = "none"))]
     // SAFETY: la memoria libera è nostra e nessun altro la usa; siamo all'inizio, e una volta sola.
     unsafe {
@@ -122,6 +123,13 @@ pub unsafe fn enter(start: *const Start, main: fn(App)) -> ! {
     main(app);
     exit(0)
 }
+
+/// Il fuso orario scelto dall'utente, come lo numera `rusty_time::Zone::from_number`.
+pub fn zone() -> u8 {
+    ZONE.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+static ZONE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 
 /// Microsecondi dall'accensione.
 pub fn now() -> u64 {

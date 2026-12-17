@@ -152,8 +152,8 @@ pub fn brief(at: i64, now: Option<i64>, lang: Lang) -> String {
     if at <= 0 {
         return String::new();
     }
-    let d = DateTime::central_europe(at.saturating_mul(1_000_000));
-    let n = DateTime::central_europe(now.unwrap_or(0));
+    let d = rusty_time::Zone::from_number(rusty_sdk::zone()).local(at.saturating_mul(1_000_000));
+    let n = rusty_time::Zone::from_number(rusty_sdk::zone()).local(now.unwrap_or(0));
     let m = &month(&d, lang)[..3];
     match () {
         () if (d.year, d.month, d.day) == (n.year, n.month, n.day) => format!("{}:{:02}", d.hour, d.minute),
@@ -167,7 +167,7 @@ pub fn full(at: i64, lang: Lang) -> String {
     if at <= 0 {
         return String::new();
     }
-    let d = DateTime::central_europe(at.saturating_mul(1_000_000));
+    let d = rusty_time::Zone::from_number(rusty_sdk::zone()).local(at.saturating_mul(1_000_000));
     let m = month(&d, lang);
     match lang {
         Lang::En => format!("{m} {}, {}, {}:{:02}", d.day, d.year, d.hour, d.minute),

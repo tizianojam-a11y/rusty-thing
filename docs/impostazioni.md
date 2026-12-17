@@ -26,7 +26,7 @@ Hardware interrogato il 2026-12-15 con `fw/audit`, con la microSD inserita. "Ogg
 | **Wi-Fi** | ESP32-C6 | cerca, entra, esce, dimentica; una rete salvata | accendi e spegni, più reti salvate, dettagli (indirizzo, segnale, canale), indirizzo fisso |
 | **Bluetooth** | ESP32-C6 | cerca, un controller | accendi e spegni, più dispositivi, elenco di quelli abbinati |
 | **Lingua** | - | italiano, inglese | ordine della tastiera a schermo, formato di data e numeri |
-| **Data e ora** | orologio RX8130 (probabile), da impostare | da internet, solo Europa centrale | fuso orario, 12 o 24 ore, ora a mano senza rete, orologio della scheda |
+| **Data e ora** | orologio RX8130 (probabile), da impostare | ✅ da internet, da quando, Riprendi l'ora, quattro fusi con l'ora legale da sola | 12 o 24 ore, orologio della scheda |
 | **Memoria** | flash 16 MB, PSRAM 32 MB, **microSD da 7600 MB: risponde** | ✅ volumi, quanto sono pieni, Rimuovi | formatta, controlla: con la scrittura |
 | **Energia** | piedino della batteria GPIO53, da tarare | niente | riavvia, spegni, risparmio da fermo, livello della batteria |
 | **Suono** | codec ES8311, microfono | niente | volume, suono dei tocchi, microfono. Serve la cassa |
@@ -47,7 +47,7 @@ Segni come in `piano.md`: ✅ fatto · 🔶 in parte · ⬜ da fare · 👤 serv
 | ✅ S2 | **Schermo che si spegne da solo**: prima si abbassa, poi si spegne; un tocco lo riaccende senza premere niente | `rusty-ui::idle` `rusty-settings` `fw/system` | provato sulla scheda; da spento non ricompone nessun quadro |
 | ✅ S3 | **Sistema**: informazioni e riavvio ordinato, che lascia la rete prima | `rusty-ui` `fw/system` | dopo il riavvio la scheda rientra in rete da sola |
 | 🔶 S4 | **Modo verticale**: la rotazione è misurata e conviene farla fare all'hardware (ADR 0010). Manca il disegno delle pagine, da approvare con un'immagine | `rusty-ui` `fw/gfx` | tutte le pagine si usano in verticale, sotto i 16,9 ms a quadro |
-| ⬜ S5 | **Data e ora**: fuso, 12 o 24 ore, e l'ora tenuta dall'orologio della scheda quando manca la rete | `rusty-time` `fw/bsp` | senza rete, dopo un riavvio, l'ora è giusta. 👤 per tenerla a scheda staccata serve la pila a bottone |
+| 🔶 S5 | **Data e ora**: ✅ fuso (Europa centrale, Regno Unito e Portogallo, Europa orientale, UTC) e Riprendi l'ora; da fare 12 o 24 ore, e l'ora tenuta dall'orologio della scheda quando manca la rete | `rusty-time` `fw/bsp` | senza rete, dopo un riavvio, l'ora è giusta. 👤 per tenerla a scheda staccata serve la pila a bottone |
 | ⬜ S6 | **Wi-Fi e Bluetooth completi**: accendi e spegni, più reti, più dispositivi | `fw/net` `rusty-settings` | si passa da una rete all'altra senza riscrivere la password |
 | 🔶 S7 | **Memoria**: i volumi, quanto sono pieni, e Rimuovi. Sulla scheda. 👤 Mancano una microSD in exFAT o FAT32 da confrontare col PC, e toglierla e rimetterla a pagina aperta | `fw/sd` `rusty-fs` `rusty-ui` | spazio libero giusto, confrontato col PC; si espelle senza danni |
 | ⬜ S8 | **Energia**: che cosa si può fermare a schermo spento, batteria | `fw/rt` `fw/bsp` | consumo misurato prima e dopo. 👤 misuratore USB, batteria |

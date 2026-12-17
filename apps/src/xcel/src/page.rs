@@ -68,7 +68,7 @@ pub struct Page {
 /// Adesso, in giorni dal 1900.
 fn now() -> f64 {
     let Some(at) = rusty_sdk::clock() else { return 0.0 };
-    let t = DateTime::central_europe(at);
+    let t = rusty_time::Zone::from_number(rusty_sdk::zone()).local(at);
     let day = serial(t.year as i64, t.month as i64, t.day as i64).unwrap_or(0.0);
     day + (t.hour as u32 * 3600 + t.minute as u32 * 60 + t.second as u32) as f64 / 86_400.0
 }
