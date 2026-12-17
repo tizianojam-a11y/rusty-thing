@@ -999,6 +999,8 @@ fn main() -> ! {
         screen.invalidate();
     }
     let mut lit = Light::Full;
+    // La luce data, se è meno di quella chiesta: per dirlo nel registro solo quando cambia.
+    let mut held_light = None;
     let mut restart = None;
     let mut pictures = preview.count();
     screen.enter(&critical_section::with(|cs| FINGERS.borrow(cs).get()).0);
@@ -1100,7 +1102,15 @@ fn main() -> ! {
             }
         }
         // Dopo il quadro, così riaccendendosi non si vede quello vecchio.
-        let want = fed_light(screen.settings.brightness(), service::view(|v| matches!(v.phase, Phase::Joining)));
+        let (asked, joining) = (screen.settings.brightness(), service::view(|v| matches!(v.phase, Phase::Joining)));
+        let want = fed_light(asked, joining);
+        let held = (want < asked).then_some(want);
+        if core::mem::replace(&mut held_light, held) != held {
+            match held {
+                Some(given) => info!("luce: chiesta {asked}%, data {given}% (corrente dal PC{})", if joining { ", si entra in rete" } else { "" }),
+                None => info!("luce: {asked}%, come chiesta"),
+            }
+        }
         light.set(match lit {
             Light::Dim => want.div_ceil(4),
             _ => want,

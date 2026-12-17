@@ -37,6 +37,9 @@
   passo, poi dopo 400 ms uno ogni 130. Un tasto ancora giù tornando da un'app non conta (chi esce da Rusty-troopers con B non fa danni).
   `rusty-ui::steer`, provato con i test; **non ancora sul tablet**. Dentro le pagine delle impostazioni manca ancora: serve un segno di
   dove si è, da far approvare.
+- L'utente vede la luce bassissima, e al 100% non cambia. Probabile causa: dal 16/12 (016f00c), con la corrente da un PC la luce resta al
+  massimo al 35%, e al 12% mentre si entra in una rete, perché una porta USB debole non regge il picco della radio. Il registro però non lo
+  diceva: ora scrive «luce: chiesta X%, data Y%» quando la luce è tenuta più bassa, e quando torna come chiesta. Da verificare col tablet.
 - Prossimo, col tablet: joystick vero (gioco e schermata iniziale), misura, driver audio, la pagina Data e ora, i caratteri condivisi.
 
 ## 2026-12-17: Paratrooper, e la posta che dice dove si ferma
