@@ -110,6 +110,19 @@ pub struct Bomb {
     pub vy: f32,
 }
 
+/// Punti presi: si vedono salire da dove sono stati presi.
+#[derive(Clone, Copy, Debug)]
+pub struct Gain {
+    pub x: f32,
+    pub y: f32,
+    pub points: u32,
+    /// Passi da quando sono stati presi.
+    pub age: u16,
+}
+
+/// Passi in cui si vedono i punti presi: poco meno di un secondo.
+pub const GAIN_STEPS: u16 = 50;
+
 /// Una scintilla, un pezzo di lamiera, uno sbuffo.
 #[derive(Clone, Copy, Debug)]
 pub struct Puff {
@@ -146,6 +159,8 @@ pub struct Game {
     pub angle: f32,
     pub score: u32,
     pub wave: u32,
+    /// Passi da quando è cominciata l'ondata.
+    pub wave_age: u32,
     pub phase: Phase,
     /// Passi da quando la fase è cominciata.
     pub age: u32,
@@ -154,6 +169,7 @@ pub struct Game {
     pub men: Vec<Man>,
     pub bombs: Vec<Bomb>,
     pub puffs: Vec<Puff>,
+    pub gains: Vec<Gain>,
     pub events: Vec<Event>,
     reload: u32,
     /// Quanti elicotteri, poi quanti jet, devono ancora arrivare.
@@ -191,12 +207,14 @@ impl Game {
             angle: 0.0,
             score: 0,
             wave: 0,
+            wave_age: 0,
             phase: Phase::Play,
             age: 0,
             bullets: Vec::with_capacity(BULLETS),
             planes: Vec::with_capacity(16),
             men: Vec::with_capacity(64),
             bombs: Vec::with_capacity(16),
+            gains: Vec::with_capacity(16),
             puffs: Vec::with_capacity(PUFFS),
             events: Vec::with_capacity(16),
             reload: 0,
@@ -225,7 +243,7 @@ impl Game {
     }
 
     fn new_wave(&mut self) {
-        self.wave += 1;
+        (self.wave, self.wave_age) = (self.wave + 1, 0);
         self.waiting = (6 + 2 * self.wave.min(10), if self.wave == 1 { 0 } else { 1 + self.wave.min(6) });
         self.next = 90;
         self.events.push(Event::Wave);
@@ -242,6 +260,7 @@ impl Game {
     pub fn step(&mut self, wish: Wish) {
         self.events.clear();
         self.age += 1;
+        self.wave_age += 1;
         if self.phase == Phase::Play {
             self.gun(wish);
             self.arrivals();
@@ -256,6 +275,17 @@ impl Game {
             (p.x, p.y, p.left) = (p.x + p.vx * STEP, p.y + p.vy * STEP, p.left - 1);
         }
         self.puffs.retain(|p| p.left > 0 && p.y < GROUND + 4.0);
+        for g in &mut self.gains {
+            (g.age, g.y) = (g.age + 1, g.y - 0.6);
+        }
+        self.gains.retain(|g| g.age < GAIN_STEPS);
+    }
+
+    fn gain(&mut self, x: f32, y: f32, points: u32) {
+        self.score += points;
+        if points > 0 && self.gains.len() < self.gains.capacity() {
+            self.gains.push(Gain { x, y, points, age: 0 });
+        }
     }
 
     fn gun(&mut self, wish: Wish) {
@@ -379,7 +409,7 @@ impl Game {
                 gone += hit as u32;
                 !hit
             });
-            self.score += 5 * gone.saturating_sub(1);
+            self.gain(x, GROUND - 40.0, 5 * gone.saturating_sub(1));
             self.burst(x, GROUND - 6.0, 8, 70.0, false);
         }
         let mut blown = None;
@@ -506,13 +536,13 @@ impl Game {
             near(p.x, x, size.0 / 2.0 + M) && near(p.y, y, size.1 / 2.0 + M)
         }) {
             let p = self.planes.swap_remove(i);
-            self.score += if p.jet { 15 } else { 10 };
+            self.gain(p.x, p.y, if p.jet { 15 } else { 10 });
             self.blast(p.x, p.y);
             return true;
         }
         if let Some(i) = self.bombs.iter().position(|b| near(b.x, x, BOMB.0 / 2.0 + M + 3.0) && near(b.y, y, BOMB.1 / 2.0 + M)) {
             let b = self.bombs.swap_remove(i);
-            self.score += 30;
+            self.gain(b.x, b.y, 30);
             self.blast(b.x, b.y);
             return true;
         }
@@ -523,14 +553,14 @@ impl Game {
             }
             if near(m.x, x, MAN.0 / 2.0 + M) && near(m.y - MAN.1 / 2.0, y, MAN.1 / 2.0 + M) {
                 self.men.swap_remove(i);
-                self.score += 5;
+                self.gain(m.x, m.y - MAN.1, 5);
                 self.burst(m.x, m.y - 12.0, 8, 90.0, false);
                 self.events.push(Event::Scream);
                 return true;
             }
             if m.fall == Fall::Open && near(m.x, x, CHUTE.0 / 2.0 + M) && near(m.y - MAN.1 - CHUTE.1 / 2.0, y, CHUTE.1 / 2.0 + M) {
                 (self.men[i].fall, self.men[i].vy) = (Fall::Torn, 120.0);
-                self.score += 5;
+                self.gain(m.x, m.y - MAN.1 - CHUTE.1, 5);
                 self.events.push(Event::Scream);
                 return true;
             }
@@ -554,6 +584,27 @@ mod tests {
 
     fn man(x: f32, y: f32, fall: Fall) -> Man {
         Man { x, y, vy: 60.0, fall, opens: 0.0, place: 0 }
+    }
+
+    #[test]
+    fn i_punti_presi_si_vedono_e_poi_spariscono() {
+        let mut g = quiet();
+        g.planes.push(Plane { x: 300.0, y: 120.0, vx: 0.0, jet: false, drop: [-1.0; 2] });
+        assert!(g.hit(300.0, 120.0));
+        assert_eq!((g.score, g.gains.len(), g.gains[0].points), (10, 1, 10));
+        for _ in 0..GAIN_STEPS {
+            g.step(IDLE);
+        }
+        assert!(g.gains.is_empty(), "dopo un po' spariscono");
+    }
+
+    #[test]
+    fn l_ondata_nuova_riparte_da_zero() {
+        let mut g = quiet();
+        g.step(IDLE);
+        assert_eq!((g.wave, g.wave_age), (1, 1));
+        g.new_wave();
+        assert_eq!((g.wave, g.wave_age), (2, 0));
     }
 
     #[test]

@@ -161,6 +161,8 @@ fn shade(tone: f32, x: usize, y: usize) -> u8 {
 /// Dove stanno le nuvole: una striscia che si ripete ogni [`CLOUD_W`] punti, e scorre sopra il cielo.
 pub const CLOUDS: (i32, i32) = (312, 432);
 const CLOUD_W: usize = 512;
+/// Dove finisce la striscia lontana e comincia quella vicina.
+pub const CLOUD_SPLIT: i32 = (CLOUDS.0 + CLOUDS.1) / 2;
 /// Righe di tile della striscia: una in più, vuota, perché siano una potenza di due.
 const CLOUD_ROWS: usize = 16;
 
@@ -172,7 +174,9 @@ fn cloud(x: usize, y: usize) -> u8 {
     }
     let u = x as f32 * core::f32::consts::TAU / CLOUD_W as f32;
     let shape = sin(u + fy * 0.09) + sin(u * 2.0 - fy * 0.06 + 1.7) + 0.7 * sin(u + fy * 0.37 + 0.5);
-    let fade = ((fy - CLOUDS.0 as f32) * (CLOUDS.1 as f32 - fy) / 3600.0).min(1.0);
+    // Due strisce che scorrono a velocità diverse: ogni nuvola sfuma prima del bordo della sua, o la si vedrebbe tagliata.
+    let (top, bottom) = if y < CLOUD_SPLIT as usize { (CLOUDS.0, CLOUD_SPLIT) } else { (CLOUD_SPLIT, CLOUDS.1) };
+    let fade = ((fy - top as f32) * (bottom as f32 - fy) / 500.0).clamp(0.0, 1.0);
     let thick = (shape - 0.7).clamp(0.0, 1.0) * 2.2 * fade;
     let (clear, cloudy) = (shade(tone(fy), x, y), shade(tone(fy) - thick, x, y));
     if cloudy == clear { 0 } else { cloudy }

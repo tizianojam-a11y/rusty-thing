@@ -19,10 +19,15 @@ fn si_gioca_ci_si_ferma_e_si_perde() {
     let frames = || r.0.lock().unwrap().frames;
     // Il dito spazza il cielo e tiene premuto.
     let (start, before) = (Instant::now(), frames());
-    let mut shot = 0;
+    let (mut shot, mut banner) = (0, false);
     while start.elapsed() < Duration::from_secs(16) {
         let t = start.elapsed().as_secs_f32();
         r.finger(Some((512 + (420.0 * (t * 1.3).sin()) as i32, 120)), 16);
+        // Nel primo secondo c'è ancora la scritta dell'ondata.
+        if t > 0.8 && !banner {
+            banner = true;
+            r.save("para-wave");
+        }
         if t as usize / 4 > shot {
             shot += 1;
             r.save(&format!("para-play{shot}"));

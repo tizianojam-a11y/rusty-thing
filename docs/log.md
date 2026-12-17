@@ -16,7 +16,11 @@
 - Paratrooper più vivo: le nuvole sono due layer della PPU che scorrono (quello in alto più piano), sopra il cielo; ogni esplosione scuote la
   scena, il cannone distrutto di più. Attenzione: nella PPU il primo layer della lista sta **davanti**. Provato nel simulatore, **non ancora sul
   tablet**: il costo per quadro si legge nel registro a fine partita.
-- Prossimo: misurare Paratrooper sul tablet, la pagina Data e ora (idea da approvare), i caratteri una volta sola nel sistema.
+- Paratrooper: i punti presi salgono da dove si è colpito, «Ondata N» per due secondi all'inizio di ogni ondata, la schermata iniziale spiega
+  anche il joystick, e ogni nuvola sta intera nella sua striscia (prima quelle a cavallo si vedevano tagliate). Provato nel simulatore.
+- Paratrooper **non è finito**: manca il suono (non c'è ancora il driver audio), il joystick Bluetooth vero non è mai stato provato, il costo per
+  quadro sul tablet non è misurato, e il nome è quello del gioco del 1982: ne serve uno nostro.
+- Prossimo, col tablet: joystick vero, misura, driver audio. Senza: la pagina Data e ora (idea da approvare), i caratteri una volta sola nel sistema.
 
 ## 2026-12-17: Paratrooper, e la posta che dice dove si ferma
 - **Paratrooper** (`apps/src/paratrooper`): regole nostre a passi fissi, provate con partite intere giocate dal PC; disegni fatti all'avvio

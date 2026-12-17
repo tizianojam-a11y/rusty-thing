@@ -1,7 +1,7 @@
 //! Ciò che si vede: lo sfondo e gli sprite li fa la PPU, e sopra ci vanno le cose che girano o si leggono.
 
 use crate::{
-    art::{Art, CLOUDS, Cast, Piece},
+    art::{Art, CLOUD_SPLIT, CLOUDS, Cast, Piece},
     game::{BARREL, Fall, GROUND, Game, PIVOT, Phase, W, cos, sin},
 };
 use alloc::vec::Vec;
@@ -14,12 +14,15 @@ use rusty_ui::{
     theme::{Color, DARK, mix},
 };
 
+/// Passi in cui si vede il numero dell'ondata appena cominciata: due secondi.
+const BANNER_STEPS: u32 = 120;
+
 /// Quanti sprite ha la PPU.
 const SPRITES: usize = 512;
 /// Dove si tocca per fermarsi.
 pub const PAUSE: Rect = Rect { x: W as i32 - 88, y: 0, w: 88, h: 64 };
 /// Il tasto per tornare alla schermata iniziale del tablet: c'è quando il gioco è fermo.
-pub const EXIT: Rect = Rect { x: W as i32 / 2 - 100, y: 372, w: 200, h: 60 };
+pub const EXIT: Rect = Rect { x: W as i32 / 2 - 100, y: 362, w: 200, h: 52 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -32,7 +35,7 @@ pub enum Mode {
 /// Le parole, nelle due lingue.
 struct Words {
     start: &'static str,
-    how: [&'static str; 2],
+    how: [&'static str; 3],
     wave: &'static str,
     record: &'static str,
     paused: &'static str,
@@ -45,7 +48,7 @@ struct Words {
 
 const ITALIAN: Words = Words {
     start: "Tocca per cominciare",
-    how: ["Il dito punta il cannone e spara. Ogni colpo costa un punto.", "Quattro uomini a terra dallo stesso lato lo fanno saltare."],
+    how: ["Il dito punta il cannone e spara. Ogni colpo costa un punto.", "Quattro uomini a terra dallo stesso lato lo fanno saltare.", "Col joystick: levetta per girare, A per sparare, Menu per la pausa."],
     wave: "Ondata",
     record: "Record",
     paused: "In pausa",
@@ -57,7 +60,7 @@ const ITALIAN: Words = Words {
 };
 const ENGLISH: Words = Words {
     start: "Touch to start",
-    how: ["Your finger aims the gun and fires. Each shot costs a point.", "Four men on the ground on one side will blow it up."],
+    how: ["Your finger aims the gun and fires. Each shot costs a point.", "Four men on the ground on one side will blow it up.", "With a gamepad: stick to turn, A to fire, Menu to pause."],
     wave: "Wave",
     record: "Best",
     paused: "Paused",
@@ -131,6 +134,8 @@ impl Rod {
 pub struct Stage {
     cast: Cast,
     rods: Vec<Rod>,
+    /// Punti presi da poco: dove, e quanti.
+    gains: Vec<(i32, i32, u32)>,
 }
 
 impl Default for Stage {
@@ -141,7 +146,7 @@ impl Default for Stage {
 
 impl Stage {
     pub fn new() -> Self {
-        Self { cast: Cast(Vec::with_capacity(SPRITES)), rods: Vec::with_capacity(32) }
+        Self { cast: Cast(Vec::with_capacity(SPRITES)), rods: Vec::with_capacity(32), gains: Vec::with_capacity(16) }
     }
 
     /// Mette in scena la partita, tutta spostata di `shake` punti: la scossa di un'esplosione.
@@ -149,6 +154,8 @@ impl Stage {
         let (cast, rods) = (&mut self.cast, &mut self.rods);
         cast.0.clear();
         rods.clear();
+        self.gains.clear();
+        self.gains.extend(g.gains.iter().map(|p| (p.x as i32 + shake.0, p.y as i32 + shake.1, p.points)));
         let t = g.age as usize;
         let middle = |cast: &mut Cast, p: Piece, (x, y): (f32, f32), (w, h): (f32, f32), flip| cast.put(p, x - w / 2.0, y - h / 2.0, flip);
         // Davanti il fuoco, poi le bombe, gli uomini, il cannone, e gli aerei in fondo.
@@ -222,6 +229,9 @@ impl Stage {
 pub struct Frame<'a> {
     scene: Scene<'a>,
     rods: &'a [Rod],
+    gains: &'a [(i32, i32, u32)],
+    /// «Ondata 3», nei primi due secondi dell'ondata.
+    banner: Option<Line>,
     mode: Mode,
     words: &'static Words,
     score: Line,
@@ -240,7 +250,7 @@ impl<'a> Frame<'a> {
         // Il primo layer sta davanti: prima le nuvole, poi il cielo pieno.
         layers[2] = Some(back);
         // Due strisce di nuvole: quella in alto è più lontana, e va più piano.
-        let middle = (CLOUDS.0 + CLOUDS.1) / 2;
+        let middle = CLOUD_SPLIT;
         for (i, (rows, speed)) in [((CLOUDS.0, middle), 0.55), ((middle, CLOUDS.1), 1.0)].into_iter().enumerate() {
             let mut l = art.clouds((rows.0 + dy, rows.1 + dy), (drift * speed) as i32);
             (l.scroll_x, l.scroll_y) = (l.scroll_x - dx, l.scroll_y - dy);
@@ -249,6 +259,8 @@ impl<'a> Frame<'a> {
         Self {
             scene: Scene { palette: &art.palette, backdrop: 0, layers, sprites: &stage.cast.0, sprite_tiles: art.sprites() },
             rods: &stage.rods,
+            gains: &stage.gains,
+            banner: (mode == Mode::Play && g.wave_age < BANNER_STEPS).then(|| Line::new(format_args!("{} {}", words.wave, g.wave))),
             mode,
             words,
             score: Line::new(format_args!("{}", g.score)),
@@ -267,6 +279,13 @@ impl Picture for Frame<'_> {
         }
         let mut p = Painter::new(rows, width, y as i32, &DARK);
         let w = self.words;
+        for &(x, y, points) in self.gains {
+            let text = Line::new(format_args!("+{points}"));
+            p.label(&BODY, Rect::new(x - 40, y - 20, 80, 40), Align::Center, text.text().chars(), Color::Text, Color::Screen);
+        }
+        if let Some(b) = &self.banner {
+            p.label(&TITLE, Rect::new(0, 200, width as i32, 44), Align::Center, b.text().chars(), Color::Text, Color::Screen);
+        }
         if self.mode != Mode::Title {
             p.label(&TITLE, Rect::new(24, 0, 300, 64), Align::Left, self.score.text().chars(), Color::Text, Color::Screen);
             p.label(&SMALL, Rect::new(362, 0, 300, 64), Align::Center, self.wave.text().chars(), Color::Dim, Color::Screen);
@@ -284,10 +303,11 @@ impl Picture for Frame<'_> {
                 }
             }
             Mode::Title => {
-                line(&TITLE, 182, "Paratrooper", Color::Text);
-                line(&BODY, 232, w.start, Color::AccentPressed);
-                line(&SMALL, 286, w.how[0], Color::Dim);
-                line(&SMALL, 314, w.how[1], Color::Dim);
+                line(&TITLE, 152, "Paratrooper", Color::Text);
+                line(&BODY, 202, w.start, Color::AccentPressed);
+                line(&SMALL, 256, w.how[0], Color::Dim);
+                line(&SMALL, 284, w.how[1], Color::Dim);
+                line(&SMALL, 312, w.how[2], Color::Dim);
                 line(&SMALL, 552, self.record.text(), Color::Dim);
             }
             Mode::Pause => {
