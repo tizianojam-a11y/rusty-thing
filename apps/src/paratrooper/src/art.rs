@@ -141,19 +141,41 @@ fn backdrop(x: usize, y: usize, (far, near): (f32, f32)) -> u8 {
     if y < 330 && hash(x, y).is_multiple_of(2300) {
         return MOON.at((hash(y, x) % 100) as f32 / 100.0 - 0.1);
     }
-    let t = fy / 490.0;
-    let mut tone = t * (0.55 + 0.45 * t) * (SKY.1 - 1) as f32;
-    if (312..432).contains(&y) {
-        // Strisce di nuvole, uguali ogni 512 punti: metà dei tile.
-        let u = (x % 512) as f32 * core::f32::consts::TAU / 512.0;
-        let shape = sin(u + fy * 0.09) + sin(u * 2.0 - fy * 0.06 + 1.7) + 0.7 * sin(u + fy * 0.37 + 0.5);
-        let fade = ((fy - 312.0) * (432.0 - fy) / 3600.0).min(1.0);
-        tone -= (shape - 0.7).clamp(0.0, 1.0) * 2.2 * fade;
-    }
+    let mut tone = tone(fy);
     if moon < 60.0 * 60.0 {
         tone += 1.6 * (1.0 - moon / 3600.0);
     }
+    shade(tone, x, y)
+}
+
+/// Il cielo senza niente davanti, a quell'altezza.
+fn tone(fy: f32) -> f32 {
+    let t = fy / 490.0;
+    t * (0.55 + 0.45 * t) * (SKY.1 - 1) as f32
+}
+
+fn shade(tone: f32, x: usize, y: usize) -> u8 {
     SKY.0 + (tone + dither(x, y)).clamp(0.0, SKY.1 as f32 - 0.01) as u8
+}
+
+/// Dove stanno le nuvole: una striscia che si ripete ogni [`CLOUD_W`] punti, e scorre sopra il cielo.
+pub const CLOUDS: (i32, i32) = (312, 432);
+const CLOUD_W: usize = 512;
+/// Righe di tile della striscia: una in più, vuota, perché siano una potenza di due.
+const CLOUD_ROWS: usize = 16;
+
+/// Un punto della striscia: la tinta del cielo scurita dalla nuvola, o 0 dove si vede il cielo dietro.
+fn cloud(x: usize, y: usize) -> u8 {
+    let fy = y as f32;
+    if !(CLOUDS.0 as f32..CLOUDS.1 as f32).contains(&fy) {
+        return 0;
+    }
+    let u = x as f32 * core::f32::consts::TAU / CLOUD_W as f32;
+    let shape = sin(u + fy * 0.09) + sin(u * 2.0 - fy * 0.06 + 1.7) + 0.7 * sin(u + fy * 0.37 + 0.5);
+    let fade = ((fy - CLOUDS.0 as f32) * (CLOUDS.1 as f32 - fy) / 3600.0).min(1.0);
+    let thick = (shape - 0.7).clamp(0.0, 1.0) * 2.2 * fade;
+    let (clear, cloudy) = (shade(tone(fy), x, y), shade(tone(fy) - thick, x, y));
+    if cloudy == clear { 0 } else { cloudy }
 }
 
 /// Tile in palette, e gli stessi già in RGB565 per la strada veloce della PPU.
@@ -436,6 +458,8 @@ pub struct Art {
     pub palette: [Rgb565; 256],
     map: Vec<MapEntry>,
     back: Tiles,
+    cloud_map: Vec<MapEntry>,
+    clouds: Tiles,
     cast: Tiles,
     pub heli: [Piece; 2],
     pub jet: [Piece; 2],
@@ -461,6 +485,7 @@ impl Art {
     pub fn new() -> Self {
         let palette = palette();
         let (map, back) = background();
+        let (cloud_map, clouds) = tiled(CLOUD_W / TILE, CLOUD_ROWS, |x, y| cloud(x, y + CLOUDS.0 as usize));
         let mut t = Vec::with_capacity(220 * TILE_BYTES);
         let mut cut = |c: Canvas| c.cut(&mut t);
         let (heli, jet) = ([true, false].map(|w| cut(heli(w))), [true, false].map(|l| cut(jet(l))));
@@ -468,11 +493,19 @@ impl Art {
         let (chute, torn, bomb) = (cut(chute()), cut(torn()), cut(bomb()));
         let (puff, shard) = (core::array::from_fn(|i| cut(puff(i))), core::array::from_fn(|i| cut(shard(i))));
         let (bunker, ruin) = (cut(bunker(true)), cut(bunker(false)));
-        Self { back: Tiles::new(back, &palette), cast: Tiles::new(t, &palette), palette, map, heli, jet, hang, stand, run, chute, torn, bomb, puff, shard, bunker, ruin }
+        Self { back: Tiles::new(back, &palette), cloud_map, clouds: Tiles::new(clouds, &palette), cast: Tiles::new(t, &palette), palette, map, heli, jet, hang, stand, run, chute, torn, bomb, puff, shard, bunker, ruin }
     }
 
     pub fn layer(&self) -> Layer<'_> {
         Layer::new(self.back.set(), &self.map, COLS, ROWS)
+    }
+
+    /// Le nuvole fra le righe `rows`, spostate di `drift` punti verso destra. Due strisce a velocità diverse sembrano lontane
+    /// e vicine.
+    pub fn clouds(&self, rows: (i32, i32), drift: i32) -> Layer<'_> {
+        let mut l = Layer::new(self.clouds.set(), &self.cloud_map, CLOUD_W / TILE, CLOUD_ROWS);
+        (l.scroll_x, l.scroll_y, l.rows) = (-drift, -CLOUDS.0, rows);
+        l
     }
 
     pub fn sprites(&self) -> Tileset<'_> {
@@ -488,14 +521,16 @@ impl Art {
 /// Lo sfondo, un tile per volta: l'immagine intera non esiste mai.
 fn background() -> (Vec<MapEntry>, Vec<u8>) {
     let ridges = ridges();
-    let (mut map, mut tiles) = (Vec::with_capacity(COLS * ROWS), Vec::new());
+    tiled(COLS, ROWS, |x, y| backdrop(x, y, ridges[x]))
+}
+
+/// Un'immagine di `cols` × `rows` tile, tenendo una volta sola quelli uguali.
+fn tiled(cols: usize, rows: usize, at: impl Fn(usize, usize) -> u8) -> (Vec<MapEntry>, Vec<u8>) {
+    let (mut map, mut tiles) = (Vec::with_capacity(cols * rows), Vec::new());
     let mut known: BTreeMap<[u8; TILE_BYTES], u16> = BTreeMap::new();
-    for row in 0..ROWS {
-        for col in 0..COLS {
-            let tile: [u8; TILE_BYTES] = core::array::from_fn(|i| {
-                let x = col * TILE + i % TILE;
-                backdrop(x, row * TILE + i / TILE, ridges[x])
-            });
+    for row in 0..rows {
+        for col in 0..cols {
+            let tile: [u8; TILE_BYTES] = core::array::from_fn(|i| at(col * TILE + i % TILE, row * TILE + i / TILE));
             let n = *known.entry(tile).or_insert_with(|| {
                 tiles.extend_from_slice(&tile);
                 (tiles.len() / TILE_BYTES - 1) as u16

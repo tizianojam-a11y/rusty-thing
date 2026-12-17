@@ -1,7 +1,7 @@
 //! Ciò che si vede: lo sfondo e gli sprite li fa la PPU, e sopra ci vanno le cose che girano o si leggono.
 
 use crate::{
-    art::{Art, Cast, Piece},
+    art::{Art, CLOUDS, Cast, Piece},
     game::{BARREL, Fall, GROUND, Game, PIVOT, Phase, W, cos, sin},
 };
 use alloc::vec::Vec;
@@ -144,8 +144,8 @@ impl Stage {
         Self { cast: Cast(Vec::with_capacity(SPRITES)), rods: Vec::with_capacity(32) }
     }
 
-    /// Mette in scena la partita.
-    pub fn set(&mut self, art: &Art, g: &Game) {
+    /// Mette in scena la partita, tutta spostata di `shake` punti: la scossa di un'esplosione.
+    pub fn set(&mut self, art: &Art, g: &Game, shake: (i32, i32)) {
         let (cast, rods) = (&mut self.cast, &mut self.rods);
         cast.0.clear();
         rods.clear();
@@ -205,6 +205,16 @@ impl Stage {
                 rods.push(Rod { a: at(from, side), b: at(to, side), r, color });
             }
         }
+        if shake != (0, 0) {
+            let (dx, dy) = shake;
+            for p in &mut cast.0 {
+                (p.x, p.y) = (p.x + dx as i16, p.y + dy as i16);
+            }
+            for r in rods.iter_mut() {
+                let (fx, fy) = (dx as f32, dy as f32);
+                (r.a, r.b) = ((r.a.0 + fx, r.a.1 + fy), (r.b.0 + fx, r.b.1 + fy));
+            }
+        }
     }
 }
 
@@ -221,11 +231,21 @@ pub struct Frame<'a> {
 }
 
 impl<'a> Frame<'a> {
-    /// `best`: questa partita ha fatto il record.
-    pub fn new(art: &'a Art, stage: &'a Stage, g: &Game, mode: Mode, (record, best): (u32, bool), english: bool) -> Self {
+    /// `best`: questa partita ha fatto il record. `drift`: quanto si sono spostate le nuvole, in punti.
+    pub fn new(art: &'a Art, stage: &'a Stage, g: &Game, mode: Mode, (record, best): (u32, bool), english: bool, drift: f32, (dx, dy): (i32, i32)) -> Self {
         let words = if english { &ENGLISH } else { &ITALIAN };
         let mut layers = [None; MAX_LAYERS];
-        layers[0] = Some(art.layer());
+        let mut back = art.layer();
+        (back.scroll_x, back.scroll_y) = (-dx, -dy);
+        // Il primo layer sta davanti: prima le nuvole, poi il cielo pieno.
+        layers[2] = Some(back);
+        // Due strisce di nuvole: quella in alto è più lontana, e va più piano.
+        let middle = (CLOUDS.0 + CLOUDS.1) / 2;
+        for (i, (rows, speed)) in [((CLOUDS.0, middle), 0.55), ((middle, CLOUDS.1), 1.0)].into_iter().enumerate() {
+            let mut l = art.clouds((rows.0 + dy, rows.1 + dy), (drift * speed) as i32);
+            (l.scroll_x, l.scroll_y) = (l.scroll_x - dx, l.scroll_y - dy);
+            layers[i] = Some(l);
+        }
         Self {
             scene: Scene { palette: &art.palette, backdrop: 0, layers, sprites: &stage.cast.0, sprite_tiles: art.sprites() },
             rods: &stage.rods,

@@ -26,6 +26,10 @@ const LOOK_US: u64 = 50_000;
 const MOST_STEPS: u64 = 4;
 
 const MARK: [u8; 2] = *b"P1";
+/// Punti di nuvola per passo: le più vicine fanno 6 punti al secondo, coi passi da 60 al secondo.
+const CLOUD_SPEED: f32 = 0.1;
+/// Quanto resta della scossa dopo ogni passo: in mezzo secondo è quasi finita.
+const QUAKE_FADE: f32 = 0.9;
 
 fn best_so_far() -> u32 {
     let mut b = [0; 6];
@@ -71,6 +75,8 @@ pub fn main(mut app: App) {
     let mut game = Box::new(Game::new(seed));
     let (mut mode, mut since, mut record, mut best) = (Mode::Title, 0, best_so_far(), false);
     let (mut pressed, mut stale, mut meter, mut clock) = (true, true, Meter::default(), 0);
+    // Quanto si sono mosse le nuvole, in passi, e quanto trema ancora lo schermo, in punti.
+    let (mut drift, mut quake) = (0u64, 0.0f32);
     loop {
         let (touch, pad) = input();
         let finger = touch.primary();
@@ -112,6 +118,15 @@ pub fn main(mut app: App) {
             meter.late += steps.saturating_sub(1);
             for _ in 0..steps {
                 game.step(wish(finger, &pad));
+                drift += 1;
+                quake *= QUAKE_FADE;
+                for e in &game.events {
+                    quake = match e {
+                        Event::Blast => (quake + 3.0).min(7.0),
+                        Event::Over => 14.0,
+                        _ => quake,
+                    };
+                }
                 if game.events.contains(&Event::Over) {
                     (mode, since) = (Mode::Over, t);
                     best = game.score > record;
@@ -124,16 +139,23 @@ pub fn main(mut app: App) {
                 }
             }
         }
+        let shake = if quake < 0.5 || mode == Mode::Pause {
+            (0, 0)
+        } else {
+            // Ogni passo un verso diverso, ma sempre lo stesso per lo stesso passo: niente numeri a caso nel disegno.
+            let k = drift as f32;
+            ((game::sin(k * 2.1) * quake) as i32, (game::sin(k * 1.3 + 1.0) * quake * 0.6) as i32)
+        };
         if !alive && mode == was && !stale {
             wait_until(now() + LOOK_US);
             continue;
         }
         // L'ultimo quadro di una scena che si ferma va rifatto senza fuochi.
         stale = alive;
-        stage.set(&art, &game);
+        stage.set(&art, &game, shake);
         let begun = now();
         let (_, h) = app.screen.size();
-        app.screen.draw(&Frame::new(&art, &stage, &game, mode, (record, best), app.english), 0..h / BAND);
+        app.screen.draw(&Frame::new(&art, &stage, &game, mode, (record, best), app.english, drift as f32 * CLOUD_SPEED, shake), 0..h / BAND);
         let took = now() - begun;
         if mode == Mode::Play && game.phase != Phase::Over {
             (meter.frames, meter.sum, meter.worst) = (meter.frames + 1, meter.sum + took, meter.worst.max(took));

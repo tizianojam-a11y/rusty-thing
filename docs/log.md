@@ -13,7 +13,10 @@
   di Gmail scende da solo 44 KB, tutto il collegamento circa 70 (`tools/stacks.py` sul programma con i nomi): la pila della posta passa da 48 a 80 KB.
   **Provato sul tablet**: collegamento cifrato con Gmail in 233 ms, accesso riuscito, account salvato.
 - Paratrooper: il tasto **Esci** (e B sul gamepad) in pausa, all'inizio e a fine partita. Prima si poteva solo mettere in pausa.
-- Prossimo: Paratrooper più bello e misurato sul tablet, la pagina Data e ora (idea da approvare), i caratteri una volta sola nel sistema.
+- Paratrooper più vivo: le nuvole sono due layer della PPU che scorrono (quello in alto più piano), sopra il cielo; ogni esplosione scuote la
+  scena, il cannone distrutto di più. Attenzione: nella PPU il primo layer della lista sta **davanti**. Provato nel simulatore, **non ancora sul
+  tablet**: il costo per quadro si legge nel registro a fine partita.
+- Prossimo: misurare Paratrooper sul tablet, la pagina Data e ora (idea da approvare), i caratteri una volta sola nel sistema.
 
 ## 2026-12-17: Paratrooper, e la posta che dice dove si ferma
 - **Paratrooper** (`apps/src/paratrooper`): regole nostre a passi fissi, provate con partite intere giocate dal PC; disegni fatti all'avvio
