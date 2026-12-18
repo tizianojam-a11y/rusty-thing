@@ -1,5 +1,4 @@
-//! Rusty-troopers: un cannone contro elicotteri e paracadutisti, con regole, disegni, colori e nome nostri. La cartella e
-//! l'id restano `paratrooper`: cambiandoli si perderebbe il record salvato.
+//! Rusty-troopers: un cannone contro elicotteri e paracadutisti, con regole, disegni, colori e nome nostri.
 //!
 //! [`game`] sono le regole, [`art`] i disegni, [`view`] il quadro; qui si leggono dito e gamepad e si tiene il tempo. Il gioco
 //! avanza a passi fissi, quindi va alla stessa velocità anche se un quadro salta. Fuori dalla partita lo schermo sta fermo.

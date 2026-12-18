@@ -1,4 +1,4 @@
-//! Una partita intera di Paratrooper, col dito: si comincia, si spara, ci si ferma, si perde.
+//! Una partita intera di Rusty-troopers, col dito: si comincia, si spara, ci si ferma, si perde.
 
 mod robot;
 
@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 fn main(app: App) {
     ready();
-    paratrooper::main(app);
+    troopers::main(app);
 }
 
 #[test]

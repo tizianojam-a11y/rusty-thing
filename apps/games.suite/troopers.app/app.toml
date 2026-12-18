@@ -1,6 +1,6 @@
-id = rusty.games.paratrooper
+id = rusty.games.troopers
 name = Rusty-troopers
 version = 0.1.0
-main = bin/paratrooper
+main = bin/troopers
 # La PPU tiene 13 KB di conti sulla pila.
 stack = 24

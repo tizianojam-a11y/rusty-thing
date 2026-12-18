@@ -6,6 +6,12 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-18: i giochi con nomi nostri anche dentro
+- Le cartelle, i crate e gli id dei due giochi portavano ancora i nomi di giochi che esistono: ora sono `apps/src/rusty-cat`
+  (`rusty.games.cat`) e `apps/src/troopers` (`rusty.games.troopers`), con `games.suite/rusty-cat.app` e `troopers.app` e le prove
+  `sim/tests/rusty_cat.rs`, `rusty_cat_memoria.rs`, `troopers.rs`. I nomi sullo schermo non cambiano.
+- Con l'id nuovo i record salvati prima non si leggono più: si riparte da zero, per scelta.
+
 ## 2026-12-17 (notte): memoria delle app, Foto e Video, tocchi, Rustis
 - **PDF ed Excel cadevano per la memoria** ([ADR 0025](adr/0025-i-programmi-grandi-sulla-microsd.md)): i programmi dell'ufficio ora si
   copiano all'avvio in `rusty-thing/programmi` e la loro PSRAM va alle app, circa 8 MB in più. Si aprono dalla microSD controllando
@@ -29,11 +35,11 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
   sinistra, a destra lo specchio; in più si trascina il pezzo col dito, si tocca per girare, si scorre giù per farlo cadere e su per
   metterlo da parte. Sfondo pre-calcolato, blocchi lucidi, scintille, scie e scritte con alone. Si ridisegnano solo le fasce che cambiano
   (`rusty_fx::Dirty`): in pausa lo schermo non costa niente.
-- **Rusty-Cat** (`apps/src/alleycat`): un gatto rosso corre sotto la pioggia per i vicoli. Sette piani di parallasse sulla PPU (cielo,
+- **Rusty-Cat** (`apps/src/rusty-cat`): un gatto rosso corre sotto la pioggia per i vicoli. Sette piani di parallasse sulla PPU (cielo,
   città lontana, palazzi, facciate, marciapiede, strada con scorrimento riga per riga sul percorso vettoriale, sagome davanti al gatto),
   coni di luce dei lampioni, pioggia, scintille. Sul titolo il gatto corre da solo.
 - Nuovo `crates/rusty-fx`: fusioni RGB565, scritte come maschere con alone, scintille, fasce sporche nei tre framebuffer.
-- Provati nel simulatore (`sim/tests/rustis.rs`, `sim/tests/alleycat.rs`, immagini in `target/sim`) e installati sul tablet.
+- Provati nel simulatore (`sim/tests/rustis.rs`, `sim/tests/rusty_cat.rs`, immagini in `target/sim`) e installati sul tablet.
   **Da provare a mano**: tasti e gesti col dito, costo per quadro (lo scrive il registro a fine partita), joystick.
 
 ## 2026-12-17 (pomeriggio): luce dei menu, Outlook
@@ -61,7 +67,7 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Posta, seconda causa**: corretta la prima, cadeva a metà del collegamento ("scrittura vietata" sotto la pila). Il controllo di una firma
   RSA di Gmail scende da solo 44 KB, tutto il collegamento circa 70 (`tools/stacks.py` sul programma con i nomi): la pila della posta
   passa da 48 a 80 KB. **Provato sul tablet**: collegamento cifrato con Gmail in 233 ms, accesso riuscito, account salvato.
-- **Rusty-troopers** (cartella e id restano `paratrooper`, così il record non si perde): il tasto **Esci** (e B sul gamepad) in pausa,
+- **Rusty-troopers** (allora cartella e id restavano quelli vecchi, per non perdere il record): il tasto **Esci** (e B sul gamepad) in pausa,
   all'inizio e a fine partita. Le nuvole sono due layer della PPU che scorrono (quello in alto più piano), sopra il cielo; ogni esplosione
   scuote la scena, il cannone distrutto di più. Attenzione: nella PPU il primo layer della lista sta **davanti**. I punti presi salgono da
   dove si è colpito, «Ondata N» per due secondi all'inizio di ogni ondata, la schermata iniziale spiega anche il joystick, e ogni nuvola
@@ -88,9 +94,9 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
   più bassa, e quando torna come chiesta.
 
 ## 2026-12-17: Rusty-troopers, e la posta che dice dove si ferma
-- **Rusty-troopers** (`apps/src/paratrooper`): regole nostre a passi fissi, provate con partite intere giocate dal PC; disegni fatti
+- **Rusty-troopers** (`apps/src/troopers`): regole nostre a passi fissi, provate con partite intere giocate dal PC; disegni fatti
   all'avvio (sfondo in 926 tile diversi su 9600, niente immagini da caricare); dito e gamepad; pausa; il record resta. Fuori dalla partita
-  lo schermo è fermo. Provato nel simulatore (`sim/tests/paratrooper.rs`) e compilato nel sistema.
+  lo schermo è fermo. Provato nel simulatore (`sim/tests/troopers.rs`) e compilato nel sistema.
 - **Officina** (`tools/build-server`, [ADR 0024](adr/0024-l-officina-delle-app.md)): da un sorgente a una cartella `.app` pronta, con
   prova sul PC e immagini dello schermo. Provata con un'app buona e cinque sbagliate.
 - **Posta**: «Il collegamento si è interrotto» ora dice a quale comando e perché. Dal PC lo stesso codice parla con Gmail fino alla porta

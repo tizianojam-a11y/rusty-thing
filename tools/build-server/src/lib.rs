@@ -261,7 +261,7 @@ impl Workshop {
     /// Mette nel progetto ciò che Claude può leggere, e restituisce la cartella.
     fn furnish(&self, id: &str) -> Result<PathBuf, Error> {
         let sdk = self.project(id).join("sdk");
-        for (from, to) in [("crates/rusty-sdk/src", "rusty-sdk"), ("crates/rusty-ui/src", "rusty-ui"), ("crates/rusty-ppu/src", "rusty-ppu"), ("apps/src/paratrooper/src", "esempio-gioco")] {
+        for (from, to) in [("crates/rusty-sdk/src", "rusty-sdk"), ("crates/rusty-ui/src", "rusty-ui"), ("crates/rusty-ppu/src", "rusty-ppu"), ("apps/src/troopers/src", "esempio-gioco")] {
             fs::create_dir_all(sdk.join(to))?;
             for e in fs::read_dir(self.repo.join(from))? {
                 let e = e?;

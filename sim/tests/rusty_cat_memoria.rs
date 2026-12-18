@@ -24,7 +24,7 @@ static A: Counting = Counting;
 
 #[test]
 fn la_memoria_sta_nella_scheda() {
-    use alleycat::{art::Art, game::Game, view::{Fx, ITALIAN, Stage, Texts}};
+    use rusty_cat::{art::Art, game::Game, view::{Fx, ITALIAN, Stage, Texts}};
     let base = NOW.load(Relaxed);
     TOP.store(base, Relaxed);
     let mut writer = rusty_fx::Writer::new();
@@ -43,7 +43,7 @@ fn la_memoria_sta_nella_scheda() {
     }
     let top = (TOP.load(Relaxed) - base) / 1024;
     println!("picco: {top} KB");
-    let card = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/games.suite/alleycat.app/app.toml")).unwrap();
+    let card = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../apps/games.suite/rusty-cat.app/app.toml")).unwrap();
     let asked: usize = card.lines().find_map(|l| l.strip_prefix("memory = ")).expect("la scheda dice quanta memoria").trim().parse().unwrap();
     assert!(top * 3 / 2 <= asked, "servono {top} KB, la scheda ne chiede {asked}: ci vuole metà di margine, per i pezzi in cui la memoria si divide");
 }

@@ -112,9 +112,9 @@ I passi si scrivono quando la tappa si avvicina, sui numeri di quel momento.
   - ✅ camera ([ADR 0012](adr/0012-la-camera-senza-cpu.md)); ✅ JPEG del chip ([ADR 0019](adr/0019-le-foto-le-scioglie-il-chip.md));
     ✅ **Foto e Video**: scatti in JPEG, video MJPEG in AVI sulla microSD, galleria e lettore ([ADR 0026](adr/0026-foto-e-video-sulla-microsd.md)).
     Foto da 380 KB compressa in 23 ms sul tablet.
-  - 🔶 **Rusty-troopers** (`apps/src/paratrooper`): regole, disegni, dito e gamepad, record; provato nel simulatore e installato.
+  - 🔶 **Rusty-troopers** (`apps/src/troopers`): regole, disegni, dito e gamepad, record; provato nel simulatore e installato.
     Mancano suono, joystick vero e costo per quadro sul tablet.
-  - 🔶 **Rustis** (`apps/src/rustis`) e **Rusty-Cat** (`apps/src/alleycat`, sette piani di parallasse sulla PPU): provati nel
+  - 🔶 **Rustis** (`apps/src/rustis`) e **Rusty-Cat** (`apps/src/rusty-cat`, sette piani di parallasse sulla PPU): provati nel
     simulatore e installati sul tablet. Da provare a mano tasti, gesti e costo per quadro.
   - ⬜ video 480p; H.264; **webcam USB**, un'app che fa vedere la camera al PC (usa il driver USB di B5 e il JPEG del chip; parte solo
     se la si apre, e si vede che è accesa). Moduli: `apps/*`, `rusty-media`.

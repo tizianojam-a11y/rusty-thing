@@ -116,8 +116,8 @@ static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::ne
 static PROGRAMS: &[(&str, Program)] = &[
     ("rusty.sandbox.projects", program!("projects")),
     ("rusty.sandbox.try", program!("scenes")),
-    ("rusty.games.paratrooper", program!("paratrooper")),
-    ("rusty.games.alleycat", program!("alleycat")),
+    ("rusty.games.troopers", program!("troopers")),
+    ("rusty.games.cat", program!("rusty-cat")),
     ("rusty.games.rustis", program!("rustis")),
     ("rusty.sd.files", program!("files")),
     ("rusty.foto.photo", program!("foto")),

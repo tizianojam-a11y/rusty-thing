@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 fn main(app: App) {
     ready();
-    alleycat::main(app);
+    rusty_cat::main(app);
 }
 
 fn poke(r: &Robot, x: i32, y: i32, ms: u64) {
@@ -47,7 +47,7 @@ fn il_gatto_corre_salta_e_si_stanca() {
 /// Scene messe a mano, sempre uguali: il salto, il cane che arriva, quello schiacciato che scappa e sbatte, la capriola, il
 /// colpo. E un foglio con tutti i disegni dei personaggi, ingranditi, per guardarli bene.
 mod scene {
-    use alleycat::{
+    use rusty_cat::{
         art::Art,
         game::{CAT_X, Event, GROUND, Game, Kind, Thing},
         view::{Frame, Fx, ITALIAN, Mode, Stage, Texts, Who},

@@ -25,9 +25,9 @@ pdf = { path = "../apps/src/pdf" }
 word = { path = "../apps/src/word" }
 xcel = { path = "../apps/src/xcel" }
 prez = { path = "../apps/src/prez" }
-paratrooper = { path = "../apps/src/paratrooper" }
+troopers = { path = "../apps/src/troopers" }
 rustis = { path = "../apps/src/rustis" }
-alleycat = { path = "../apps/src/alleycat" }
+rusty-cat = { path = "../apps/src/rusty-cat" }
 rusty-fx = { path = "../crates/rusty-fx" }
 projects = { path = "../apps/src/projects" }
 # L'officina vera, con un finto Claude: `tests/projects.rs`.

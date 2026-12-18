@@ -62,16 +62,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "alleycat"
-version = "0.1.0"
-dependencies = [
- "libm",
- "rusty-fx",
- "rusty-ppu",
- "rusty-sdk",
-]
-
-[[package]]
 name = "allocator-api2"
 version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1025,17 +1015,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "paratrooper"
-version = "0.1.0"
-dependencies = [
- "libm",
- "rusty-fx",
- "rusty-ppu",
- "rusty-sdk",
- "rusty-ui",
-]
-
-[[package]]
 name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1450,6 +1429,16 @@ dependencies = [
 [[package]]
 name = "rusty-camera"
 version = "0.0.1"
+
+[[package]]
+name = "rusty-cat"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-fx",
+ "rusty-ppu",
+ "rusty-sdk",
+]
 
 [[package]]
 name = "rusty-compose"
@@ -1919,6 +1908,17 @@ dependencies = [
  "rusty-word",
  "word",
  "xcel",
+]
+
+[[package]]
+name = "troopers"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-fx",
+ "rusty-ppu",
+ "rusty-sdk",
+ "rusty-ui",
 ]
 
 [[package]]

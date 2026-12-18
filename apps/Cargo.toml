@@ -7,7 +7,7 @@
 # simulatore la usa sul PC. Il sistema le mette nel firmware da solo, vedi `fw/system/build.rs`.
 [workspace]
 resolver = "2"
-members = ["src/files", "src/mail", "src/pdf", "src/word", "src/xcel", "src/prez", "src/paratrooper", "src/rustis", "src/alleycat", "src/carico", "src/foto", "src/projects", "src/scenes", "src/trials"]
+members = ["src/files", "src/mail", "src/pdf", "src/word", "src/xcel", "src/prez", "src/troopers", "src/rustis", "src/rusty-cat", "src/carico", "src/foto", "src/projects", "src/scenes", "src/trials"]
 
 [profile.release]
 opt-level = 3

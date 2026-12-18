@@ -56,7 +56,7 @@ pub static SYSTEM: [Item; 8] = {
         suite!("sandbox.suite", ["projects.app", "try.app", "publish.app"]),
         suite!("house.suite", ["lights.app", "climate.app", "sensors.app"]),
         suite!("youtube.suite", ["search.app", "watch.app"]),
-        suite!("games.suite", ["paratrooper.app", "alleycat.app", "rustis.app"]),
+        suite!("games.suite", ["troopers.app", "rusty-cat.app", "rustis.app"]),
         suite!("sd.suite", ["files.app"]),
         suite!("foto.suite", ["foto.app", "video.app"]),
         suite!("office.suite", ["mail.app", "pdf.app", "word.app", "xcel.app", "prez.app"]),
@@ -977,7 +977,7 @@ mod tests {
             let Shown::Suite(suite, m) = world else { panic!() };
             assert_eq!(home.apps.iter().flatten().count(), suite.apps.len(), "{}", suite.folder);
             // Una suite accesa ha almeno un'app che si apre.
-            let opens = home.apps.iter().flatten().any(|a| a.ready(&["rusty.sd.files", "rusty.games.paratrooper", "rusty.sandbox.projects", "rusty.office.mail", "rusty.office.pdf", "rusty.office.word", "rusty.office.xcel", "rusty.office.prez", "rusty.foto.photo", "rusty.foto.video"]));
+            let opens = home.apps.iter().flatten().any(|a| a.ready(&["rusty.sd.files", "rusty.games.troopers", "rusty.sandbox.projects", "rusty.office.mail", "rusty.office.pdf", "rusty.office.word", "rusty.office.xcel", "rusty.office.prez", "rusty.foto.photo", "rusty.foto.video"]));
             assert_eq!(opens, world.ready(&[]), "{}", suite.folder);
             for lang in Lang::ALL {
                 assert!(TITLE.width(world.name(lang).chars()) <= WORLD_AT.w);

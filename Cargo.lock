@@ -73,16 +73,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "alleycat"
-version = "0.1.0"
-dependencies = [
- "libm",
- "rusty-fx",
- "rusty-ppu",
- "rusty-sdk",
-]
-
-[[package]]
 name = "allocator-api2"
 version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1523,17 +1513,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "paratrooper"
-version = "0.1.0"
-dependencies = [
- "libm",
- "rusty-fx",
- "rusty-ppu",
- "rusty-sdk",
- "rusty-ui",
-]
-
-[[package]]
 name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2045,6 +2024,16 @@ name = "rusty-camera"
 version = "0.0.1"
 
 [[package]]
+name = "rusty-cat"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-fx",
+ "rusty-ppu",
+ "rusty-sdk",
+]
+
+[[package]]
 name = "rusty-catalog"
 version = "0.0.1"
 dependencies = [
@@ -2224,13 +2213,11 @@ dependencies = [
 name = "rusty-sim"
 version = "0.0.1"
 dependencies = [
- "alleycat",
  "files",
  "foto",
  "jpeg-encoder",
  "mail",
  "minifb",
- "paratrooper",
  "pdf",
  "png 0.17.16",
  "prez",
@@ -2241,6 +2228,7 @@ dependencies = [
  "rustls-rustcrypto",
  "rusty-build",
  "rusty-calc",
+ "rusty-cat",
  "rusty-demo",
  "rusty-fs",
  "rusty-fx",
@@ -2256,6 +2244,7 @@ dependencies = [
  "rusty-ui",
  "rusty-word",
  "rusty-zip",
+ "troopers",
  "word",
  "xcel",
 ]
@@ -2639,6 +2628,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
 dependencies = [
  "pin-project-lite",
+]
+
+[[package]]
+name = "troopers"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-fx",
+ "rusty-ppu",
+ "rusty-sdk",
+ "rusty-ui",
 ]
 
 [[package]]
