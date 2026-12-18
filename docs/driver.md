@@ -103,10 +103,12 @@ Prova: un progetto vuoto, fuori dal repository, decodifica una foto seguendo sol
 
 **Fase 2. `rusty-ppu`**
 
-- [ ] Documentazione ed esempi in inglese, con una scena che gira sul PC e sulla scheda
-- [ ] Versione senza SIMD per chi non ha un P4
+- [x] Documentazione ed esempi in inglese, con una scena che gira sul PC e sulla scheda
+- [x] Versione senza SIMD per chi non ha un P4 (c'era già: senza la feature `esp32p4` il codice è Rust normale; provata su riscv32imac e thumbv7em)
 
 Prova: la scena con 200 sprite resta a 5 ms per quadro.
+
+*2026-12-18: passata.* App Prova nel sistema caricato dalla microSD in RAM, Wi-Fi spento e luce bassa: parallasse 4,95 ms di media in 15 giri da 600 quadri (peggiore 5,06 ms), Mode 7 5,50-5,55 ms in 14 giri, sempre 60 quadri al secondo ([bench](bench/bench.md)). Giri sotto i 20 per scena, e una sola microSD: lo scarto fra i giri è di 5 µs.
 
 **Fase 3. Camera: `esp32p4-isp` e `ov02c10`**
 
@@ -230,11 +232,11 @@ Questo piano sta in `docs/driver.md`, così ogni sessione futura lo trova. Prima
 | I difetti sono stati confrontati leggendo il codice, non provati sul `main` di oggi | La segnalazione lo dice apertamente |
 | Tenere aggiornati più crate porta via tempo al sistema | Pubblicarne pochi; ciò che entra in esp-hal lo mantiene anche la comunità |
 
-Decisioni da prendere:
+Decisioni da prendere (le tre di partenza prese il 2026-12-18: lo sviluppatore ha lasciato la scelta alla sessione di sviluppo, che ha adottato le proposte):
 
-- [ ] I crate stanno nel repository di Rusty-thing o in uno separato? Proposta: nello stesso, in una cartella `drivers/`, finché sono pochi.
-- [ ] Si tiene il prefisso `rusty-`? Proposta: no per i componenti, perché chi cerca `jd9165` o `ov02c10` li trovi.
-- [ ] Chi risponde alle revisioni su GitHub, e con quale frequenza?
+- [x] I crate stanno nel repository di Rusty-thing o in uno separato? **Deciso il 2026-12-18:** nello stesso, in una cartella `drivers/`, finché sono pochi; `rusty-ppu` resta in `crates/`.
+- [x] Si tiene il prefisso `rusty-`? **Deciso il 2026-12-18:** no per i componenti (`jd9165`, `ov02c10`, `esp32p4-*`); sì per `rusty-ppu`, che è un motore nostro.
+- [x] Chi risponde alle revisioni su GitHub, e con quale frequenza? **Deciso il 2026-12-18:** risponde lo sviluppatore, una volta a settimana; le risposte e le correzioni le prepara la sessione di sviluppo, lui le rilegge e le invia.
 - [x] Fase 1 dopo la proposta #7010: **deciso il 2026-12-18**: prima la fase 2 (`rusty-ppu`); per il JPEG un commento dello sviluppatore sulla #7010 che offre la decodifica a fasce come aggiunta dopo l'unione. Motivo: la decodifica intera la porta già esp-hal, la nostra differenza sono le fasce.
   Commento inviato dallo sviluppatore il 2026-12-18 ([link](https://github.com/esp-rs/esp-hal/pull/7010#issuecomment-7835174862)): si aspetta la risposta.
 

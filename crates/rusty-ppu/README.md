@@ -157,6 +157,15 @@ copies included, averaged over several frames.
 
 The scalar column was measured on the same day, before the PIE loops were added.
 
+Re-checked on 2026-12-18 with this exact source, on the same board: the system was loaded into RAM
+from microSD (no flash writes), with Wi-Fi off and low backlight. The scene app composes 600 frames
+per run, through the system's band compositor on both cores:
+
+| Scene | Runs | Mean per run | Worst frame | Frame pace |
+| --- | --- | --- | --- | --- |
+| Parallax: 3 layers + 200 sprites | 15 | 4.95 ms (4,951-4,956 µs) | 5.06 ms | 60 fps |
+| Mode 7 floor + sprites | 14 | 5.50-5.55 ms | 5.74 ms | 60 fps |
+
 The Mode 7 floor costs about 6.2 cycles per pixel on one core, background included, the same
 from a still view to the horizon. On the board, 1000 random scenes rendered with the PIE loops
 were identical to the scalar reference.
