@@ -6,7 +6,7 @@ Scheda: **Guition JC1060P470C** (ESP32-P4 + ESP32-C6, schermo 1024×600 MIPI-DSI
 
 > 🇬🇧 [English README](README.md)
 
-![Rusty-Cat su Rusty-thing](docs/img/rusty-cat.png)
+![La schermata iniziale di Rusty-thing: i mondi a sinistra, le app a destra](docs/img/home.png)
 
 ## Che cosa c'è dentro
 

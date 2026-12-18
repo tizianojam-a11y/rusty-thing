@@ -6,7 +6,7 @@ Target board: **Guition JC1060P470C** (ESP32-P4 + ESP32-C6, 1024×600 MIPI-DSI d
 
 > 🇮🇹 Il progetto nasce in italiano: codice, commenti e documentazione tecnica sono in italiano. Leggi il [README in italiano](README.it.md).
 
-![Rusty-Cat running on Rusty-thing](docs/img/rusty-cat.png)
+![Rusty-thing home screen: worlds on the left orbit, apps on the right](docs/img/home.png)
 
 ## Why it is interesting
 
@@ -47,7 +47,7 @@ The home screen is a "two orbits" launcher: worlds on the left thumb, apps on th
 
 | | |
 | --- | --- |
-| ![Home screen](docs/img/home.png) | ![Rustis](docs/img/rustis.png) |
+| ![Rusty-Cat](docs/img/rusty-cat.png) | ![Rustis](docs/img/rustis.png) |
 | ![Photo gallery](docs/img/foto-gallery.png) | ![Video player](docs/img/video-player.png) |
 | ![Rusty-troopers](docs/img/troopers.png) | ![Rusty-Cat crash](docs/img/rusty-cat-crash.png) |
 | ![Rusty-Xc3l spreadsheet](docs/img/xcel.png) | ![Rusty-W0rd document](docs/img/word.png) |
