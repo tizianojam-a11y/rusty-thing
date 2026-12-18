@@ -70,7 +70,7 @@ impl<'a> PlaneTiles<'a> {
                 let tile = e.tile() % n;
                 opaque &= direct.info[tile].opaque == 0xFF;
                 let flip = if e.flip_x() { TILE - 1 } else { 0 } | if e.flip_y() { TILE_BYTES - TILE } else { 0 };
-                *d = (tile * TILE_BYTES | flip) as u32;
+                *d = ((tile * TILE_BYTES) | flip) as u32;
             }
         }
         Some(Self { map, texels, info: PlaneInfo { log2_w: w.trailing_zeros(), h: layer.map_h, has_prio, opaque } })
@@ -93,7 +93,7 @@ impl<'a> PlaneTiles<'a> {
 
 /// `Some` if `row` suits the fast path.
 pub(crate) fn usable<'a>(aff: &Affine<'a>, row: &[u16]) -> Option<PlaneTiles<'a>> {
-    aff.plane.filter(|_| aff.wrap && row.len() % TILE == 0 && row.len() <= crate::MAX_ROW && row.as_ptr() as usize % 16 == 0)
+    aff.plane.filter(|_| aff.wrap && row.len().is_multiple_of(TILE) && row.len() <= crate::MAX_ROW && (row.as_ptr() as usize).is_multiple_of(16))
 }
 
 /// Draws one row, except the tiles with priority.
@@ -111,7 +111,7 @@ pub(crate) fn draw(p: &PlaneTiles, line: &AffineLine, row: &mut [u16]) {
         let (mut u, mut v) = (line.u0, line.v0);
         for d in row {
             let (tx, ty) = ((u >> SHIFT) as usize & ((1 << p.info.log2_w) - 1), (v >> SHIFT) as usize & (p.info.h - 1));
-            let inside = ((v >> FP_SHIFT) as usize & (TILE - 1)) * TILE | ((u >> FP_SHIFT) as usize & (TILE - 1));
+            let inside = (((v >> FP_SHIFT) as usize & (TILE - 1)) * TILE) | ((u >> FP_SHIFT) as usize & (TILE - 1));
             let c = p.texels[p.map[ty << p.info.log2_w | tx] as usize ^ inside] as u16;
             if c != KEY {
                 *d = c;

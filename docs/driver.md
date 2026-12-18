@@ -1,0 +1,245 @@
+# Driver Rust per ESP32-P4: piano per staccarli da Rusty-thing
+
+Data: 2026-12-18. Autore: [@tizianojam-a11y](https://github.com/tizianojam-a11y). Stato: **in corso**.
+
+## In breve
+
+Si pubblicano per primi i driver che nessun altro ha ancora, come pacchetti che funzionano da soli, senza Rusty-thing. Chi cerca come usare il decodificatore JPEG del P4 in Rust deve trovare un crate pronto, non un sistema operativo da smontare.
+
+1. Decodifica JPEG con il chip.
+2. Motore grafico vettoriale.
+3. Camera a colori con l’ISP.
+4. PPA che lavora mentre la CPU dorme.
+5. I difetti di esp-hal: una segnalazione sola, senza proposte di codice.
+6. Annuncio, quando il primo crate è online.
+
+## Punto di partenza
+
+I driver stanno quasi tutti in `fw/bsp` (3.124 righe) e poggiano su esp-hal 1.3.0. Sono legati alla scheda Guition e ad altri crate di Rusty-thing, come `rusty-hal`, `rusty-abi` e `rusty-camera`: per riusarli oggi bisogna prendere tutto il sistema.
+
+Confronto con il ramo `main` di esp-hal, letto al commit `c292eb9` del 17 dicembre 2026:
+
+| Parte | In Rusty-thing | Fuori, oggi | Primi? |
+| --- | --- | --- | --- |
+| JPEG, decodifica con il chip | `jpeg.rs`, 12 MP in 107 ms | esp-hal comprime soltanto; la decodifica è [tra le cose mancanti](https://github.com/esp-rs/esp-hal/issues/7135) | Sì, nessun altro trovato |
+| Motore a livelli e sprite con SIMD | `rusty-ppu`, 200 sprite in 5 ms | Esistono [funzioni SIMD per il P4](https://github.com/Remade-With-Rust/rusty_esp_dsp), non un motore così | Sì, nessun altro trovato |
+| Camera con ISP a colori | `camera/`, RAW10, 30 quadri/s | [Proposta in bozza](https://github.com/esp-rs/esp-hal/pull/6739) per esp-hal e altri progetti, solo immagine grezza RAW8 o altri chip | Sì per l’ISP e l’OV02C10, no per la cattura |
+| PPA e copia 2D-DMA senza attesa | `pixels.rs`, la CPU dorme | La PPA c’è in esp-hal, ma tiene occupata la CPU | Sì per la versione async |
+| Wi-Fi e BLE via ESP32-C6 | `rusty-hosted` e `fw/net` | Il crate [esp-hosted](https://docs.rs/crate/esp-hosted/latest) ha i messaggi; [esp32-os](https://github.com/isthaison/esp32-os) ha Wi-Fi e BLE completi, ma dentro il suo sistema | No; utile come crate |
+| Display MIPI-DSI | `panel.rs`, `jd9165.rs` | Il driver DSI è già in esp-hal | Solo l’avvio del pannello JD9165 |
+| Touch GT911, codec ES8311 | `gt911.rs` | Esistono già i crate [gt911](https://crates.io/crates/gt911) ed [es8311](https://crates.io/crates/es8311) | No |
+
+«Nessun altro trovato» vale per le ricerche del 18 dicembre 2026 su crates.io, GitHub e web: si ripetono il giorno della pubblicazione, prima di scrivere «primo» in un README.
+
+[esp32-os](https://github.com/isthaison/esp32-os) è un altro sistema operativo in Rust per il P4, aggiornato ogni giorno. Non ha la decodifica JPEG del chip né il motore vettoriale. Non ha una licenza, quindi il suo codice non si può riusare.
+
+## Che cosa va dove
+
+Ogni driver diventa un crate che si aggiunge a qualunque progetto esp-hal. Se più avanti esp-hal vorrà prenderne uno, il codice sarà già pronto e provato.
+
+| Crate, nome provvisorio | Contenuto | Lavoro per staccarlo |
+| --- | --- | --- |
+| `esp32p4-jpeg` | Decodifica JPEG, anche a fasce per le foto grandi | Medio: oggi usa `rusty-abi`, `pixels.rs` e `cache.rs` |
+| `rusty-ppu` | Livelli, sprite e Mode 7 con SIMD | Basso: nessuna dipendenza |
+| `esp32p4-isp` | Da RAW10 a colori, con le misure per esposizione e bianco | Medio: separare registri e scelte |
+| `ov02c10` | Sensore da 2 MP, solo I2C | Medio: passare a `embedded-hal-async` |
+| `esp32p4-ppa` | Rotazione, riduzione e copia in async | Medio |
+| `jd9165` | Avvio del pannello 1024×600 | Basso |
+
+Il Wi-Fi via C6 viene dopo. Legge fino a 30 KB per volta, e con esp-hal ufficiale i trasferimenti oltre 16 KB falliscono: prima serve la correzione, o letture più corte.
+
+Rusty-thing resta il banco di prova: userà questi crate come chiunque altro.
+
+## Ricerche prima delle fasi
+
+**2026-12-18, fase 1 (JPEG).** Cercato: proposte aperte di esp-hal con «jpeg», `gh search repos "esp32p4 jpeg"`, crates.io «esp32p4 jpeg» ed «esp32-p4». Il `main` di esp-hal è ancora al commit `c292eb9`.
+- **Trovata la [proposta #7010](https://github.com/esp-rs/esp-hal/pull/7010)**, «jpeg: add hardware baseline decoding», aperta il 2026-12-02 e aggiornata il 2026-12-05, in attesa di revisione. Ha 1.832 righe e porta in esp-hal la decodifica col chip del P4 e dell'S31: JPEG baseline, uscita in grigi, RGB o YCbCr attraverso il 2D-DMA, 7 prove HIL sulla scheda EV. Una foto 1280×720 si decodifica in 8-16 ms. Dichiara l'aiuto di un'AI.
+- **Che cosa fa la nostra in più:** decodifica **a fasce**, con il 2D-DMA che si ferma a ogni fascia: una foto da 12 MP passa con pochi KB invece dei 24 MB dell'immagine intera. Riduce la misura già nel chip (metà, quarto). Passa al decodificatore software i file che il chip non regge: progressivi, colori Adobe, file rovinati.
+- **Crate su crates.io per la decodifica JPEG del P4:** nessuno trovato.
+- Quindi **niente «primo»** per la decodifica. La fase 1 come è scritta va ripensata: lo decide lo sviluppatore (vedi «Decisioni da prendere»).
+
+**2026-12-18, fase 2 (`rusty-ppu`).** Cercato su GitHub: «esp32p4 ppu», «esp32-p4 sprite engine rust», «esp32 tile sprite engine rust no_std», «PIE SIMD esp32p4 rust graphics»: nessun risultato. Su crates.io: «ppu», «sprite engine no_std», «tile engine embedded». Escono emulatori della PPU di NES, SNES e Game Boy (`emu198x-*`, `nes-ppu`), un motore pixel-art per un core (`nyxel`), driver di schermi SPI e motori ECS: niente con livelli di tile, sprite e Mode 7 `no_std` accelerati dal SIMD del P4. Il nome `rusty-ppu` su crates.io è libero.
+
+## Fasi
+
+Ogni fase si chiude quando passa la sua prova sulla scheda. Nessuna blocca Rusty-thing, che continua a usare la sua copia finché la versione nuova non è pronta.
+
+**Il piano si segue così com’è:**
+
+- le fasi vanno in ordine, e una prova non passata ferma la fase
+- nessun passo si salta perché sembra ovvio, nemmeno la ricerca prima di pubblicare
+- un cambiamento al piano lo decide lo sviluppatore, e si scrive qui con la data e il motivo
+
+**Prove senza rischi per la scheda**
+
+La flash della scheda di sviluppo è guasta: ogni cancellazione la blocca. Le prove quindi non devono mai toccarla.
+
+- [ ] **Mai `cargo run` con espflash**, che scrive in flash. I programmi si caricano in RAM dal PC, come spiega `docs/avvio-usb.md`
+- [ ] Portare sul `main` di esp-hal solo l’avvio in RAM (`usb_boot.rs`), senza le correzioni: altrimenti si prova la copia già corretta
+- [ ] Usare una microSD da 8 GB sacrificabile, senza dati: le prove di scrittura la sovrascrivono
+  *2026-12-18: lo sviluppatore indica come sacrificabile la microSD già nel tablet.*
+- [ ] Controllarla prima sul PC con H2testw, o con f3 su Linux. Se dà errori, si cambia scheda
+- [ ] Luce bassa e radio spenta, per evitare le cadute di corrente già viste dalla USB del PC
+- [ ] Ripetere ogni prova almeno 20 volte e con una seconda microSD
+
+Come distinguere il codice dalla scheda:
+
+| Che cosa si vede | Causa probabile |
+| --- | --- |
+| Fallisce sempre nello stesso modo, e con la correzione mai | Codice |
+| Va e viene, o cambia con microSD, cavo o alimentazione | Hardware |
+| Fallisce anche con la correzione | Da capire prima di segnalare |
+
+Nella segnalazione si scrive che la scheda ha la flash guasta e si chiede a chi ha un altro P4 di ripetere la prova. Se una prova non si può fare in sicurezza, si segnala lo stesso, dicendo che non è stata riverificata.
+
+**Fase 1. `esp32p4-jpeg`** (*cambiata il 2026-12-18*: si fa dopo la fase 2, come aggiunta alla proposta #7010 di esp-hal: vedi «Ricerche»)
+
+- [ ] Togliere da `jpeg.rs` le dipendenze dal sistema, e provarlo con esp-hal ufficiale, non con la copia corretta
+- [ ] Interfaccia semplice: entrano i byte di un JPEG, esce l’immagine. Le fasce e l’async come seconda strada
+- [ ] Un esempio completo che apre una foto, e un README in inglese con misure e limiti
+- [ ] Fare i controlli obbligatori, pubblicarlo, poi scrivere nella [segnalazione #7135](https://github.com/esp-rs/esp-hal/issues/7135) che esiste
+
+Prova: un progetto vuoto, fuori dal repository, decodifica una foto seguendo solo il README. Il risultato è identico a quello di oggi, e i 400 JPEG rovinati non bloccano niente.
+
+**Fase 2. `rusty-ppu`**
+
+- [ ] Documentazione ed esempi in inglese, con una scena che gira sul PC e sulla scheda
+- [ ] Versione senza SIMD per chi non ha un P4
+
+Prova: la scena con 200 sprite resta a 5 ms per quadro.
+
+**Fase 3. Camera: `esp32p4-isp` e `ov02c10`**
+
+- [ ] Scrivere all’autore della [proposta #6739](https://github.com/esp-rs/esp-hal/pull/6739): lui la cattura, qui l’ISP e il sensore
+- [ ] Pubblicare i due crate, con un esempio di anteprima a schermo
+
+Prova: 30 quadri al secondo a colori sulla Guition.
+
+**Fase 4. `esp32p4-ppa`**
+
+- [ ] Versione async, con il rimedio al difetto DIG-734 del chip
+- [ ] Usare il canale 1 del 2D-DMA: il 2 richiede una correzione a esp-hal
+
+Prova: nessun lavoro rimasto a metà su 3.200.
+
+**Fase 5. Difetti di esp-hal, facoltativa**
+
+Una sola segnalazione, scritta dallo sviluppatore, con il link alle correzioni in `vendor/esp-hal`. Nessuna proposta di codice. Vi si dice che la scheda ha la flash guasta e che serve una conferma da altri. I difetti sono quattro:
+
+- [ ] Interruzioni: il terzo canale di ricezione del 2D-DMA (numero 133) non viene riconosciuto e blocca il core. Si vede già leggendo il codice
+- [ ] SDMMC: i trasferimenti oltre 16 KB falliscono, per i descrittori tenuti in cache
+- [ ] SDMMC: dati rovinati in lettura, se la cache si svuota durante il trasferimento
+- [ ] SDMMC: la maschera delle interruzioni si può perdere usando i due slot da due core
+
+**Fase 6. Diffusione**
+
+- [ ] Presentare il primo crate nella stanza Matrix `#esp-rs:matrix.org`
+- [ ] Proporre i crate per [awesome-esp-rust](https://github.com/esp-rs/awesome-esp-rust), e quelli non legati al P4 per [awesome-embedded-rust](https://github.com/rust-embedded/awesome-embedded-rust)
+- [ ] Nel README di Rusty-thing, una tabella dei driver riusabili
+
+**Fase 7. Dopo i primi quattro**
+
+- [ ] `jd9165`, l’avvio del pannello
+- [ ] Wi-Fi e BLE via C6, quando esp-hal è corretto o con letture sotto i 16 KB. Prima si scrive all’autore di [esp-hosted](https://docs.rs/crate/esp-hosted/latest)
+- [ ] Audio: nessun crate nuovo, si usa o si migliora [es8311](https://crates.io/crates/es8311)
+
+**Controlli obbligatori prima di ogni pubblicazione**
+
+Valgono per ogni crate e si fanno lo stesso giorno. Se uno manca, non si pubblica.
+
+- [ ] **Rifare la ricerca** su crates.io, lib.rs, GitHub e nel `main` di esp-hal, proposte aperte comprese. Cercare il nome del crate, il blocco del chip e la funzione, per esempio «ESP32-P4 JPEG decoder Rust»
+- [ ] Scrivere nel diario data, parole cercate e risultati
+- [ ] Se non c’è nessuno: nel README si può scrivere «il primo che conosciamo», con la data della ricerca
+- [ ] Se c’è già qualcuno: niente «primo». Si legge il suo lavoro, si scrive che cosa cambia, e si valuta di contribuire al suo
+- [ ] Se esp-hal lo ha aggiunto nel frattempo: fermarsi e chiedere allo sviluppatore
+- [ ] La prova della fase è passata sulla scheda, caricando il programma in RAM
+- [ ] Il README dice: revisione del chip richiesta, versione di esp-hal, limiti, misure e come sono state prese
+- [ ] Il README dichiara che il codice è stato scritto con l’aiuto di un’AI
+- [ ] Commenti e documentazione in inglese, licenze nel pacchetto, fonti citate
+- [ ] Nessuna password, rete o indirizzo nei file, e nessun accenno a progetti non ancora annunciati
+- [ ] Lo sviluppatore ha riletto e dato il via libera
+
+**Come si pubblica un crate**
+
+1. I driver di un componente esterno, come il sensore, si scrivono sopra `embedded-hal` e `embedded-hal-async`: così funzionano su qualsiasi microcontrollore.
+2. Nel `Cargo.toml` si toglie `publish = false` e si completano descrizione, licenza e parole chiave: `esp32p4`, `jpeg`, `no-std`. È da lì che la gente li trova.
+3. Si fissa la versione di esp-hal: le parti usate sono ancora instabili e cambiano.
+4. `cargo publish --dry-run`, poi `cargo publish`. La documentazione compare da sola su docs.rs.
+5. Una versione pubblicata si può ritirare ma non cancellare: si parte da 0.1.0, e solo quando la prova passa.
+
+## Commenti in inglese
+
+I commenti in italiano tengono lontano chi potrebbe usare o correggere il codice. Sono circa 9.400 righe in 402 file Rust, quindi si traducono a gruppi, seguendo le fasi:
+
+- [ ] Prima i file che escono: `fw/bsp`, `fw/net`, `rusty-hosted`, `rusty-ppu`, `rusty-camera`
+- [ ] Poi gli altri crate, il resto di `fw`, le app, il simulatore e gli strumenti
+- [x] Correggere `CONTRIBUTING.md`, che indicava l’italiano come lingua del progetto (fatto il 2026-12-18)
+- [ ] Tradurre in 7 lingue tutta `docs/`, circa 32.000 parole. Vedi la sezione sotto
+
+Regole: un commit per gruppo con sole traduzioni, nessuna modifica al codice insieme. I testi che l’utente vede nelle app restano in due lingue.
+
+Prova: il programma compilato non cambia e tutte le prove automatiche passano.
+
+## Documentazione in 7 lingue
+
+Tutta la documentazione esce in 7 lingue; i commenti nel codice restano in una sola, l’inglese. Contando l’italiano tra le 7, sono 6 traduzioni da circa 32.000 parole, quasi 200.000 in tutto.
+
+- [ ] Preparare le 7 lingue scelte: italiano, inglese, spagnolo, francese, tedesco, portoghese e cinese semplificato
+- [ ] Una cartella per lingua, `docs/en/`, `docs/es/` e così via, con gli stessi nomi di file
+- [ ] L’inglese diventa l’originale: si corregge quello, e le altre lingue si rigenerano da lì
+- [ ] Ogni traduzione porta in testa il commit dell’originale da cui viene, e l’avviso che è automatica
+- [ ] Un controllo automatico segnala le traduzioni rimaste indietro
+- [ ] Un glossario comune: nomi di registri, funzioni, comandi e numeri non si traducono
+
+Ordine: README, indice, hardware e misure; poi piano e decisioni; il diario per ultimo, perché cambia a ogni sessione.
+
+Prova: stessi titoli, tabelle, numeri e link in ogni lingua, verificati da uno script. Le traduzioni non si ritoccano a mano: chi trova un errore lo segnala, si corregge l’originale o il glossario e si rigenera.
+
+## Per la sessione che sviluppa il progetto
+
+Questo piano sta in `docs/driver.md`, così ogni sessione futura lo trova. Prima di cominciare:
+
+1. Leggere `docs/README.md`, `docs/piano.md` e le decisioni in `docs/adr/`.
+2. Ricontrollare il `main` di esp-hal, perché le tabelle qui sopra valgono per il 17 dicembre 2026.
+3. Partire dalla fase 1 e fermarsi alla sua prova.
+4. Preparare codice e testi, ma lasciare allo sviluppatore la rilettura, l’apertura e le risposte su GitHub, e ogni `cargo publish`.
+
+## Regole da rispettare
+
+**L’uso dell’AI va dichiarato, e le segnalazioni le apre una persona.** esp-hal lo scrive nelle sue [regole per le proposte](https://github.com/esp-rs/esp-hal/blob/main/documentation/PULL-REQUESTS.md):
+
+- una segnalazione aperta in automatico da un agente viene chiusa senza essere letta
+- una riga della descrizione deve dire che una parte importante l’ha scritta un’AI
+- chi propone risponde di tutto: rilegge e prova prima di chiedere la revisione
+- testi brevi, in inglese semplice, senza raccontare il codice riga per riga
+
+**Lingua.** Nei crate pubblicati, nomi, commenti e documentazione sono in inglese. Anche i commenti di Rusty-thing passano in inglese, un gruppo di file alla volta: vedi la sezione dedicata.
+
+**Licenza.** MIT oppure Apache-2.0, come già oggi e come esp-hal. Molti registri vengono dalla lettura di ESP-IDF: la fonte resta citata in ogni file.
+
+**Codice `unsafe`.** Ogni blocco spiega perché è corretto, come già si fa in `fw/bsp`.
+
+**Chip.** esp-hal supporta il P4 solo dalla revisione 3.0. Va scritto in testa a ogni README, perché in giro ci sono schede con la 1.3.
+
+## Rischi e decisioni aperte
+
+| Rischio | Come si riduce |
+| --- | --- |
+| esp-hal si muove in fretta: in un mese e mezzo sono entrati PPA, JPEG e camera parallela per il P4 | Ricontrollare il `main` prima di ogni fase e annunciare il lavoro prima di farlo |
+| Una sola scheda di prova, con la flash guasta | Prove dalla RAM via USB; chiedere riscontri a chi ha la scheda ufficiale Espressif |
+| I difetti sono stati confrontati leggendo il codice, non provati sul `main` di oggi | La segnalazione lo dice apertamente |
+| Tenere aggiornati più crate porta via tempo al sistema | Pubblicarne pochi; ciò che entra in esp-hal lo mantiene anche la comunità |
+
+Decisioni da prendere:
+
+- [ ] I crate stanno nel repository di Rusty-thing o in uno separato? Proposta: nello stesso, in una cartella `drivers/`, finché sono pochi.
+- [ ] Si tiene il prefisso `rusty-`? Proposta: no per i componenti, perché chi cerca `jd9165` o `ov02c10` li trovi.
+- [ ] Chi risponde alle revisioni su GitHub, e con quale frequenza?
+- [x] Fase 1 dopo la proposta #7010: **deciso il 2026-12-18**: prima la fase 2 (`rusty-ppu`); per il JPEG un commento dello sviluppatore sulla #7010 che offre la decodifica a fasce come aggiunta dopo l'unione. Motivo: la decodifica intera la porta già esp-hal, la nostra differenza sono le fasce.
+  Commento inviato dallo sviluppatore il 2026-12-18 ([link](https://github.com/esp-rs/esp-hal/pull/7010#issuecomment-7835174862)): si aspetta la risposta.
+
+## Fonti
+
+Codice di [Rusty-thing](https://github.com/tizianojam-a11y/rusty-thing) al commit `ca22305` e di [esp-hal](https://github.com/esp-rs/esp-hal) al commit `c292eb9`. Pagine lette: [proposta #6739](https://github.com/esp-rs/esp-hal/pull/6739), [esp-hosted 0.1.14](https://docs.rs/crate/esp-hosted/latest), [awesome-esp-rust](https://github.com/esp-rs/awesome-esp-rust). Della segnalazione [#7135](https://github.com/esp-rs/esp-hal/issues/7135) è stato letto solo l’estratto.
+
+Per il confronto: codice di [esp32-os](https://github.com/isthaison/esp32-os) letto il 18 dicembre 2026 ed estratto di ricerca su [rusty\_esp\_dsp](https://github.com/Remade-With-Rust/rusty_esp_dsp).

@@ -10,8 +10,60 @@
 //! Pixel format: RGB565 little-endian, like the panel via DSI/2D-DMA.
 //! Tiles: 8×8, 8 bits per pixel (palette index), 64 bytes per tile.
 //! Index 0 = transparent in layers and sprites.
+//!
+//! Drawing order for every row: backdrop, layer tiles without priority (from the last layer to
+//! `layers[0]`), sprites without [`Sprite::PRIO`], layer tiles with [`MapEntry::PRIO`], sprites
+//! with [`Sprite::PRIO`]. Among sprites, the first in the slice is in front.
+//!
+//! [`render`] composes a whole frame; [`render_band`] composes any group of consecutive rows and
+//! touches no other state, so a frame can be built in small bands (in fast internal RAM) and split
+//! across cores. Converting the tiles once with [`DirectTiles::convert`] and
+//! [`PlaneTiles::convert`] enables the fast paths; without conversion everything still works.
+//!
+//! # Example
+//!
+//! ```
+//! use rusty_ppu::{Layer, MAX_LAYERS, MapEntry, Scene, Sprite, TILE_BYTES, Tileset, render, rgb};
+//!
+//! // Palette: index 0 is transparent, 1 and 2 are colours.
+//! let mut palette = [0; 256];
+//! palette[1] = rgb(40, 60, 120);
+//! palette[2] = rgb(255, 200, 0);
+//!
+//! // Two 8x8 tiles, one palette index per pixel: tile 0 is empty, tile 1 is solid colour 1.
+//! let mut pixels = [0u8; 2 * TILE_BYTES];
+//! pixels[TILE_BYTES..].fill(1);
+//!
+//! // A 4x4 checkerboard tilemap, scrolled by 3 pixels. It wraps around.
+//! let map: [MapEntry; 16] = core::array::from_fn(|i| MapEntry::new(((i + i / 4) % 2) as u16));
+//! let mut layer = Layer::new(Tileset::new(&pixels), &map, 4, 4);
+//! layer.scroll_x = 3;
+//! let mut layers = [None; MAX_LAYERS];
+//! layers[0] = Some(layer);
+//!
+//! // One 8x8 sprite, tile 0 of its own tileset, solid colour 2.
+//! let sprite_pixels = [2u8; TILE_BYTES];
+//! let sprites = [Sprite { x: 10, y: 4, tile: 0, size: 0, flags: Sprite::VISIBLE }];
+//!
+//! let scene = Scene {
+//!     palette: &palette,
+//!     backdrop: rgb(0, 0, 0),
+//!     layers,
+//!     sprites: &sprites,
+//!     sprite_tiles: Tileset::new(&sprite_pixels),
+//! };
+//! let mut fb = [0u16; 32 * 24]; // RGB565, 32x24 pixels
+//! let stats = render(&scene, &mut fb, 32, 24);
+//! assert_eq!(stats.sprites_drawn, 1);
+//! assert_eq!(fb[4 * 32 + 10], rgb(255, 200, 0));
+//! ```
 
 #![cfg_attr(not(feature = "std"), no_std)]
+
+// The examples in the README are compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 pub mod direct;
 #[cfg(any(test, feature = "esp32p4"))]
@@ -153,6 +205,7 @@ impl AffineLine {
     /// screen width. The caller computes sine and cosine: `core`
     /// has no trigonometry and the PPU wants no dependencies.
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     pub fn floor(cam_x: f32, cam_y: f32, cos: f32, sin: f32, height: f32, focal: f32, screen_w: usize, row: i32) -> Self {
         let r = if row < 1 { 1.0 } else { row as f32 };
         let scale = height / r; // map pixels per screen pixel, on this row
@@ -467,7 +520,7 @@ impl<'a> Rows<'a> {
 #[inline]
 fn fill(row: &mut [u16], color: Rgb565) {
     #[cfg(all(target_arch = "riscv32", feature = "esp32p4"))]
-    if row.as_ptr() as usize % 16 == 0 {
+    if (row.as_ptr() as usize).is_multiple_of(16) {
         let (blocks, rest) = row.as_chunks_mut::<TILE>();
         // SAFETY: alignment just checked; `pie::enable` is required by the feature.
         unsafe { pie::fill(blocks, color) };

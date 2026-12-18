@@ -21,12 +21,13 @@ fn render_line(scene: &Scene, row: &mut [u16], y: i32, stats: &mut FrameStats) {
     for pass in 0..2u8 {
         let want_prio = pass == 1;
         for li in (0..MAX_LAYERS).rev() {
-            if let Some(layer) = &scene.layers[li] {
-                if layer.enabled && (layer.rows.0..layer.rows.1).contains(&y) {
-                    match &layer.affine {
-                        Some(aff) => draw_affine_line(layer, aff, scene.palette, row, y, want_prio),
-                        None => draw_layer_line(layer, scene.palette, row, y, want_prio),
-                    }
+            if let Some(layer) = &scene.layers[li]
+                && layer.enabled
+                && (layer.rows.0..layer.rows.1).contains(&y)
+            {
+                match &layer.affine {
+                    Some(aff) => draw_affine_line(layer, aff, scene.palette, row, y, want_prio),
+                    None => draw_layer_line(layer, scene.palette, row, y, want_prio),
                 }
             }
         }

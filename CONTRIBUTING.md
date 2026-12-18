@@ -5,7 +5,7 @@ Thanks for your interest! Rusty-thing is a hobby OS. Contributions of any size a
 ## Before you start
 
 - **Read the ADRs** in [`docs/adr/`](docs/adr/). Most design choices are written down there. If your change goes against one, open an issue first.
-- The project language is **Italian**: code comments, docs and commit messages. English in issues and pull requests is fine. If you can, write comments in the same plain style as the surrounding code.
+- **Write in English**: new code comments, docs, commit messages, issues and pull requests. Older comments and the design docs in `docs/` are still in Italian. They are being translated group by group, following [`docs/driver.md`](docs/driver.md); translation-only changes go in their own commits.
 
 ## Checks before a pull request
 

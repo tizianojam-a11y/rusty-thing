@@ -50,7 +50,7 @@ pub fn run(cases: core::ops::Range<u32>) -> Result<(), Mismatch> {
         let mut store = Aligned([0; 12 * TILE_BYTES + 1]);
         let shift = case as usize % 2;
         let tiles = &mut store.0[shift..shift + 12 * TILE_BYTES];
-        for tile in tiles.chunks_exact_mut(TILE_BYTES) {
+        for tile in tiles.as_chunks_mut::<TILE_BYTES>().0 {
             let kind = g.below(5);
             let solid = g.next() as u8;
             for p in tile.iter_mut() {

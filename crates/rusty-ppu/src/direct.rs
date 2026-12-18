@@ -134,8 +134,8 @@ impl TileRun {
     }
 }
 
-/// A tile layer prepared for the [`BAND`] rows of a band, which touch at most two rows of
-/// tiles. In the public masks bit `l` is row `l` of the band.
+/// A tile layer prepared for the [`STRIP`](crate::STRIP) rows of a band, which touch at most two
+/// rows of tiles. In the public masks bit `l` is row `l` of the band.
 pub(crate) struct Strip<'p> {
     ptrs: &'p [TilePtrs; 2],
     runs: [TileRun; 2],
@@ -215,7 +215,7 @@ pub(crate) fn usable(layer: &Layer, row: &[u16]) -> bool {
 /// `true` if the row suits the fast path and the tiles are converted.
 #[inline]
 pub(crate) fn row_fits(tiles: &DirectTiles, row: &[u16]) -> bool {
-    !tiles.tiles.is_empty() && row.len() % TILE == 0 && row.len() <= MAX_BLOCKS * TILE && row.as_ptr() as usize % 16 == 0
+    !tiles.tiles.is_empty() && row.len().is_multiple_of(TILE) && row.len() <= MAX_BLOCKS * TILE && (row.as_ptr() as usize).is_multiple_of(16)
 }
 
 /// A sprite (or one of its rows of tiles) ready to be drawn on several rows.

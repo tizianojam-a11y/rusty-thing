@@ -15,7 +15,7 @@
 
 /// Registers allowed as operands: x8-x15 and x24-x31. The fourth bit is implied.
 const fn gpr(x: u32) -> u32 {
-    assert!((x >= 8 && x <= 15) || (x >= 24 && x <= 31), "registro non ammesso da PIE");
+    assert!((x >= 8 && x <= 15) || (x >= 24 && x <= 31), "register not allowed by PIE");
     (x >> 4) << 18 | (x & 7) << 15
 }
 
@@ -157,7 +157,7 @@ mod kernels {
                         ".option push", ".option norvc", ".balign 4",
                         ".4byte {lp}", "8:",
                         $($body)*
-                        "9:", ".if (9b - 8b) - 4 * {len}", ".error \"lunghezza del ciclo hardware sbagliata\"", ".endif",
+                        "9:", ".if (9b - 8b) - 4 * {len}", ".error \"wrong hardware loop length\"", ".endif",
                 ".option pop",
                         lp = const repeat(T3, $count), len = const $count,
                         key = const vldbc16(7, A2), sar = const set_sar_bytes(13), ld0 = const vld(0, A4, 0),
@@ -226,7 +226,7 @@ mod kernels {
                 ".4byte {lp}", "8:",
                 ".4byte {cu0}", ".4byte {cu1}", ".4byte {au0}", ".4byte {au1}", ".4byte {uz}", ".4byte {sx}",
                 ".4byte {cv0}", ".4byte {cv1}", ".4byte {av0}", ".4byte {av1}", ".4byte {uz}", ".4byte {sy}",
-                "9:", ".if (9b - 8b) - 4 * {len}", ".error \"lunghezza del ciclo hardware sbagliata\"", ".endif",
+                "9:", ".if (9b - 8b) - 4 * {len}", ".error \"wrong hardware loop length\"", ".endif",
                 ".option pop",
                 lp = const repeat(T3, 12), len = const 12,
                 l0 = const vld(0, A0, 16), l1 = const vld(1, A0, 16), l2 = const vld(2, A0, 16),
@@ -245,7 +245,7 @@ mod kernels {
         let pair = |v: usize| [(v << 16 | v) as u32; 4];
         let masks = Vectors([pair((1 << p.info.log2_w) - 1), pair((p.info.h - 1) << 6), pair(0x38), pair(7)]);
         match p.info.log2_w {
-            // SAFETY: same contract as this function.
+            // SAFETY (every arm below): same contract as this function.
             6 => unsafe { fetch::<0>(p, &masks, &x, &y, row, blocks) },
             7 => unsafe { fetch::<1>(p, &masks, &x, &y, row, blocks) },
             8 => unsafe { fetch::<2>(p, &masks, &x, &y, row, blocks) },
@@ -285,7 +285,7 @@ mod kernels {
                         ".4byte {uz}",
                         $($finish)*
                         ".4byte {store}",
-                        "9:", ".if (9b - 8b) - 4 * {len}", ".error \"lunghezza del ciclo hardware sbagliata\"", ".endif",
+                        "9:", ".if (9b - 8b) - 4 * {len}", ".error \"wrong hardware loop length\"", ".endif",
                 ".option pop",
                         lp = const repeat(T5, 30 + DOUBLE + $extra), len = const 30 + DOUBLE + $extra,
                         m4 = const vld(4, A5, 16), m5 = const vld(5, A5, 16), m6 = const vld(6, A5, 16), m7 = const vld(7, A5, 16),

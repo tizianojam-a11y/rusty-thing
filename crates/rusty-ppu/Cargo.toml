@@ -2,16 +2,29 @@
 name = "rusty-ppu"
 version = "0.0.1"
 edition = "2024"
+rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/tizianojam-a11y/rusty-thing"
-description = "PPU software di Rusty-thing: layer di tile, sprite, palette RGB565. no_std, nessuna allocazione nel percorso caldo."
+documentation = "https://docs.rs/rusty-ppu"
+readme = "README.md"
+description = "Console-style software PPU: 8x8 tile layers with scrolling, affine Mode 7 layers, sprites, RGB565 palette. no_std, no allocation, renders in row bands; optional ESP32-P4 PIE SIMD inner loops."
+keywords = ["ppu", "sprite", "no-std", "esp32p4", "gamedev"]
+categories = ["no-std", "graphics", "game-development", "embedded"]
+include = ["src/**/*.rs", "examples/**/*.rs", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [dependencies]
 
 [features]
 default = []
+# Removes `#![no_std]`. The crate itself uses nothing from `std`.
 std = []
-# Confronto con la versione di riferimento, eseguibile anche sulla scheda.
+# Comparison with the scalar reference implementation, runnable on the board too.
 selftest = []
-# Cicli vettoriali dell'ESP32-P4 rev >= 3.0. Ogni core che compone deve prima chiamare `pie::enable`.
+# Vector loops for the ESP32-P4, chip revision >= 3.0. Every core that renders must first call `pie::enable`.
 esp32p4 = []
+
+[package.metadata.docs.rs]
+# The PIE loops and `pie::enable` exist only on RISC-V with the `esp32p4` feature.
+features = ["esp32p4"]
+default-target = "riscv32imafc-unknown-none-elf"
+targets = ["riscv32imafc-unknown-none-elf", "x86_64-unknown-linux-gnu"]

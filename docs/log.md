@@ -6,6 +6,12 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-18: lancio pubblico e piano dei driver
+- **Repository pubblico** su GitHub, release `v0.1.0`; README in inglese e in italiano, licenza MIT oppure Apache-2.0, documentazione curata.
+- **Piano dei driver** ([driver.md](driver.md)): staccare i driver del P4 in crate indipendenti.
+- **Ricerca per la fase 1 (JPEG)**, 2026-12-18. Parole cercate: proposte aperte di esp-hal con «jpeg»; GitHub «esp32p4 jpeg»; crates.io «esp32p4 jpeg» ed «esp32-p4». Risultato: [proposta #7010](https://github.com/esp-rs/esp-hal/pull/7010) aperta, decodifica intera col chip, provata su scheda EV; nessun crate. Deciso: prima la fase 2; per il JPEG si offre la decodifica a fasce come aggiunta alla #7010 (commento inviato).
+- **Ricerca per la fase 2 (`rusty-ppu`)**, 2026-12-18. Parole cercate: GitHub «esp32p4 ppu», «esp32-p4 sprite engine rust», «esp32 tile sprite engine rust no_std», «PIE SIMD esp32p4 rust graphics»; crates.io «ppu», «sprite engine no_std», «tile engine embedded». Risultato: emulatori di PPU di console, motori per un core, driver di schermi; niente di simile. Il nome `rusty-ppu` è libero.
+
 ## 2026-12-18: i giochi con nomi nostri anche dentro
 - Le cartelle, i crate e gli id dei due giochi portavano ancora i nomi di giochi che esistono: ora sono `apps/src/rusty-cat`
   (`rusty.games.cat`) e `apps/src/troopers` (`rusty.games.troopers`), con `games.suite/rusty-cat.app` e `troopers.app` e le prove
