@@ -37,7 +37,7 @@ The test board is a Guition JC1060P470C: an ESP32-P4 rev 3.2, with the OV02C10 o
 - photos and video;
 - automatic exposure and white balance through the P4's ISP.
 
-Before this crate existed, the same table and register writes ran inside Rusty-thing: about 16.5 fps were measured in dim light, where the auto-exposure lengthens the frame. A 30 fps measurement in good light is still to be done before the first release.
+Measured on 2026-12-18 in good light: one frame every 33.3-33.6 ms (30 fps), 2 incomplete frames out of 479. In dim light the auto-exposure lengthens the frame, down to about 16 fps.
 
 The crate has host tests, with a fake I2C bus, for:
 - the start-up sequence;

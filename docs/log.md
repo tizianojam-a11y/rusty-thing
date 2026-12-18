@@ -14,6 +14,7 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Fase 2 chiusa**: prova sulla scheda passata (parallasse 4,95 ms, Mode 7 5,50-5,55 ms, 60 quadri al secondo) e [`rusty-ppu` 0.1.0](https://crates.io/crates/rusty-ppu) pubblicato su crates.io.
 - **Ricerca per la fase 3 (camera)**, 2026-12-18. Parole cercate: proposte di esp-hal «csi», «isp», «camera», «ov02c10»; crates.io «ov02c10», «esp32p4 isp», «mipi csi», «isp»; GitHub «ov02c10». Risultato: la cattura CSI di esp-hal è divisa in più proposte (#6911 aperta), con l'ISP in bypass; nessuno ha l'ISP a colori o l'OV02C10 come crate. La nostra tabella del sensore viene da `esp_cam_sensor` di Espressif (Apache-2.0): va citata così. Un driver OV02C10 in Rust esiste solo sotto GPL ([driver.md](driver.md)).
 - **Fase 3, i due crate della camera** (2026-12-18): `drivers/ov02c10` (Apache-2.0, per la tabella di Espressif) e `drivers/esp32p4-isp` (MIT o Apache-2.0). Il sistema li usa già; installato. Manca la prova in buona luce e la risposta dell'autore della #6739, prima di pubblicare.
+- **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 
 ## 2026-12-18: i giochi con nomi nostri anche dentro
 - Le cartelle, i crate e gli id dei due giochi portavano ancora i nomi di giochi che esistono: ora sono `apps/src/rusty-cat`

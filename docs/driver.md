@@ -125,7 +125,7 @@ Prova: la scena con 200 sprite resta a 5 ms per quadro.
 - [x] `drivers/ov02c10` (2026-12-18): sopra `embedded-hal-async`, non tiene il bus. Licenza **Apache-2.0** e file NOTICE, perché la tabella viene da `esp_cam_sensor` di Espressif; confrontata con uno script, registro per registro, è identica (più «flusso spento» in testa e in coda). Esposizione e guadagni ricontrollati sugli indirizzi di Espressif: niente viene più da Linux. Cinque prove sul PC con un I2C finto.
 - [x] `drivers/esp32p4-isp` (2026-12-18): configura l'ISP e legge le misure, senza la cattura (resta a esp-hal). Licenza MIT o Apache-2.0. Prende il tipo `ISP` del PAC, perché esp-hal 1.3 non ne ha uno. La curva si controlla mentre si compila.
 - [x] Rusty-thing usa i due crate (`fw/bsp/src/camera/sensor.rs` e `isp.rs` sono diventati un sottile strato). Pila della camera invariata, 2.736 byte su 6.144. Installato sul tablet il 2026-12-18
-- [ ] Prova sulla scheda in buona luce
+- [x] Prova sulla scheda in buona luce (2026-12-18), superata: **un quadro ogni 33,3-33,6 ms, cioè 30 al secondo**, 2 persi su 479. Esposizione 1.052 righe, sotto il massimo di 1.156, quindi il quadro non si allunga. Una foto compressa in 11,2 ms. Colori giudicati «perfetti» dallo sviluppatore
 - [ ] Esempio di anteprima a schermo: deciso di farlo quando esiste la cattura di esp-hal, perché un esempio con la nostra cattura (`fw/bsp/src/camera/csi.rs`) sarebbe codice che nessuno può riusare
 - [ ] Pubblicare i due crate
 
