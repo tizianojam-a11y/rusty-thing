@@ -12,7 +12,6 @@
 mod csi;
 mod isp;
 mod sensor;
-mod table;
 
 use crate::{
     i2c::Bus,
@@ -26,9 +25,9 @@ use isp::{Isp, Mosaic};
 use rusty_camera::{Plan, Reading, Sensor};
 use static_cell::StaticCell;
 
-/// Dimensioni dell'immagine che il sensore manda con la tabella di [`table`].
-pub const W: usize = 1288;
-pub const H: usize = 728;
+/// Size of the image the sensor sends in the mode of the `ov02c10` crate.
+pub const W: usize = ov02c10::WIDTH as usize;
+pub const H: usize = ov02c10::HEIGHT as usize;
 /// Un quadro in RGB565. È un multiplo dei 128 byte della riga di cache: 1288 × 728 × 2 = 14651 × 128.
 pub const FRAME_BYTES: usize = W * H * 2;
 const _: () = assert!(FRAME_BYTES % crate::cache::LINE_BYTES == 0);
@@ -100,6 +99,8 @@ pub struct Camera {
     running: Option<(Csi, Isp)>,
     /// Il sensore ha già la sua tabella: da fermo se la ricorda.
     loaded: bool,
+    /// The sensor driver: it remembers the exposure, to change the frame length in the right order.
+    sensor: sensor::Ov02c10,
     /// Righe, guadagno analogico e digitale che il sensore ha adesso.
     exposed: (u16, u8, u16),
     frames: [Image; 2],
@@ -116,16 +117,16 @@ pub fn new(bus: &'static Bus, channel: VDMA_CH1<'static>, shrink: Shrink, stamp:
     let frames = [Image::take(memory, W, H), Image::take(memory, W, H)];
     let images = core::array::from_fn(|_| UnsafeCell::new(Image::take(memory, SMALL.0, SMALL.1)));
     let pool: &Pool = POOL.init(Pool { images, turns: Mutex::new(Cell::new(Turns::default())) });
-    (Camera { bus, channel: Some(channel), running: None, loaded: false, exposed: UNKNOWN, frames, filling: 0, shrink, pool }, Preview { pool, stamp })
+    (Camera { bus, channel: Some(channel), running: None, loaded: false, sensor: sensor::Ov02c10::new(), exposed: UNKNOWN, frames, filling: 0, shrink, pool }, Preview { pool, stamp })
 }
 
 impl Camera {
     /// Accende. `pause` aspetta tanti microsecondi. Il display dev'essere già acceso.
     pub async fn open(&mut self, pause: impl Fn(u64)) -> Result<(), Fault> {
         if !self.loaded {
-            sensor::init(self.bus).await?;
-            pause(10_000);
-            sensor::load(self.bus).await?;
+            sensor::init(self.bus, &mut self.sensor).await?;
+            pause(ov02c10::RESET_PAUSE_MS as u64 * 1000);
+            sensor::load(self.bus, &mut self.sensor).await?;
             self.loaded = true;
             self.exposed = UNKNOWN;
         }
@@ -137,7 +138,7 @@ impl Camera {
         unsafe { csi.arm(self.frames[self.filling].pointer()) };
         csi.enable(true);
         self.running = Some((csi, isp));
-        let started = sensor::stream(self.bus, true).await;
+        let started = sensor::stream(self.bus, &mut self.sensor, true).await;
         if started.is_err() {
             self.close().await;
         }
@@ -148,7 +149,7 @@ impl Camera {
     pub async fn close(&mut self) {
         self.pool.turn(|t| t.newest = None);
         if let Some((csi, isp)) = self.running.take() {
-            if sensor::stream(self.bus, false).await.is_err() {
+            if sensor::stream(self.bus, &mut self.sensor, false).await.is_err() {
                 // Il sensore non ha sentito: la prossima volta si ricomincia da capo.
                 self.loaded = false;
             }
@@ -215,15 +216,15 @@ impl Camera {
         // Il filo è lo stesso del touch: ci passa solo ciò che cambia.
         let (lines, analog, digital) = self.exposed;
         if plan.lines != lines {
-            sensor::set_exposure(self.bus, plan.lines, lines).await?;
+            sensor::set_exposure(self.bus, &mut self.sensor, plan.lines).await?;
             self.exposed.0 = plan.lines;
         }
         if plan.analog != analog {
-            sensor::set_analog(self.bus, plan.analog).await?;
+            sensor::set_analog(self.bus, &mut self.sensor, plan.analog).await?;
             self.exposed.1 = plan.analog;
         }
         if plan.digital != digital {
-            sensor::set_digital(self.bus, plan.digital).await?;
+            sensor::set_digital(self.bus, &mut self.sensor, plan.digital).await?;
             self.exposed.2 = plan.digital;
         }
         Ok(())

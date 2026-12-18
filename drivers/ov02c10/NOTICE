@@ -1,0 +1,6 @@
+ov02c10 driver crate
+Copyright 2026 tizianojam-a11y and the Rusty-thing contributors
+
+This crate contains a register table from Espressif's esp_cam_sensor component
+(sensors/ov02c10/private_include/ov02c10_settings.h),
+Copyright 2024 Espressif Systems (Shanghai) CO LTD, licensed under the Apache License 2.0.

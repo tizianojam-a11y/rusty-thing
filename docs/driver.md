@@ -121,7 +121,13 @@ Prova: la scena con 200 sprite resta a 5 ms per quadro.
 **Fase 3. Camera: `esp32p4-isp` e `ov02c10`**
 
 - [ ] Scrivere all’autore della [proposta #6739](https://github.com/esp-rs/esp-hal/pull/6739): lui la cattura, qui l’ISP e il sensore
-- [ ] Pubblicare i due crate, con un esempio di anteprima a schermo
+- [x] Bozza del messaggio in inglese pronta (2026-12-18), da pubblicare dallo sviluppatore
+- [x] `drivers/ov02c10` (2026-12-18): sopra `embedded-hal-async`, non tiene il bus. Licenza **Apache-2.0** e file NOTICE, perché la tabella viene da `esp_cam_sensor` di Espressif; confrontata con uno script, registro per registro, è identica (più «flusso spento» in testa e in coda). Esposizione e guadagni ricontrollati sugli indirizzi di Espressif: niente viene più da Linux. Cinque prove sul PC con un I2C finto.
+- [x] `drivers/esp32p4-isp` (2026-12-18): configura l'ISP e legge le misure, senza la cattura (resta a esp-hal). Licenza MIT o Apache-2.0. Prende il tipo `ISP` del PAC, perché esp-hal 1.3 non ne ha uno. La curva si controlla mentre si compila.
+- [x] Rusty-thing usa i due crate (`fw/bsp/src/camera/sensor.rs` e `isp.rs` sono diventati un sottile strato). Pila della camera invariata, 2.736 byte su 6.144. Installato sul tablet il 2026-12-18
+- [ ] Prova sulla scheda in buona luce
+- [ ] Esempio di anteprima a schermo: deciso di farlo quando esiste la cattura di esp-hal, perché un esempio con la nostra cattura (`fw/bsp/src/camera/csi.rs`) sarebbe codice che nessuno può riusare
+- [ ] Pubblicare i due crate
 
 Prova: 30 quadri al secondo a colori sulla Guition.
 

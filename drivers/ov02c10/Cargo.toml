@@ -1,0 +1,19 @@
+[package]
+name = "ov02c10"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+documentation = "https://docs.rs/ov02c10"
+readme = "README.md"
+description = "no_std async driver for the OmniVision OV02C10 2 MP MIPI-CSI camera sensor, over embedded-hal-async I2C"
+keywords = ["ov02c10", "camera", "sensor", "embedded-hal", "no-std"]
+categories = ["embedded", "hardware-support", "no-std", "multimedia::images"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-APACHE", "NOTICE"]
+
+[dependencies]
+embedded-hal-async = "1.0"
+
+[dev-dependencies]
+embedded-hal = "1.0"

@@ -1,0 +1,25 @@
+[package]
+name = "esp32p4-isp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+documentation = "https://docs.rs/esp32p4-isp"
+readme = "README.md"
+description = "no_std driver for the ESP32-P4 image signal processor: RAW Bayer to RGB565, white balance, colour matrix, gamma, exposure and white-balance statistics"
+keywords = ["esp32p4", "isp", "camera", "no-std", "embedded"]
+categories = ["embedded", "hardware-support", "no-std", "multimedia::images"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[dependencies]
+esp32p4 = { version = "0.5", features = ["critical-section"] }
+critical-section = "1.2"
+embassy-sync = "0.8"
+
+[dev-dependencies]
+critical-section = { version = "1.2", features = ["std"] }
+
+[package.metadata.docs.rs]
+default-target = "riscv32imafc-unknown-none-elf"
+targets = ["riscv32imafc-unknown-none-elf"]

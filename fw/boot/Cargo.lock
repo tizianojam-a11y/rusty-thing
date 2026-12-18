@@ -780,6 +780,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "esp32p4-isp"
+version = "0.1.0"
+dependencies = [
+ "critical-section",
+ "embassy-sync 0.8.0",
+ "esp32p4",
+]
+
+[[package]]
 name = "esp32s2"
 version = "0.34.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1052,6 +1061,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ov02c10"
+version = "0.1.0"
+dependencies = [
+ "embedded-hal-async",
+]
+
+[[package]]
 name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1240,7 +1256,9 @@ dependencies = [
  "embedded-io 0.7.1",
  "esp-hal",
  "esp32p4",
+ "esp32p4-isp",
  "log",
+ "ov02c10",
  "portable-atomic",
  "rand_chacha",
  "rusty-abi",

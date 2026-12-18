@@ -1,11 +1,16 @@
-//! Accensione dell'OV02C10: 1288x728, RAW10, 30 quadri/s, una linea dati, orologio a 24 MHz.
-//!
-//! Letta dal firmware di fabbrica di questa scheda (`factory.bin`, file 0x86608, formato
-//! `MIPI_1lane_24Minput_RAW10_1288x728_30fps`), non scritta a mano. La prima riga, il riavvio del
-//! sensore (0x0103 = 1), la manda [`super::sensor`] perché dopo bisogna aspettare.
+// SPDX-FileCopyrightText: 2024 Espressif Systems (Shanghai) CO LTD
+// SPDX-License-Identifier: Apache-2.0
+//
+// Register table `ov02c10_input_24M_MIPI_1lane_raw10_1288x728_30fps` from Espressif's
+// `esp_cam_sensor` component (`sensors/ov02c10/private_include/ov02c10_settings.h`), Apache-2.0.
+// Transcribed as (register, value) pairs, identical and in the same order (checked by script on
+// 2026-12-18). Added here: "stream off" (0x0100 = 0) as the first and last write. The software
+// reset (0x0103 = 1) is sent by `Ov02c10::reset`, because the sensor needs a pause after it.
+
+//! Power-up table: 1288x728 RAW10, 30 fps, one MIPI data lane, 24 MHz input clock.
 
 #[rustfmt::skip]
-pub const INIT: [(u16, u8); 226] = [
+pub(crate) const INIT: [(u16, u8); 226] = [
     (0x0100, 0x00), (0x0301, 0x08), (0x0303, 0x06), (0x0304, 0x01), (0x0305, 0x77), (0x0313, 0x40), (0x031C, 0x4F), (0x3016, 0x12),
     (0x301B, 0xF0), (0x3020, 0x97), (0x3021, 0x23), (0x3022, 0x01), (0x3026, 0xB4), (0x3027, 0xF1), (0x303B, 0x00), (0x303C, 0x4F),
     (0x303D, 0xE6), (0x303E, 0x00), (0x303F, 0x03), (0x3501, 0x04), (0x3502, 0x6C), (0x3504, 0x0C), (0x3507, 0x00), (0x3508, 0x08),
