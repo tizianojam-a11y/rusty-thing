@@ -110,6 +110,8 @@ Prova: la scena con 200 sprite resta a 5 ms per quadro.
 
 *2026-12-18: passata.* App Prova nel sistema caricato dalla microSD in RAM, Wi-Fi spento e luce bassa: parallasse 4,95 ms di media in 15 giri da 600 quadri (peggiore 5,06 ms), Mode 7 5,50-5,55 ms in 14 giri, sempre 60 quadri al secondo ([bench](bench/bench.md)). Giri sotto i 20 per scena, e una sola microSD: lo scarto fra i giri è di 5 µs.
 
+*2026-12-18: pubblicato.* [`rusty-ppu` 0.1.0](https://crates.io/crates/rusty-ppu) su crates.io, dallo sviluppatore, dopo la sua rilettura.
+
 **Fase 3. Camera: `esp32p4-isp` e `ov02c10`**
 
 - [ ] Scrivere all’autore della [proposta #6739](https://github.com/esp-rs/esp-hal/pull/6739): lui la cattura, qui l’ISP e il sensore
@@ -137,7 +139,7 @@ Una sola segnalazione, scritta dallo sviluppatore, con il link alle correzioni i
 
 - [ ] Presentare il primo crate nella stanza Matrix `#esp-rs:matrix.org`
 - [ ] Proporre i crate per [awesome-esp-rust](https://github.com/esp-rs/awesome-esp-rust), e quelli non legati al P4 per [awesome-embedded-rust](https://github.com/rust-embedded/awesome-embedded-rust)
-- [ ] Nel README di Rusty-thing, una tabella dei driver riusabili
+- [x] Nel README di Rusty-thing, una tabella dei driver riusabili (2026-12-18)
 
 **Fase 7. Dopo i primi quattro**
 

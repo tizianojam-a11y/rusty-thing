@@ -11,6 +11,7 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Piano dei driver** ([driver.md](driver.md)): staccare i driver del P4 in crate indipendenti.
 - **Ricerca per la fase 1 (JPEG)**, 2026-12-18. Parole cercate: proposte aperte di esp-hal con «jpeg»; GitHub «esp32p4 jpeg»; crates.io «esp32p4 jpeg» ed «esp32-p4». Risultato: [proposta #7010](https://github.com/esp-rs/esp-hal/pull/7010) aperta, decodifica intera col chip, provata su scheda EV; nessun crate. Deciso: prima la fase 2; per il JPEG si offre la decodifica a fasce come aggiunta alla #7010 (commento inviato).
 - **Ricerca per la fase 2 (`rusty-ppu`)**, 2026-12-18. Parole cercate: GitHub «esp32p4 ppu», «esp32-p4 sprite engine rust», «esp32 tile sprite engine rust no_std», «PIE SIMD esp32p4 rust graphics»; crates.io «ppu», «sprite engine no_std», «tile engine embedded». Risultato: emulatori di PPU di console, motori per un core, driver di schermi; niente di simile. Il nome `rusty-ppu` è libero.
+- **Fase 2 chiusa**: prova sulla scheda passata (parallasse 4,95 ms, Mode 7 5,50-5,55 ms, 60 quadri al secondo) e [`rusty-ppu` 0.1.0](https://crates.io/crates/rusty-ppu) pubblicato su crates.io.
 
 ## 2026-12-18: i giochi con nomi nostri anche dentro
 - Le cartelle, i crate e gli id dei due giochi portavano ancora i nomi di giochi che esistono: ora sono `apps/src/rusty-cat`

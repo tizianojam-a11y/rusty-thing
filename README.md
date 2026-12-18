@@ -109,6 +109,19 @@ fn main(app: rusty_sdk::App) {
 
 Look at [`apps/src`](apps/src) for complete examples, from the games to the PDF reader. Apps are copied to `App/` on the microSD and appear on the home screen.
 
+## Reusable crates
+
+Parts of Rusty-thing are published as standalone crates that work in any project, with or without esp-hal:
+
+| Crate | What it does | Status |
+| --- | --- | --- |
+| [`rusty-ppu`](https://crates.io/crates/rusty-ppu) | Console-style software PPU: tile layers, Mode 7, sprites, RGB565; optional ESP32-P4 PIE SIMD | ✅ [0.1.0](https://crates.io/crates/rusty-ppu) |
+| ESP32-P4 JPEG banded decoding | Decode big photos in bands with a few KB of RAM | proposed as a follow-up to [esp-hal #7010](https://github.com/esp-rs/esp-hal/pull/7010) |
+| ESP32-P4 ISP, `ov02c10` | Colour camera pipeline and sensor driver | planned |
+| ESP32-P4 PPA (async) | Rotate, scale and copy while the CPU sleeps | planned |
+
+The plan is in [docs/driver.md](docs/driver.md).
+
 ## Repository layout
 
 ```
