@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 - 2026-12-18
 
 - First version published on crates.io: tile layers with scrolling, affine Mode 7 layers,
   sprites with priority and flips, RGB565 palette, rendering in row bands, optional ESP32-P4
