@@ -60,6 +60,12 @@ Rusty-thing resta il banco di prova: userà questi crate come chiunque altro.
 
 **2026-12-18, fase 2 (`rusty-ppu`).** Cercato su GitHub: «esp32p4 ppu», «esp32-p4 sprite engine rust», «esp32 tile sprite engine rust no_std», «PIE SIMD esp32p4 rust graphics»: nessun risultato. Su crates.io: «ppu», «sprite engine no_std», «tile engine embedded». Escono emulatori della PPU di NES, SNES e Game Boy (`emu198x-*`, `nes-ppu`), un motore pixel-art per un core (`nyxel`), driver di schermi SPI e motori ECS: niente con livelli di tile, sprite e Mode 7 `no_std` accelerati dal SIMD del P4. Il nome `rusty-ppu` su crates.io è libero.
 
+**2026-12-18, fase 3 (camera).** Cercato: proposte di esp-hal con «csi», «isp», «camera», «ov02c10»; crates.io «ov02c10», «esp32p4 isp», «mipi csi», «isp»; GitHub «ov02c10» (repository e codice Rust).
+- **esp-hal.** La [#6739](https://github.com/esp-rs/esp-hal/pull/6739) (alirana01) è tornata bozza il 2026-11-24: i revisori l'hanno chiesta a pezzi. Ne sono nate la [#6911](https://github.com/esp-rs/esp-hal/pull/6911) (infrastruttura MIPI comune, aperta, in attesa di revisione) e la [#6916](https://github.com/esp-rs/esp-hal/pull/6916) (esempio camera → schermo); la #6912 (driver CSI) è stata chiusa in attesa della #6911. Il loro driver riceve **RAW8 con l'ISP in bypass** e fa i colori a software (`demosaic.rs`), con un sensore SC2336. Nessuna proposta per l'ISP a colori né per l'OV02C10.
+- **crates.io.** Nessun crate per l'ISP del P4 né per l'OV02C10.
+- **GitHub.** Un driver OV02C10 in Rust in [narf](https://github.com/hodgesds/narf), sotto **GPL-2.0**, derivato da quello di Linux: non se ne può prendere niente per un crate MIT/Apache. Altri sono in C, per Linux o per ESP-IDF.
+- **Provenienza della nostra tabella.** `fw/bsp/src/camera/table.rs` è stata letta dal firmware di fabbrica, ma il nome del formato e i valori sono quelli di `esp_cam_sensor` di Espressif (`sensors/ov02c10/private_include/ov02c10_settings.h`, `ov02c10_input_24M_MIPI_1lane_raw10_1288x728_30fps`), sotto **Apache-2.0**. Prima di pubblicare `ov02c10` la fonte va citata così, con l'avviso Apache, e i commenti su esposizione e guadagni, che oggi citano Linux (GPL), vanno ricontrollati su `esp_cam_sensor`.
+
 ## Fasi
 
 Ogni fase si chiude quando passa la sua prova sulla scheda. Nessuna blocca Rusty-thing, che continua a usare la sua copia finché la versione nuova non è pronta.
