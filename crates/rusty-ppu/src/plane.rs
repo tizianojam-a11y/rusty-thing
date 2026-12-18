@@ -1,47 +1,47 @@
-//! Percorso veloce dei layer affini (Mode 7): mappa e tile convertiti in tabelle di u32.
+//! Fast path for affine layers (Mode 7): map and tiles converted into tables of u32.
 //!
-//! Il costo per pixel non dipende più da quanti tile si attraversano: coordinate, voce di mappa e
-//! colore si calcolano con le stesse operazioni per ogni pixel, otto alla volta sul P4. Le tabelle
-//! sono di u32 perché le letture indicizzate del P4 (`esp.ldxq.32`) lavorano solo a 32 bit.
+//! The cost per pixel no longer depends on how many tiles are crossed: coordinates, map entry and
+//! colour are computed with the same operations for every pixel, eight at a time on the P4. The tables
+//! are of u32 because the indexed loads of the P4 (`esp.ldxq.32`) only work on 32 bits.
 
 use crate::{Affine, AffineLine, DirectTiles, Layer, TILE, TILE_BYTES, direct::KEY};
 
-/// Larghezza minima della mappa convertita, in tile: quelle più strette si ripetono.
+/// Minimum width of the converted map, in tiles: narrower maps are repeated.
 const MIN_W: usize = 64;
-/// La voce convertita sta in 16 bit: 10 di tile, 6 di posizione dentro il tile.
+/// The converted entry fits in 16 bits: 10 for the tile, 6 for the position inside the tile.
 const MAX_TILES: usize = 1023;
 
-/// Mappa e tile di un layer affine, già convertiti. Se cambiano mappa, tile o tavolozza, va rifatta.
+/// Map and tiles of an affine layer, already converted. If the map, tiles or palette change, it must be redone.
 #[derive(Clone, Copy)]
 pub struct PlaneTiles<'a> {
-    /// `tile * 64`, con i 6 bit bassi da combinare in XOR con la posizione nel tile: così
-    /// specchiare un tile non costa nulla.
+    /// `tile * 64`, with the 6 low bits to be combined by XOR with the position in the tile: this way
+    /// mirroring a tile costs nothing.
     pub(crate) map: &'a [u32],
-    /// I colori, 64 per tile. In fondo c'è un tile trasparente, per le voci con priorità.
+    /// The colours, 64 per tile. At the end there is a transparent tile, for the entries with priority.
     pub(crate) texels: &'a [u32],
     pub(crate) info: PlaneInfo,
 }
 
-/// Ciò che `convert` ha scoperto della mappa: serve a ricomporre i buffer con
+/// What `convert` found out about the map: needed to put the buffers back together with
 /// [`PlaneTiles::from_parts`].
 #[derive(Clone, Copy)]
 pub struct PlaneInfo {
-    /// Logaritmo della larghezza in tile.
+    /// Base-2 logarithm of the width in tiles.
     pub(crate) log2_w: u32,
     pub(crate) h: usize,
     pub(crate) has_prio: bool,
-    /// Nessun pixel trasparente in tutta la mappa.
+    /// No transparent pixel in the whole map.
     pub(crate) opaque: bool,
 }
 
 impl<'a> PlaneTiles<'a> {
-    /// Elementi che servono nei due buffer (mappa, colori) per [`convert`](Self::convert).
+    /// Elements needed in the two buffers (map, colours) for [`convert`](Self::convert).
     pub fn sizes(layer: &Layer) -> (usize, usize) {
         (layer.map_w.max(MIN_W) * layer.map_h, (layer.tiles.direct.tiles.len() + 1) * TILE_BYTES)
     }
 
-    /// Converte `layer`, che deve avere i tile già in RGB565. `None` se la mappa non si presta: lati
-    /// non potenza di due, oltre 65.536 voci o oltre 1023 tile.
+    /// Converts `layer`, which must already have its tiles in RGB565. `None` if the map is unsuitable: sides
+    /// not a power of two, more than 65,536 entries or more than 1023 tiles.
     pub fn convert(layer: &Layer, map: &'a mut [u32], texels: &'a mut [u32]) -> Option<Self> {
         let direct: &DirectTiles = &layer.tiles.direct;
         let n = direct.tiles.len();
@@ -80,27 +80,27 @@ impl<'a> PlaneTiles<'a> {
         self.info
     }
 
-    /// Rimette insieme due buffer riempiti da [`convert`](Self::convert), con le sue informazioni.
+    /// Puts back together two buffers filled by [`convert`](Self::convert), with its information.
     ///
     /// # Safety
-    /// `map` e `texels` devono essere i buffer passati a *quella* chiamata di `convert`, non più
-    /// modificati: il ciclo vettoriale legge dalle tabelle senza controllare gli indici.
+    /// `map` and `texels` must be the buffers passed to *that* call of `convert`, not modified
+    /// since: the vector loop reads from the tables without checking the indices.
     pub unsafe fn from_parts(map: &'a [u32], texels: &'a [u32], info: PlaneInfo) -> Self {
         debug_assert_eq!(map.len(), info.h << info.log2_w);
         Self { map, texels, info }
     }
 }
 
-/// `true` se `row` è adatta al percorso veloce.
+/// `Some` if `row` suits the fast path.
 pub(crate) fn usable<'a>(aff: &Affine<'a>, row: &[u16]) -> Option<PlaneTiles<'a>> {
     aff.plane.filter(|_| aff.wrap && row.len() % TILE == 0 && row.len() <= crate::MAX_ROW && row.as_ptr() as usize % 16 == 0)
 }
 
-/// Disegna una riga, tranne i tile con priorità.
+/// Draws one row, except the tiles with priority.
 pub(crate) fn draw(p: &PlaneTiles, line: &AffineLine, row: &mut [u16]) {
     #[cfg(all(target_arch = "riscv32", feature = "esp32p4"))]
-    // SAFETY: `usable` ha verificato allineamento e lunghezza di `row`; gli indici sono mascherati
-    // sulle dimensioni delle tabelle costruite da `convert`.
+    // SAFETY: `usable` checked the alignment and length of `row`; the indices are masked
+    // to the sizes of the tables built by `convert`.
     unsafe {
         crate::pie::plane_row(p, line, row)
     };

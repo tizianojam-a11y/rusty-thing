@@ -1,5 +1,5 @@
-//! La PPU scritta nel modo più diretto, un pixel alla volta: è lenta e serve solo ai test, che
-//! confrontano con questa ogni frame della versione veloce.
+//! The PPU written in the most direct way, one pixel at a time: it is slow and only serves the tests,
+//! which compare every frame of the fast version against it.
 
 use crate::*;
 
@@ -11,13 +11,13 @@ pub fn render(scene: &Scene, fb: &mut [u16], w: usize, h: usize) -> FrameStats {
     stats
 }
 
-/// Compone una sola scanline. Ordine: backdrop, layer prio 0 (dal fondo),
-/// sprite normali, layer prio 1, sprite prio.
+/// Composes a single scanline. Order: backdrop, prio 0 layers (back to front),
+/// normal sprites, prio 1 layers, prio sprites.
 fn render_line(scene: &Scene, row: &mut [u16], y: i32, stats: &mut FrameStats) {
     let w = row.len();
     row.fill(scene.backdrop);
 
-    // Passo 1: tile a priorità bassa, dal layer più in fondo (indice alto) a quello davanti.
+    // Pass 1: low-priority tiles, from the rearmost layer (high index) to the front one.
     for pass in 0..2u8 {
         let want_prio = pass == 1;
         for li in (0..MAX_LAYERS).rev() {
@@ -75,8 +75,8 @@ fn draw_layer_line(layer: &Layer, pal: &[Rgb565; 256], row: &mut [u16], y: i32, 
     }
 }
 
-/// Una scanline di un layer affine: un texel per pixel, campionamento al più
-/// vicino (nessun filtro, come vuole la PPU).
+/// One scanline of an affine layer: one texel per pixel, nearest-neighbour
+/// sampling (no filtering, as the PPU wants).
 fn draw_affine_line(layer: &Layer, aff: &Affine, pal: &[Rgb565; 256], row: &mut [u16], y: i32, want_prio: bool) {
     if layer.map_w == 0 || layer.map_h == 0 {
         return;
@@ -88,7 +88,7 @@ fn draw_affine_line(layer: &Layer, aff: &Affine, pal: &[Rgb565; 256], row: &mut 
     let line = aff.lines[i as usize];
     let map_px_w = (layer.map_w * TILE) as i32;
     let map_px_h = (layer.map_h * TILE) as i32;
-    // Lato potenza di due: il wrap è una maschera invece di una divisione per pixel.
+    // Power-of-two side: the wrap is a mask instead of a division per pixel.
     let pow2 = (map_px_w as u32).is_power_of_two() && (map_px_h as u32).is_power_of_two();
     let (mut u, mut v) = (line.u0, line.v0);
     for d in row.iter_mut() {
@@ -123,7 +123,7 @@ fn draw_affine_line(layer: &Layer, aff: &Affine, pal: &[Rgb565; 256], row: &mut 
 
 fn draw_sprites_line(scene: &Scene, row: &mut [u16], y: i32, want_prio: bool, stats: &mut FrameStats, w: usize) {
     let mut on_line = 0usize;
-    // Ordine OAM: lo sprite 0 è davanti a tutti, quindi si disegna per ultimo.
+    // OAM order: sprite 0 is in front of all the others, so it is drawn last.
     for s in scene.sprites.iter().rev() {
         if !s.visible() {
             continue;
@@ -142,7 +142,7 @@ fn draw_sprites_line(scene: &Scene, row: &mut [u16], y: i32, want_prio: bool, st
         }
         on_line += 1;
         if want_prio || sy == 0 {
-            // conta una volta per sprite visibile (alla sua prima riga)
+            // counted once per visible sprite (on its first row)
             if sy == 0 {
                 stats.sprites_drawn += 1;
             }
