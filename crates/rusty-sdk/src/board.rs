@@ -184,6 +184,16 @@ pub fn hang_up(socket: u32) {
     unsafe { ask(call::HANG_UP, [socket, 0, 0, 0]) };
 }
 
+pub fn camera(x: u32, y: u32, mode: u32) -> Result<u32, Error> {
+    // SAFETY: solo numeri.
+    Error::check(unsafe { ask(call::CAMERA, [x, y, mode, 0]) }.0)
+}
+
+pub fn snap(to: &mut [u8], quality: u8) -> Result<usize, Error> {
+    // SAFETY: il chip scrive al massimo i byte detti, prima che la chiamata torni.
+    Error::check(unsafe { ask(call::SNAP, [to.as_mut_ptr() as u32, to.len() as u32, quality as u32, 0]) }.0).map(|n| n as usize)
+}
+
 pub fn keep(what: &[u8]) -> Result<(), Error> {
     // SAFETY: il sistema legge i byte detti, prima di tornare.
     Error::check(unsafe { ask(call::KEEP, [what.as_ptr() as u32, what.len() as u32, 0, 0]) }.0).map(|_| ())

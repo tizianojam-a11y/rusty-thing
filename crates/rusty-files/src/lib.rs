@@ -172,7 +172,7 @@ impl Shelf {
         let n = match ask.op {
             file::CARD => return Ok(None),
             file::VOLUME | file::FREE => ask.file,
-            file::CLOSE | file::NEXT | file::READ | file::WRITE | file::COMMIT | file::REPLACE => self.slot(ask.file)?.as_ref().ok_or(Error::NotFound)?.volume,
+            file::CLOSE | file::NEXT | file::READ | file::WRITE | file::PATCH | file::COMMIT | file::REPLACE => self.slot(ask.file)?.as_ref().ok_or(Error::NotFound)?.volume,
             file::OPEN | file::CREATE | file::FOLDER | file::REMOVE | file::MOVE => split(ask.path)?.0,
             _ => return Err(Error::Unknown),
         };
@@ -424,6 +424,15 @@ impl Shelf {
                 let drafting = matches!(held!(self.open(ask.file)), Open::Draft);
                 let Some(draft) = self.draft.as_mut().filter(|_| drafting) else { return said(Error::Value) };
                 v.push(draft, from)?;
+                Answer { size: draft.size(), ..done }
+            }
+            (file::PATCH, Data::From(from)) => {
+                let drafting = matches!(held!(self.open(ask.file)), Open::Draft);
+                let Some(draft) = self.draft.as_mut().filter(|_| drafting) else { return said(Error::Value) };
+                if ask.at % file::BLOCK != 0 || from.len() as u64 % file::BLOCK != 0 || ask.at + from.len() as u64 > draft.size() - draft.size() % file::BLOCK {
+                    return said(Error::Value);
+                }
+                v.patch(draft, ask.at, from)?;
                 Answer { size: draft.size(), ..done }
             }
             (file::COMMIT | file::REPLACE, _) => {

@@ -189,6 +189,12 @@ impl Camera {
         Ok(true)
     }
 
+    /// Comprime in JPEG l'ultimo quadro intero, non specchiato, in `out` (PSRAM, allineato a 128). Va chiamata tra un
+    /// [`Camera::frame`] e il successivo: fino ad allora quel quadro non lo tocca nessuno.
+    pub fn snap(&mut self, out: &mut [u8], quality: u8, pause: fn()) -> Result<usize, crate::jpeg::Squeeze> {
+        crate::jpeg::squeeze(&self.frames[1 - self.filling], out, quality, pause)
+    }
+
     /// Le misure partono dal prossimo quadro.
     pub fn measure(&mut self) {
         self.running.as_mut().expect("camera spenta").1.measure();

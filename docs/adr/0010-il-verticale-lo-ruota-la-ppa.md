@@ -20,7 +20,7 @@ Una fascia sola costa 0,23 ms: chi cambia un pulsante non ricompone tutto.
 - Si compone come adesso, in fasce larghe 600, nella RAM interna; a portarle nel framebuffer, già ruotate, è la PPA al posto del DMA di oggi.
 - Le fasce verticali sono di 32 righe: sul pannello sono 64 byte per riga, una riga di cache. Più basse costano quasi uguale.
 - Vale nei due versi (90 e 270 gradi), e il capovolto è un caso in più della stessa funzione.
-- Corregge in parte `docs/adr/0003`: là la PPA era esclusa per comporre i giochi, sulla base di misure altrui. Per ruotare conviene, misurato.
+- Corregge in parte l'[ADR 0003](0003-ppu-vettoriale.md): là la PPA era esclusa per comporre i giochi, sulla base di misure altrui. Per ruotare conviene, misurato.
 
 ## Che cosa resta
 - `run` della libreria aspetta girando a vuoto: serve la versione che lascia lavorare il core, come per il DMA.

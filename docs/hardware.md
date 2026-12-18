@@ -1,6 +1,6 @@
 # Inventario dell'hardware
 
-Scheda Guition JC1060P470C_I_W_Y, revisione V3. Audit del 2026-12-15 via USB con `fw/audit`
+Scheda Guition JC1060P470C_I_W_Y, revisione V3 (etichetta della scatola: SKU 10153004-V3). Schemi e pinout: quelli della V3. Audit del 2026-12-15 via USB con `fw/audit`
 (`cd fw\audit; cargo run --release`): ogni componente viene interrogato sul suo bus. Si può rifare quando si vuole.
 
 ## Presenti: hanno risposto
@@ -8,26 +8,28 @@ Scheda Guition JC1060P470C_I_W_Y, revisione V3. Audit del 2026-12-15 via USB con
 | --- | --- | --- |
 | ESP32-P4 v3.2 | esptool | flash 16 MB; 36 °C durante l'audit |
 | PSRAM 32 MB | scritta e riletta tutta, 0 errori per 3 giri | interna al chip |
-| Display JD9165 1024x600 | acceso con `fw/display`, visto dall'utente | MIPI-DSI 2 linee, reset GPIO0, luce GPIO23 |
+| Display JD9165 1024x600 | acceso con `fw/display`, verificato a occhio | MIPI-DSI 2 linee, reset GPIO0, luce GPIO23 |
 | Touch GT911 | id "911", firmware 0x1060, risoluzione dichiarata **1085x600** | I2C 0x5D (risponde anche a 0x14), reset GPIO22, INT GPIO21 |
 | **Camera OV02C10** (2 MP) | id 0x5602 nei registri 300A/300B; **immagini a 30 quadri/s** il 2026-12-15 | I2C 0x36, MIPI-CSI a 1 linea, 1288x728 RAW10; 1164 righe da 28,50 us |
 | Codec audio ES8311 | id 83 11 | I2C 0x18; I2S MCLK 13, BCLK 12, WS 10, DOUT 9, DIN 48 |
-| Microfono | livello fermo a 13 a stanza vuota, salti fino a 780 con l'utente nella stanza (`fw/audio`); qualità non valutata | ingresso analogico del codec ES8311 |
+| Microfono | livello fermo a 13 a stanza vuota, salti fino a 780 con una persona vicina (`fw/audio`); qualità non valutata | ingresso analogico del codec ES8311 |
 | Orologio, probabile RX8130 | i secondi avanzano (49 -> 51 in 2,1 s); il modello non ha un id | I2C 0x32 |
 | Ethernet IP101 | id 0243:0c54, indirizzo 1, cavo scollegato | MDC 31, MDIO 52, reset 51, RMII 28/29/30/34/35/49/50 |
 | ESP32-C6 (Wi-Fi/BT) | firmware ESP-Hosted 2.3.2; collegato in SDIO a 4 bit e 40 MHz, trova le reti Wi-Fi | CLK 18, CMD 19, D0-D3 14-17, reset GPIO54 (alto = acceso) |
+| microSD (slot 0) | lettura a 18,3 MB/s, scrittura e formattazione in exFAT ([ADR 0013](adr/0013-microsd-che-cosa-si-legge.md)); provata con una scheda SDHC da 8 GB | CLK 43, CMD 44, D0-D3 39-42, alimentata da LDO4 |
 
 Bus I2C comune: SDA GPIO7, SCL GPIO8. Indirizzi visti: 0x14, 0x18, 0x32, 0x36, 0x5D.
 
 ## Guasti
-- **Flash da 16 MB, 2026-12-16**: legge e scrive, non cancella più, e nei primi MB un bit ogni 128 byte resta a 1. Prove in `docs/log.md`. Il sistema parte dalla microSD: `docs/avvio-sd.md`.
-- **Corrente, 2026-12-16**: da una porta USB del PC la scheda si spegne per un istante con luce all'80% e radio accesa. Dal PC luce al 35% e radio a 11 dBm. Con un alimentatore non provato.
+Riguardano l'esemplare di sviluppo, non il modello.
+
+- **Flash da 16 MB, 2026-12-16**: legge e scrive, non cancella più, e nei primi MB un bit ogni 128 byte resta a 1. Prove nel [diario](log.md). Il sistema parte dalla microSD: [avvio-sd.md](avvio-sd.md).
+- **Corrente, 2026-12-16**: da una porta USB del PC la scheda si spegne per un istante con luce all'80% e radio accesa. Dal PC la luce scende al 35% solo mentre la radio lavora, e la radio sta a 11 dBm ([avvio-usb.md](avvio-usb.md)). Con un alimentatore non provato.
 
 ## Non accertati
 | componente | cosa sappiamo | come si verifica |
 | --- | --- | --- |
-| Altoparlante | **nessuna cassa rilevata**: `fw/audio` suona 800 e 1000 Hz, l'utente vicino alla scheda non sente niente e il microfono nemmeno, con GPIO11 sia alto sia basso. La nota arriva al codec (copia interna del DAC). Non provati: stadio analogico d'uscita e amplificatore | collegare una piccola cassa al connettore a 2 poli e rifare la prova |
-| **microSD** | scheda dell'utente da 7600 MB: risponde, si presenta come "SD08G" (costruttore 0x27), alta capacità. Interrogata in sola lettura il 2026-12-15 | leggerla davvero: driver sullo slot 0, tappa B |
+| Altoparlante | **nessuna cassa rilevata**: `fw/audio` suona 800 e 1000 Hz, all'orecchio, vicino alla scheda, non si sente niente e il microfono nemmeno, con GPIO11 sia alto sia basso. La nota arriva al codec (copia interna del DAC). Non provati: stadio analogico d'uscita e amplificatore | collegare una piccola cassa al connettore a 2 poli e rifare la prova |
 | Batteria | GPIO53 legge ~2690 su 4095, non calibrato: non dice se una batteria è collegata | misurare con e senza batteria |
 | RS485 | il firmware di fabbrica usa UART1, TX 26, RX 27 | serve un altro dispositivo RS485 |
 
@@ -60,5 +62,5 @@ confermati dalle risposte, D0-D3 del C6 dal collegamento a 4 bit; la batteria no
 ## Driver pronti (`fw/bsp`)
 
 - Luminosità: PWM 20 kHz su GPIO23 generato dall'RMT. Verificata leggendo il piedino, non ancora a occhio.
-- Touch: il GT911 risponde e si legge senza errori. Provato dall'utente col dito: funziona. La scala 1085 -> 1024 ai bordi non è stata misurata.
+- Touch: il GT911 risponde e si legge senza errori. Provato col dito: funziona. La scala 1085 -> 1024 ai bordi non è stata misurata.
 - Istruzioni vettoriali PIE: si accendono per core (CSR 0x7F2), i cicli hardware con 0x7F1. Servono le codifiche xespv 2.2.

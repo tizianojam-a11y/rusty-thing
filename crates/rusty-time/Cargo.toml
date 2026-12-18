@@ -2,6 +2,8 @@
 name = "rusty-time"
 version = "0.0.1"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 publish = false
 description = "Data e ora: calendario, fuso dell'Europa centrale, ora da internet (SNTP)."
 

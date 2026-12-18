@@ -1,6 +1,6 @@
-# 0017 — La rete delle app, i numeri a caso e la cassaforte
+# ADR 0017: la rete delle app, i numeri a caso e la cassaforte
 
-2026-12-16. Contratto `rusty-abi` versione 4.
+Data: 2026-12-16. Stato: accettata. Contratto `rusty-abi` versione 4. La cassaforte è passata sulla microSD, cifrata, con l'[ADR 0023](0023-le-impostazioni-sulla-microsd-cifrate.md).
 
 ## Decisioni
 

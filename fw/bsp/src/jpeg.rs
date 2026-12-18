@@ -15,7 +15,7 @@ use core::sync::atomic::{AtomicBool, Ordering, fence};
 use esp_hal::{
     dma::aligned::{DmaAlignedMut, DmaAlignedRef},
     interrupt::{self},
-    jpeg::Encoder,
+    jpeg::{EncodeConfig, Encoder, PixelFormat, Subsampling},
     peripherals::{DMA2D_RX_CH0, DMA2D_TX_CH0, Interrupt, JPEG},
     ram,
 };
@@ -48,6 +48,39 @@ pub enum Refusal {
 pub fn install(_jpeg: JPEG<'static>, _tx: DMA2D_TX_CH0<'static>, _rx: DMA2D_RX_CH0<'static>) {
     interrupt::bind_handler(Interrupt::DMA2D_IN_CH0, pixels::arrived_0);
     READY.store(true, Ordering::Release);
+}
+
+/// Perché una foto non si è compressa.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Squeeze {
+    /// Il chip lo sta usando qualcun altro.
+    Busy,
+    /// Non ci sta in `out`.
+    Full,
+    /// Il chip si è lamentato.
+    Failed,
+}
+
+/// Comprime un'immagine della camera in `out`, che è in PSRAM e allineato a 128 byte, in 4:2:0. Mentre il chip lavora
+/// chiama `pause`, che lascia il core a qualcun altro. Dice quanti byte.
+pub(crate) fn squeeze(image: &crate::pixels::Image, out: &mut [u8], quality: u8, pause: fn()) -> Result<usize, Squeeze> {
+    if !READY.load(Ordering::Acquire) || TAKEN.swap(true, Ordering::Acquire) {
+        return Err(Squeeze::Busy);
+    }
+    // SAFETY: li ha consumati `install`, e `TAKEN` dice che nessun altro li sta usando.
+    let mut chip = unsafe { Encoder::new(JPEG::steal(), DMA2D_TX_CH0::steal(), DMA2D_RX_CH0::steal()) };
+    chip.set_pause(Some(pause));
+    // Un quadro di 1288 × 728 si comprime in 10 ms circa: dopo mezzo secondo non arriva più.
+    chip.set_timeout(Some(esp_hal::time::Duration::from_millis(500)));
+    let config = EncodeConfig { width: image.width() as u16, height: image.height() as u16, quality, input_format: PixelFormat::Rgb565Le, subsampling: Subsampling::Yuv420 };
+    let done = chip.encode(image.bytes_for_chip(), out, config);
+    drop(chip);
+    Channel::<0>::reset();
+    TAKEN.store(false, Ordering::Release);
+    done.map_err(|e| match e {
+        esp_hal::jpeg::Error::OutputTooSmall => Squeeze::Full,
+        _ => Squeeze::Failed,
+    })
 }
 
 /// Un'immagine che si sta sciogliendo. Se la si lascia, il chip si ferma.

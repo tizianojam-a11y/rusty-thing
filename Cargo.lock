@@ -73,6 +73,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "alleycat"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-fx",
+ "rusty-ppu",
+ "rusty-sdk",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -853,6 +863,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "foto"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-fx",
+ "rusty-sdk",
+ "rusty-time",
+]
+
+[[package]]
 name = "futures"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1507,6 +1527,7 @@ name = "paratrooper"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "rusty-fx",
  "rusty-ppu",
  "rusty-sdk",
  "rusty-ui",
@@ -1912,6 +1933,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustis"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-fx",
+ "rusty-sdk",
+]
+
+[[package]]
 name = "rustls"
 version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2065,6 +2095,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-fx"
+version = "0.0.1"
+dependencies = [
+ "libm",
+ "rusty-type",
+ "rusty-ui",
+]
+
+[[package]]
 name = "rusty-hal"
 version = "0.0.1"
 
@@ -2185,7 +2224,9 @@ dependencies = [
 name = "rusty-sim"
 version = "0.0.1"
 dependencies = [
+ "alleycat",
  "files",
+ "foto",
  "jpeg-encoder",
  "mail",
  "minifb",
@@ -2195,12 +2236,14 @@ dependencies = [
  "prez",
  "projects",
  "rpassword",
+ "rustis",
  "rustls",
  "rustls-rustcrypto",
  "rusty-build",
  "rusty-calc",
  "rusty-demo",
  "rusty-fs",
+ "rusty-fx",
  "rusty-hal",
  "rusty-link",
  "rusty-mail",

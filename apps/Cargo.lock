@@ -62,6 +62,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "alleycat"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-fx",
+ "rusty-ppu",
+ "rusty-sdk",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -166,6 +176,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "carico"
+version = "0.1.0"
+dependencies = [
+ "rusty-sdk",
 ]
 
 [[package]]
@@ -587,6 +604,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "foto"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-fx",
+ "rusty-sdk",
+ "rusty-time",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1002,6 +1029,7 @@ name = "paratrooper"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "rusty-fx",
  "rusty-ppu",
  "rusty-sdk",
  "rusty-ui",
@@ -1327,6 +1355,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustis"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-fx",
+ "rusty-sdk",
+]
+
+[[package]]
 name = "rustls"
 version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1449,6 +1486,15 @@ dependencies = [
 [[package]]
 name = "rusty-fs"
 version = "0.0.1"
+
+[[package]]
+name = "rusty-fx"
+version = "0.0.1"
+dependencies = [
+ "libm",
+ "rusty-type",
+ "rusty-ui",
+]
 
 [[package]]
 name = "rusty-hal"

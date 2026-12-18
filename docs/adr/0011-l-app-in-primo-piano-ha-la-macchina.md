@@ -1,7 +1,7 @@
 # ADR 0011: l'app in primo piano ha la macchina
 
-Data: 2026-12-15. Stato: regola decisa, su richiesta dell'utente ("quando parte una app monopolizza le risorse"). Il caricatore delle app
-**non esiste ancora** (piano, A3-A6): qui c'è ciò che dovrà rispettare.
+Data: 2026-12-15. Stato: accettata. Scritta prima del caricatore delle app (piano, A3-A6), che la rispetta dall'[ADR 0014](0014-le-app-nel-livello-utente.md) in poi.
+Il principio: quando parte un'app, ha per sé le risorse della macchina.
 
 ## Punto di partenza, misurato
 Sistema sulla scheda, Wi-Fi collegato, schermo fermo, finestre da 10 s senza quadri:

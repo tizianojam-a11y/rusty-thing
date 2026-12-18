@@ -35,6 +35,7 @@ pub mod files;
 mod heap;
 #[cfg(feature = "jpeg")]
 pub mod jpeg;
+pub mod camera;
 pub mod net;
 #[cfg(not(target_os = "none"))]
 pub mod pc;

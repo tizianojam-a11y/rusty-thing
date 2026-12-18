@@ -422,6 +422,15 @@ impl Draft {
         p.data.map(|(data, ..)| data).ok_or(Error::Device)
     }
 
+    /// Riscrive i primi `len` byte di `data` a partire da `at`, su ciò che è già scritto: `at` e `len` multipli di 512, e
+    /// dopo c'è almeno un altro byte scritto. Per l'intestazione che si sa solo alla fine. Dalla versione 9 del sistema.
+    pub async fn patch(&mut self, data: Buffer, len: usize, at: u64) -> Result<Buffer, Error> {
+        let len = len.min(data.len());
+        let (p, a) = exchange(Parcel { op: file::PATCH, file: self.0.0, at, data: Some((data, len, false)), ..Parcel::default() }).await;
+        a?;
+        p.data.map(|(data, ..)| data).ok_or(Error::Device)
+    }
+
     /// Gli dà il nome. Se è occupato dà [`Error::Exists`] e si può riprovare. `changed`: di quando è, `None` per adesso.
     pub async fn save(&mut self, path: &str, changed: Option<When>) -> Result<(), Error> {
         self.name(file::COMMIT, path, changed).await

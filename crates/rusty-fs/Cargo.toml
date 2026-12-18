@@ -2,6 +2,8 @@
 name = "rusty-fs"
 version = "0.0.1"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 publish = false
 description = "Legge le schede: tabelle GPT e MBR, exFAT, FAT32 e FAT16. Niente memoria dinamica, niente unsafe."
 

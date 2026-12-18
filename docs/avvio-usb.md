@@ -1,13 +1,13 @@
 # Avviare il tablet dal PC, senza flash
 
-La flash di questa scheda non cancella più (`docs/log.md`, «La flash è guasta»). Il sistema può stare tutto in RAM: lo manda il PC.
+Sulla scheda di sviluppo la flash non cancella più ([hardware.md](hardware.md), e il [diario](log.md) del 2026-12-16, "La flash è guasta"). Il sistema può stare tutto in RAM: lo manda il PC.
 
 ```
 cd fw\system; cargo build --release --features usb-boot --target-dir target-usb
 python tools\usbboot.py
 ```
 
-Serve `pip install esptool`. Ci vogliono 27 secondi. Spegnendo torna il sistema che sta sulla microSD (`docs/avvio-sd.md`): questo serve per provare. Le impostazioni sono le stesse.
+Serve `pip install esptool`; la porta si sceglie con `--port`. Ci vogliono 27 secondi. Spegnendo torna il sistema che sta sulla microSD ([avvio-sd.md](avvio-sd.md)): questo serve per provare. Le impostazioni sono le stesse.
 
 ## Come funziona
 1. `usbboot.py` aggancia la ROM e le fa mettere nella RAM interna la parte del sistema che sta lì (99 KB), poi la fa partire da `_usb_boot_entry`.
@@ -29,7 +29,8 @@ Su una porta USB del PC, con la luce all'80%, **la scheda si spegne per un istan
 Non è un riavvio del programma: i registri LP tornano a zero, come quando manca la corrente.
 
 - In `fw/system` la luce resta bassa per 1,5 s, e poi sale in un secondo. Vale per ogni avvio.
-- Dal PC non supera il 35%.
+- Dal PC scende al 35% solo mentre la radio si accende o cerca le reti, e al 12% mentre entra in una rete (non fra un
+  tentativo e l'altro). Il resto del tempo è quella scelta: al 100% col Wi-Fi collegato non è caduta (2026-12-17).
 - Con un alimentatore da 5 V e 2 A non è stato ancora provato.
 
 **Attenzione al log**: dopo una caduta la ROM prova la flash rotta, che si pianta e fa scattare un watchdog. Il `rst:0x7` che si legge è di quel secondo riavvio, non del primo.

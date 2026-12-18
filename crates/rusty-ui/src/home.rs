@@ -33,7 +33,7 @@ use rusty_hal::{SCREEN_H, SCREEN_W, TouchState, button};
 use rusty_time::DateTime;
 
 /// Ciò che fa parte del sistema. Le cartelle vere sono in `apps/`.
-pub static SYSTEM: [Item; 7] = {
+pub static SYSTEM: [Item; 8] = {
     macro_rules! suite {
         ($suite:literal, [$($app:literal),*]) => {{
             const CARD: &str = include_str!(concat!("../../../apps/", $suite, "/suite.toml"));
@@ -56,8 +56,9 @@ pub static SYSTEM: [Item; 7] = {
         suite!("sandbox.suite", ["projects.app", "try.app", "publish.app"]),
         suite!("house.suite", ["lights.app", "climate.app", "sensors.app"]),
         suite!("youtube.suite", ["search.app", "watch.app"]),
-        suite!("games.suite", ["paratrooper.app", "alleycat.app"]),
+        suite!("games.suite", ["paratrooper.app", "alleycat.app", "rustis.app"]),
         suite!("sd.suite", ["files.app"]),
+        suite!("foto.suite", ["foto.app", "video.app"]),
         suite!("office.suite", ["mail.app", "pdf.app", "word.app", "xcel.app", "prez.app"]),
     ]
 };
@@ -205,7 +206,22 @@ struct Thumb {
     dragging: bool,
 }
 
+/// Che cosa ha fatto un dito sulle orbite: il sistema lo scrive nel registro, per capire i tocchi che non prendono.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tap {
+    /// Appoggiato in `(x, y)`, su un lato: sul corpo `on`, o su nessuno; `moving`, l'orbita girava ancora.
+    Down { x: i32, y: i32, left: bool, on: Option<usize>, moving: bool },
+    /// Staccato: `opened` il corpo scelto o aperto, `dragged` se ha girato l'orbita.
+    Up { opened: Option<usize>, dragged: bool },
+}
+
+/// Quanto può ballare il dito di un tocco prima che diventi un trascinamento. Il pollice che preme si schiaccia e si
+/// sposta di qualche pixel: 14, come nei pulsanti, ne perdeva.
+const TAP_SLOP: i32 = 28;
+
 pub struct HomeScreen {
+    /// L'ultimo tocco sulle orbite, per il registro.
+    taps: [Option<Tap>; 2],
     view: View,
     dirty: Bands,
     pointer: Pointer,
@@ -245,6 +261,7 @@ pub struct HomeScreen {
 impl HomeScreen {
     pub const fn new(lang: Lang, brightness: u8) -> Self {
         Self {
+            taps: [None; 2],
             view: View::Space,
             dirty: Bands::ALL,
             pointer: Pointer::new(),
@@ -382,6 +399,18 @@ impl HomeScreen {
     }
 
     /// Le fasce cambiate dall'ultima chiamata, da passare a [`crate::Buffers::plan`].
+    /// I tocchi sulle orbite dall'ultima volta, per il registro.
+    pub fn take_taps(&mut self) -> [Option<Tap>; 2] {
+        core::mem::take(&mut self.taps)
+    }
+
+    fn note(&mut self, tap: Tap) {
+        match self.taps.iter_mut().find(|t| t.is_none()) {
+            Some(free) => *free = Some(tap),
+            None => self.taps = [self.taps[1], Some(tap)],
+        }
+    }
+
     pub fn take_dirty(&mut self) -> Bands {
         if matches!(self.view, View::Running(_)) {
             return self.settings.take_dirty();
@@ -532,15 +561,18 @@ impl HomeScreen {
                     _ => return,
                 };
                 let orbit = self.orbit(side);
-                // Un dito su un'orbita che gira la ferma, e basta.
-                let on = if orbit.moving() { None } else { orbit.hit(x, y) };
+                // Un dito su un'orbita che corre la ferma, e basta. Ma quella che si sta solo posando sul suo corpo
+                // si lascia toccare: dopo un tocco ci mette mezzo secondo, e il secondo tocco andava perso.
+                let moving = orbit.spinning();
+                let on = if moving { None } else { orbit.hit(x, y) };
                 orbit.grab(y, now);
                 self.thumb = Some(Thumb { side, on, from: (x, y), since: now, dragging: false });
+                self.note(Tap::Down { x, y, left: side == Side::Left, on, moving });
                 self.dirty = Bands::ALL;
             }
             Gesture::Move { x, y } => {
                 let Some(mut t) = self.thumb else { return };
-                if !t.dragging && (y - t.from.1).abs().max((x - t.from.0).abs()) > SLOP {
+                if !t.dragging && (y - t.from.1).abs().max((x - t.from.0).abs()) > TAP_SLOP {
                     // Riparte da qui, così il corpo non salta.
                     (t.dragging, t.on) = (true, None);
                     self.orbit(t.side).grab(y, now);
@@ -555,6 +587,7 @@ impl HomeScreen {
                 let Some(t) = self.thumb.take() else { return };
                 self.orbit(t.side).release(now);
                 self.dirty = Bands::ALL;
+                self.note(Tap::Up { opened: t.on, dragged: t.dragging });
                 if let Some(i) = t.on {
                     let chosen = self.orbit(t.side).focus() == i;
                     self.orbit(t.side).turn_to(i);
@@ -944,7 +977,7 @@ mod tests {
             let Shown::Suite(suite, m) = world else { panic!() };
             assert_eq!(home.apps.iter().flatten().count(), suite.apps.len(), "{}", suite.folder);
             // Una suite accesa ha almeno un'app che si apre.
-            let opens = home.apps.iter().flatten().any(|a| a.ready(&["rusty.sd.files", "rusty.games.paratrooper", "rusty.sandbox.projects", "rusty.office.mail", "rusty.office.pdf", "rusty.office.word", "rusty.office.xcel", "rusty.office.prez"]));
+            let opens = home.apps.iter().flatten().any(|a| a.ready(&["rusty.sd.files", "rusty.games.paratrooper", "rusty.sandbox.projects", "rusty.office.mail", "rusty.office.pdf", "rusty.office.word", "rusty.office.xcel", "rusty.office.prez", "rusty.foto.photo", "rusty.foto.video"]));
             assert_eq!(opens, world.ready(&[]), "{}", suite.folder);
             for lang in Lang::ALL {
                 assert!(TITLE.width(world.name(lang).chars()) <= WORLD_AT.w);

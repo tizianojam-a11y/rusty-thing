@@ -56,8 +56,8 @@ rusty_desk::words! {
     GoogleHelp: "Non è quella di Google. Sono 16 lettere che crei dal PC su myaccount.google.com/apppasswords, con la verifica in due passaggi attiva. Puoi ritirarla quando vuoi.", "Not your Google password. It is 16 letters you create on a PC at myaccount.google.com/apppasswords, with 2-Step Verification on. You can revoke it at any time.";
     Password: "Password", "Password";
     PasswordHelp: "Se il tuo gestore offre una password per le app, usa quella. Resta nella memoria del tablet.", "If your provider offers app passwords, use one. It stays in the memory of the tablet.";
-    Client: "Numero dell'app", "Application ID";
-    ClientHelp: "Microsoft non accetta più password dalle app. Serve un'app registrata da te su entra.microsoft.com: copia qui il suo «ID applicazione (client)». I passi sono in docs/posta.md.", "Microsoft no longer accepts passwords from apps. Register one at entra.microsoft.com and copy its “Application (client) ID” here. The steps are in docs/posta.md.";
+    Client: "ID dell'app", "Application ID";
+    ClientHelp: "Microsoft non accetta più password, nemmeno quelle per le app. Serve un'app registrata da te su entra.microsoft.com: copia qui il suo «ID applicazione (client)», 32 cifre e lettere (i trattini si possono saltare). I passi sono in docs/posta.md.", "Microsoft no longer accepts passwords, not even app passwords. Register an app at entra.microsoft.com and copy its “Application (client) ID” here: 32 digits and letters (dashes are optional). The steps are in docs/posta.md.";
     Code: "Dai il permesso a Microsoft", "Give Microsoft your permission";
     CodeHelp: "Da un PC o dal telefono apri l'indirizzo qui sotto, scrivi questo codice ed entra col tuo account.", "On a PC or a phone open the address below, type this code and sign in with your account.";
     Waiting: "Il tablet se ne accorge da solo.", "The tablet will notice by itself.";
@@ -66,7 +66,8 @@ rusty_desk::words! {
     SendServer: "Il server per spedire", "Outgoing mail server";
     ServerHelp: "Lo dice il tuo gestore, di solito nella pagina «configura un programma di posta».", "Your provider lists it, usually under “set up a mail program”.";
     BadAddress: "Questo indirizzo non può essere giusto.", "This address cannot be right.";
-    BadClient: "Sono 32 cifre e lettere da 0 a f, a gruppi.", "It is 32 digits and letters from 0 to f, in groups.";
+    BadClient: "Sembra un ID dell'app, ma non torna: sono esattamente 32 cifre e lettere da 0 a f.", "This looks like an Application ID, but it is not right: exactly 32 digits and letters from 0 to f.";
+    NoAppPassword: "Questa sembra una password per le app: Microsoft non le accetta più («basic authentication is disabled»). Serve l'«ID applicazione (client)» da entra.microsoft.com.", "This looks like an app password: Microsoft no longer accepts them (“basic authentication is disabled”). You need the “Application (client) ID” from entra.microsoft.com.";
     Offline: "Il tablet non è collegato a internet.", "The tablet is not connected to the internet.";
     NoServer: "Il server non risponde.", "The server does not answer.";
     Unsafe: "Il server non dimostra di essere lui: non gli si dà la password.", "The server cannot prove who it is: it will not get your password.";

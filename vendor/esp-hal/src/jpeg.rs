@@ -100,6 +100,7 @@ pub struct Encoder<'d> {
     channels: Channels<'d>,
     _guard: GenericPeripheralGuard<{ Peripheral::Jpeg as u8 }>,
     timeout: Option<Duration>,
+    pause: Option<fn()>,
 }
 
 impl<'d> Encoder<'d> {
@@ -116,7 +117,15 @@ impl<'d> Encoder<'d> {
             _guard: GenericPeripheralGuard::new(),
             _memory: MemoryPower::force_on(),
             timeout: None,
+            pause: None,
         }
+    }
+
+    /// Sets what to do while waiting for completion, instead of spinning: for example, yield
+    /// to other tasks for a short while. `None` spins (the default).
+    #[instability::unstable]
+    pub fn set_pause(&mut self, pause: Option<fn()>) {
+        self.pause = pause;
     }
 
     /// Sets the software timeout for JPEG completion.
@@ -366,7 +375,10 @@ impl<'d> Encoder<'d> {
             if timeout.is_some_and(|(start, timeout)| start.elapsed() >= timeout) {
                 return Err(Error::Timeout);
             }
-            core::hint::spin_loop();
+            match self.pause {
+                Some(pause) => pause(),
+                None => core::hint::spin_loop(),
+            }
         }
     }
 }

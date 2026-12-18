@@ -1,6 +1,6 @@
 # ADR 0013: microSD, che cosa si legge e che cosa no
 
-Data: 2026-12-15. Stato: deciso con l'utente ("exFAT... non è l'anello per dominarli?"). La **lettura** è fatta (`rusty-fs`, `fw/sd`). Anche la scrittura e la formattazione in exFAT, provate sul PC e sulla scheda; in FAT la scrittura no.
+Data: 2026-12-15. Stato: accettata. La **lettura** è fatta (`rusty-fs`, `fw/sd`). Anche la scrittura e la formattazione in exFAT, provate sul PC e sulla scheda; in FAT la scrittura no. Il permesso delle app ai file è nell'[ADR 0015](0015-i-file-per-le-app.md).
 
 ## Decisione
 
@@ -19,8 +19,8 @@ La **tabella delle partizioni** è un'altra cosa rispetto al formato: si leggono
    prima i dati, poi la mappa dei blocchi, per ultima la voce nella cartella. Un file a metà allora non compare, e quelli di prima restano.
 3. Spostare una cartella dentro sé stessa si rifiuta: sparirebbe con tutto ciò che contiene. Altrove si può, e cambia solo il suo posto.
 4. Nelle impostazioni c'è **Rimuovi**: chiude tutto e dice quando si può sfilare.
-4. Le prove usano immagini di schede create sul PC, e il loro contenuto si controlla con gli strumenti del PC. Sulla scheda vera
-   dell'utente si comincia **in sola lettura**.
+5. Le prove usano immagini di schede create sul PC, e il loro contenuto si controlla con gli strumenti del PC. Su una scheda vera
+   si comincia **in sola lettura**.
 
 ## Come si scrive in exFAT
 - Ogni modifica va subito sulla scheda, e diventa vera con **una sola scrittura di un blocco**. `tests/write.rs` toglie la corrente dopo

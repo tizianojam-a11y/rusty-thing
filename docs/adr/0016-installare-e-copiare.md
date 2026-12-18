@@ -1,4 +1,4 @@
-# 0016 - Installare è copiare, e ogni file ha la sua app
+# ADR 0016: installare è copiare, e ogni file ha la sua app
 
 Data: 2026-12-16. Stato: accettata. Completa il passo B3 del piano.
 

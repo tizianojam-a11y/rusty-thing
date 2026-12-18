@@ -2,6 +2,8 @@
 name = "rusty-sim"
 version = "0.0.1"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 description = "Simulatore su PC: finestra 1024x600 al posto del pannello, mouse al posto del touch, stessa PPU della scheda."
 
 [dependencies]
@@ -17,12 +19,16 @@ png = "0.17"
 # Le app, provate dentro il sistema finto: `sim/tests`.
 [dev-dependencies]
 files = { path = "../apps/src/files" }
+foto = { path = "../apps/src/foto" }
 mail = { path = "../apps/src/mail" }
 pdf = { path = "../apps/src/pdf" }
 word = { path = "../apps/src/word" }
 xcel = { path = "../apps/src/xcel" }
 prez = { path = "../apps/src/prez" }
 paratrooper = { path = "../apps/src/paratrooper" }
+rustis = { path = "../apps/src/rustis" }
+alleycat = { path = "../apps/src/alleycat" }
+rusty-fx = { path = "../crates/rusty-fx" }
 projects = { path = "../apps/src/projects" }
 # L'officina vera, con un finto Claude: `tests/projects.rs`.
 rusty-build = { path = "../tools/build-server" }

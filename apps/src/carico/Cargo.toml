@@ -1,0 +1,11 @@
+[package]
+name = "carico"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "Carica sulla microSD i file scelti sul PC (tools/sdload.py), e toglie le cartelle delle prove. Si usa una volta e basta."
+
+[dependencies]
+rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc"] }

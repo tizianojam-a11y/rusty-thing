@@ -1,6 +1,6 @@
 # ADR 0014: le app girano nel livello utente
 
-Data: 2026-12-16. Stato: accettata ("Sì parti" dell'utente al kernel per le app). Rispetta l'ADR 0011: l'app in primo piano ha la macchina.
+Data: 2026-12-16. Stato: accettata. Rispetta l'ADR 0011: l'app in primo piano ha la macchina.
 
 ## Che cosa sa fare il chip, misurato
 Sonda `fw/kernel --features user`, chip v3.2:

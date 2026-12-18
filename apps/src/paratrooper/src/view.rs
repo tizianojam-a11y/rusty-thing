@@ -9,7 +9,7 @@ use core::fmt::Write;
 use rusty_ppu::{MAX_LAYERS, Rgb565, Scene, rgb};
 use rusty_sdk::Picture;
 use rusty_ui::{
-    Align, Painter, R12, Rect,
+    Align, Painter, Rect,
     font::{BODY, SMALL, TITLE},
     theme::{Color, DARK, mix},
 };
@@ -22,7 +22,15 @@ const SPRITES: usize = 512;
 /// Dove si tocca per fermarsi.
 pub const PAUSE: Rect = Rect { x: W as i32 - 88, y: 0, w: 88, h: 64 };
 /// Il tasto per tornare alla schermata iniziale del tablet: c'è quando il gioco è fermo.
-pub const EXIT: Rect = Rect { x: W as i32 / 2 - 100, y: 362, w: 200, h: 52 };
+/// La parola del tasto per uscire.
+pub fn exit_word(english: bool) -> &'static str {
+    if english { ENGLISH.exit } else { ITALIAN.exit }
+}
+
+pub const EXIT: Rect = {
+    let a = rusty_fx::exit::AREA;
+    Rect { x: a.x, y: a.y, w: a.w, h: a.h }
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -238,11 +246,13 @@ pub struct Frame<'a> {
     wave: Line,
     record: Line,
     best: bool,
+    /// Il tasto per uscire, uguale in tutti i giochi.
+    exit: &'a rusty_fx::Exit,
 }
 
 impl<'a> Frame<'a> {
     /// `best`: questa partita ha fatto il record. `drift`: quanto si sono spostate le nuvole, in punti.
-    pub fn new(art: &'a Art, stage: &'a Stage, g: &Game, mode: Mode, (record, best): (u32, bool), english: bool, drift: f32, (dx, dy): (i32, i32)) -> Self {
+    pub fn new(art: &'a Art, exit: &'a rusty_fx::Exit, stage: &'a Stage, g: &Game, mode: Mode, (record, best): (u32, bool), english: bool, drift: f32, (dx, dy): (i32, i32)) -> Self {
         let words = if english { &ENGLISH } else { &ITALIAN };
         let mut layers = [None; MAX_LAYERS];
         let mut back = art.layer();
@@ -267,6 +277,7 @@ impl<'a> Frame<'a> {
             wave: Line::new(format_args!("{} {}", words.wave, g.wave)),
             record: Line::new(format_args!("{} {record}", words.record)),
             best,
+            exit,
         }
     }
 }
@@ -292,8 +303,9 @@ impl Picture for Frame<'_> {
             p.label(&SMALL, Rect::new(640, 0, 280, 64), Align::Right, self.record.text().chars(), Color::Dim, Color::Screen);
         }
         if self.mode != Mode::Play {
-            p.round(EXIT, R12, Color::Key, Color::Screen);
-            p.label(&BODY, EXIT, Align::Center, w.exit.chars(), Color::Text, Color::Key);
+            drop(p);
+            self.exit.paint(rows, width, y);
+            p = Painter::new(rows, width, y as i32, &DARK);
         }
         let mut line = |font, y, text: &str, ink| p.label(font, Rect::new(0, y, width as i32, 44), Align::Center, text.chars(), ink, Color::Screen);
         match self.mode {

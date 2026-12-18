@@ -2,6 +2,8 @@
 name = "rusty-word"
 version = "0.0.1"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 publish = false
 description = "Rusty-thing: i documenti di testo. Legge e scrive .docx e .txt, si modificano, si annulla, e ciò che non si tocca resta identico."
 

@@ -1,6 +1,6 @@
-# 0006 - Le impostazioni in un registro circolare sulla flash
+# ADR 0006: le impostazioni in un registro circolare sulla flash
 
-Data: 2026-12-15. Stato: accettata.
+Data: 2026-12-15. Stato: superata dall'[ADR 0023](0023-le-impostazioni-sulla-microsd-cifrate.md) da quando la flash della scheda di sviluppo è guasta e il sistema parte dalla microSD. Resta valida per una scheda con la flash sana.
 
 ## Decisione
 - Le impostazioni stanno nella partizione `nvs` (24 KB, sei settori) che espflash prevede già: un firmware nuovo non le tocca.

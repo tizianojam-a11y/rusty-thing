@@ -76,11 +76,12 @@ def main():
     a.add_argument("to", nargs="?")
     a.add_argument("--port", default="COM3")
     a.add_argument("--seconds", type=float, default=30, help="quanto mostrare il registro")
+    a.add_argument("--elf", default=usbboot.ELF, help="il sistema da installare")
     a = a.parse_args()
     if a.what in ("file", "loader"):
         open(a.to, "wb").write(system() if a.what == "file" else loader())
     elif a.what == "install":
-        data, t = system(), time.localtime()
+        data, t = system(a.elf), time.localtime()
         stamp = (t.tm_year - 1980) << 25 | t.tm_mon << 21 | t.tm_mday << 16 | t.tm_hour << 11 | t.tm_min << 5 | t.tm_sec // 2
         assert DESK.start + len(data) <= NOTE
         note = struct.pack("<4sII", b"SAVE", len(data), stamp)

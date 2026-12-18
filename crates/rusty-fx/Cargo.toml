@@ -1,0 +1,13 @@
+[package]
+name = "rusty-fx"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "Effetti per i giochi: fusioni RGB565, scritte come maschere con bagliore, scintille, fasce da ridisegnare."
+
+[dependencies]
+rusty-type = { path = "../rusty-type" }
+rusty-ui = { path = "../rusty-ui" }
+libm = "0.2"

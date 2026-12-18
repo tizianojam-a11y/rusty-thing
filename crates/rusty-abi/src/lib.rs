@@ -14,7 +14,7 @@
 
 /// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD. 3: aprire un file con un'altra app. 4: internet,
 /// numeri a caso, l'ora, e ciò che l'app vuole ritrovare. 5: le foto JPEG sciolte dal chip.
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 
 /// I numeri delle chiamate.
 pub mod call {
@@ -83,6 +83,31 @@ pub mod call {
     /// `() -> righe`. Aspetta la prossima fascia e dice quante righe ha, zero quando sono finite. Quella di prima torna al chip,
     /// che intanto riempie. [`Error::Device`](super::Error) se il file è rovinato.
     pub const BAND: u32 = 23;
+    /// `(x, y, modo) -> stato`. Accende la camera e ne mette l'anteprima, [`camera::PREVIEW`](super::camera::PREVIEW), in
+    /// `(x, y)` di ogni quadro che l'app manda a schermo: l'app lascia libero quel rettangolo. `modo` è fatto di
+    /// [`camera::ON`](super::camera::ON) e [`camera::MIRROR`](super::camera::MIRROR); senza `ON` la spegne. Dice
+    /// [`camera::LIVE`](super::camera::LIVE) quando l'immagine è pronta, zero mentre si accende;
+    /// [`Error::Gone`](super::Error) se la camera non risponde. Vuole il permesso `camera = yes`. Dalla versione 9.
+    pub const CAMERA: u32 = 24;
+    /// `(dove, byte, qualità) -> byte`. Aspetta il prossimo quadro intero della camera, [`camera::WIDTH`](super::camera::WIDTH)
+    /// × [`camera::HEIGHT`](super::camera::HEIGHT), e lo comprime in JPEG col chip, qualità da 1 a 100. `dove` e `byte` multipli
+    /// di 128. [`Error::Full`](super::Error) se non ci sta, [`Error::Busy`](super::Error) se la camera è spenta o il chip
+    /// JPEG è occupato. L'immagine non è specchiata. Dalla versione 9.
+    pub const SNAP: u32 = 25;
+}
+
+/// La camera, per le app che hanno il permesso.
+pub mod camera {
+    /// Il quadro intero di [`SNAP`](super::call::SNAP).
+    pub const WIDTH: u32 = 1288;
+    pub const HEIGHT: u32 = 728;
+    /// L'anteprima che il sistema mette nello schermo dell'app.
+    pub const PREVIEW: (u32, u32) = (644, 364);
+    pub const ON: u32 = 1;
+    /// L'anteprima come in uno specchio: per chi si guarda.
+    pub const MIRROR: u32 = 2;
+    /// La camera dà già l'immagine.
+    pub const LIVE: u32 = 1;
 }
 
 /// Le foto JPEG, che il chip scioglie da solo. Intestazioni e tabelle le legge l'app: il sistema controlla solo le misure.
@@ -212,6 +237,11 @@ pub mod file {
     /// Come [`COMMIT`], ma un file con quel nome viene sostituito, tutto insieme: anche se manca la corrente resta intero quello di
     /// prima, o c'è quello nuovo. Dalla versione 6.
     pub const REPLACE: u32 = 13;
+    /// Riscrive blocchi interi già scritti del file in preparazione `file`: `data` va a `at`, ed entrambi sono multipli di
+    /// [`BLOCK`]. Serve per ciò che si sa solo alla fine, come quanti fotogrammi ha un video. Dalla versione 9.
+    pub const PATCH: u32 = 14;
+    /// Il pezzo di file che [`PATCH`] riscrive.
+    pub const BLOCK: u64 = 512;
 
     /// File e cartelle aperti insieme.
     pub const OPEN_MOST: usize = 8;

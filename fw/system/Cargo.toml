@@ -2,6 +2,8 @@
 name = "rusty-system"
 version = "0.0.1"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 publish = false
 description = "Rusty-thing: il sistema che gira sulla scheda. Per ora le impostazioni."
 
@@ -20,6 +22,8 @@ sd-test = []
 sd-format-test = []
 # Apre e chiude cento volte un'app, poi una che sbaglia, una che si blocca, una che mente, e le scene della PPU.
 app-test = []
+# All'avvio apre una volta `apps/src/carico`: i file scelti col PC vanno sulla microSD (`tools/sdload.py`).
+carico = []
 # Guasti fatti apposta, 20 secondi dopo l'avvio: un errore, una pila finita, un ciclo senza uscita, un lock mai lasciato
 # sul core 1, e lo stesso sul core 0, dove ferma anche la guardia.
 fall-test = ["fault"]
@@ -61,6 +65,7 @@ esp-bootloader-esp-idf = { version = "0.7.0", features = ["esp32p4"] }
 log = "0.4"
 static_cell = "2"
 heapless = "0.9"
+sha2 = { version = "0.11", default-features = false }
 critical-section = "1.2"
 
 [profile.release]

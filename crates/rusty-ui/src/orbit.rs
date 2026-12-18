@@ -19,6 +19,10 @@ const PITCH: i32 = 150;
 
 /// Raggio dei corpi, tutti uguali.
 pub const BODY: i32 = 44;
+/// Fin dove un tocco prende un corpo, dal suo centro: quasi metà della strada fino al vicino, che è a 165 pixel.
+/// Con 56 un pollice un po' storto andava a vuoto.
+pub const REACH: i32 = 78;
+const _: () = assert!(2 * REACH < RADIUS * STEP * 6283 / 4096 / 1000);
 
 /// La costante di tempo con cui un'orbita lasciata libera si ferma.
 const SETTLE_US: i64 = 85_000;
@@ -120,6 +124,11 @@ impl Orbit {
         self.grip.is_some() || self.at != self.target
     }
 
+    /// Gira davvero, non si sta solo posando sul corpo dove si ferma: un tocco adesso la fermerebbe a metà.
+    pub fn spinning(&self) -> bool {
+        self.grip.is_some() || (self.at - self.target).abs() > ONE / 2
+    }
+
     /// Un corpo più in là (`1`, giù) o più in qua (`-1`, su), senza uscire dai capi.
     pub fn step(&mut self, by: i8) {
         let to = (self.nearest(self.target) as i32 + by as i32).clamp(0, (self.count - 1).max(0));
@@ -198,13 +207,17 @@ impl Orbit {
         (x, PIVOT.1 * 16 + ((r * 16 * (sin >> 3)) >> 12))
     }
 
-    /// Il corpo sotto il dito.
+    /// Il corpo sotto il dito: il più vicino, fino a [`REACH`] pixel dal suo centro.
     pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
-        (0..self.count as usize).find(|&i| {
-            let c = self.body(i).circle;
-            let (dx, dy, r) = (x * 16 - c.x, y * 16 - c.y, c.r + 12 * 16);
-            dx.abs() < r && dy.abs() < r && dx * dx + dy * dy < r * r
-        })
+        (0..self.count as usize)
+            .map(|i| {
+                let c = self.body(i).circle;
+                let (dx, dy) = ((x * 16 - c.x) as i64, (y * 16 - c.y) as i64);
+                (dx * dx + dy * dy, i)
+            })
+            .filter(|&(d, _)| d < (REACH as i64 * 16).pow(2))
+            .min()
+            .map(|(_, i)| i)
     }
 }
 

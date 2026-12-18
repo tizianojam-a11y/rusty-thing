@@ -2,6 +2,8 @@
 name = "rusty-kernel-test"
 version = "0.0.1"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 publish = false
 description = "Prove e misure del kernel sulla scheda."
 

@@ -90,6 +90,8 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 pub static SAID: Mutex<RefCell<heapless::String<{ abi::TALE }>>> = Mutex::new(RefCell::new(heapless::String::new()));
 /// C'è un'app: il touch guarda se l'utente la vuole chiudere.
 static OPEN: AtomicBool = AtomicBool::new(false);
+/// L'app aperta ha acceso la camera, col permesso: può scattare da tutti e due i fili.
+static SNAPS: AtomicBool = AtomicBool::new(false);
 
 /// Ciò che serve solo al primo filo: lo schermo, la luce, le dita.
 struct Front<'a> {
@@ -105,6 +107,9 @@ struct Front<'a> {
     /// Le dita già giù all'apertura non contano finché non si staccano.
     held: bool,
     frames: u32,
+    /// Può usare la camera; e dove ne vuole l'anteprima, e se allo specchio.
+    camera: bool,
+    eye: Option<(usize, usize, bool)>,
 }
 
 /// Ciò che il sistema presta all'app finché c'è.
@@ -119,6 +124,9 @@ pub struct Stage<'a> {
     pub opener: &'a dyn Fn(&str) -> Option<&'static str>,
     /// Dove l'app scrive a chi passa la mano.
     pub baton: Baton<'a>,
+    /// L'anteprima della camera, per le app che hanno il permesso; e come l'utente la vuole vedere.
+    pub preview: Option<&'a mut rusty_bsp::camera::Preview>,
+    pub look: rusty_camera::Look,
 }
 
 /// Chi risponde alle chiamate di un filo.
@@ -154,8 +162,9 @@ fn over(end: sockets::End) -> Error {
     }
 }
 
+/// Il prossimo stato delle dita: uno a quadro, così un tocco breve arriva all'app anche se è durato meno di un quadro.
 fn fingers() -> TouchState {
-    critical_section::with(|cs| super::FINGERS.borrow(cs).get()).0
+    super::take_fingers().0.0
 }
 
 impl Front<'_> {
@@ -166,20 +175,36 @@ impl Front<'_> {
             let now = rt::now();
             let (touch, light) = self.stage.idle.step(&fingers(), &service::gamepad(), now);
             self.held &= touch.count > 0;
+            // Come nei menu: dal PC la luce scende solo ai picchi della radio.
+            let full = super::fed_light(self.stage.brightness, super::strain());
             self.stage.light.set(match light {
-                Light::Full => self.stage.brightness,
-                Light::Dim => self.stage.brightness.div_ceil(4),
+                Light::Full => full,
+                Light::Dim => full.div_ceil(4),
                 Light::Off => 0,
             });
             if light != Light::Off || user::doomed() {
+                if let Some((_, _, mirror)) = self.eye {
+                    crate::camera::want(Some(rusty_camera::Look { straight: !mirror, ..self.stage.look }));
+                }
                 return if self.held { TouchState::default() } else { touch };
             }
+            // Al buio la camera si spegne: si guarda solo ciò che si vede.
+            crate::camera::want(None);
             rt::park_until(now + 1_000_000);
         }
     }
 
     fn show(&mut self) -> Result<u32, Error> {
         self.look();
+        // L'anteprima va sopra a ciò che l'app ha disegnato, nel rettangolo che lei lascia libero.
+        if let (Some((x, y, _)), Some(preview)) = (self.eye, self.stage.preview.as_deref_mut())
+            && matches!(crate::camera::state(), rusty_ui::camera::State::Live { .. })
+        {
+            let put = preview.put(self.stage.panel.back_buffer(), SCREEN_W, (x, y));
+            if !matches!(rt::block_on_until(put, rt::now() + 50_000), Some(Ok(_))) {
+                warn!("camera: l'anteprima non arriva all'app");
+            }
+        }
         // Aspetta, lasciando il core, finché il quadro di prima è a schermo.
         if rt::block_on_until(self.stage.panel.shown(), rt::now() + 100_000).is_none() || self.stage.panel.present().is_err() {
             return Err(Error::Device);
@@ -436,6 +461,58 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
         }
     }
 
+    /// Accende o spegne la camera, e dice com'è.
+    fn camera(&mut self, x: u32, y: u32, mode: u32) -> Result<u32, Error> {
+        let front = self.front.as_mut().ok_or(Error::Busy)?;
+        if !front.camera {
+            return Err(Error::Denied);
+        }
+        let (w, h) = abi::camera::PREVIEW;
+        if mode & abi::camera::ON == 0 {
+            front.eye = None;
+            SNAPS.store(false, Ordering::Release);
+            crate::camera::want(None);
+            return Ok(0);
+        }
+        if x + w > SCREEN_W as u32 || y + h > SCREEN_H as u32 {
+            return Err(Error::Value);
+        }
+        if front.eye.is_none() {
+            info!("{}: accende la camera", front.id);
+        }
+        let mirror = mode & abi::camera::MIRROR != 0;
+        front.eye = Some((x as usize, y as usize, mirror));
+        SNAPS.store(true, Ordering::Release);
+        crate::camera::want(Some(rusty_camera::Look { straight: !mirror, ..front.stage.look }));
+        match crate::camera::state() {
+            rusty_ui::camera::State::Live { .. } => Ok(abi::camera::LIVE),
+            rusty_ui::camera::State::Starting => Ok(0),
+            rusty_ui::camera::State::Missing => Err(Error::Gone),
+        }
+    }
+
+    /// Comprime il prossimo quadro intero nella memoria dell'app.
+    fn snap(&mut self, at: u32, len: u32, quality: u32) -> Result<u32, Error> {
+        // Anche dal secondo filo, che non ha `front`: vale ciò che ha deciso il primo.
+        if !SNAPS.load(Ordering::Acquire) {
+            return Err(if self.front.as_ref().is_some_and(|f| !f.camera) { Error::Denied } else { Error::Busy });
+        }
+        if at % 128 != 0 || len % 128 != 0 || len == 0 || !self.memory.holds(at, len, true) {
+            return Err(Error::Pointer);
+        }
+        if !(1..=100).contains(&quality) {
+            return Err(Error::Value);
+        }
+        // SAFETY: memoria dell'app, controllata qui sopra; l'app aspetta qui finché il chip non ha finito.
+        let out = unsafe { core::slice::from_raw_parts_mut(at as *mut u8, len as usize) };
+        match crate::camera::snap(out, quality as u8) {
+            Ok(n) => Ok(n as u32),
+            Err(rusty_bsp::jpeg::Squeeze::Full) => Err(Error::Full),
+            Err(rusty_bsp::jpeg::Squeeze::Busy) => Err(Error::Busy),
+            Err(rusty_bsp::jpeg::Squeeze::Failed) => Err(Error::Device),
+        }
+    }
+
     fn filed(&mut self, at: u32, len: u32) -> Result<u32, Error> {
         let len = len.min(size_of::<file::Answer>() as u32);
         if self.front.is_none() {
@@ -521,6 +598,8 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
             call::JPEG => self.photo(a, b),
             call::BAND => one(self.band()),
             call::SHOW => one(self.front.as_mut().ok_or(Error::Busy)?.show()),
+            call::CAMERA => one(self.camera(a, b, c)),
+            call::SNAP => one(self.snap(a, b, c)),
             _ => Err(Error::Unknown),
         }
     }
@@ -665,7 +744,8 @@ impl Hall {
     }
 
     /// Come [`Hall::open`], col programma nella cartella dell'app sulla microSD.
-    pub fn open_card<E: Mem2MemEngine>(&mut self, launch: &Launch, stage: Stage, note: &Note, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
+    /// `print`: l'impronta che il programma deve avere, per quelli che il sistema stesso ha messo sulla microSD.
+    pub fn open_card<E: Mem2MemEngine>(&mut self, launch: &Launch, print: Option<&[u8; 32]>, stage: Stage, note: &Note, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
         let t = rt::now();
         let mut path = heapless::String::<{ file::PATH }>::new();
         for part in [launch.place, "/", launch.file] {
@@ -682,7 +762,16 @@ impl Hall {
             Ok((file, size)) => {
                 info!("{}: {} KB letti in {} us", launch.id, size / 1024, rt::now() - t);
                 let t = rt::now();
-                let image = self.load(launch.id, &file[..size], launch.quota);
+                let image = match print {
+                    Some(print) if crate::programs::fingerprint(&file[..size]) != *print => {
+                        log::error!("{}: il programma sulla microSD non è quello del sistema", launch.id);
+                        Err(Trouble::File)
+                    }
+                    _ => self.load(launch.id, &file[..size], launch.quota),
+                };
+                if print.is_some() {
+                    info!("{}: impronta controllata in {} us", launch.id, rt::now() - t);
+                }
                 // Il file non serve più: la sua memoria torna libera prima che l'app parta.
                 self.psram.release(FILE);
                 return self.start(t, launch.id, image, launch.quota, stage, note, lane, helper);
@@ -818,12 +907,13 @@ impl Hall {
             SECOND.borrow(cs).set(None);
             SAID.borrow_ref_mut(cs).clear();
         });
-        let held = fingers().count > 0;
+        super::flush_fingers();
+        let held = super::fingers_now().count > 0;
         let mut door = Door {
             memory: &memory,
             space: &space,
             blits: lane.blits(),
-            front: Some(Front { stage, helper, sp: stack_2 + pile, card: quota.card, net: quota.net, id: name, held, frames: 0 }),
+            front: Some(Front { stage, helper, sp: stack_2 + pile, card: quota.card, net: quota.net, id: name, held, frames: 0, camera: quota.camera, eye: None }),
             screen: Task::current(),
             photo: None,
         };
@@ -848,6 +938,10 @@ impl Hall {
         }
         if quota.net {
             sockets::close_all();
+        }
+        if quota.camera {
+            SNAPS.store(false, Ordering::Release);
+            crate::camera::want(None);
         }
         let shown = door.front.as_ref().map_or(0, |f| f.frames);
         // Aspetta la copia in corso, se c'è.

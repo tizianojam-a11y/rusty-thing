@@ -1,0 +1,17 @@
+[package]
+name = "alleycat"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "Rusty-Cat: un gatto rosso corre di notte per i vicoli, con sette piani di parallasse. Gioco, disegni e nome nostri."
+
+[dependencies]
+rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc"] }
+rusty-ppu = { path = "../../../crates/rusty-ppu" }
+rusty-fx = { path = "../../../crates/rusty-fx" }
+libm = "0.2"
+
+[target.'cfg(target_os = "none")'.dependencies]
+rusty-ppu = { path = "../../../crates/rusty-ppu", features = ["esp32p4"] }

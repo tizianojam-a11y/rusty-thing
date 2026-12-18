@@ -1,6 +1,6 @@
 # ADR 0008: un'app è una cartella, una suite è una cartella di app
 
-Data: 2026-12-15. Stato: accettata (idea dell'utente).
+Data: 2026-12-15. Stato: accettata.
 
 ## Decisione
 - Un'app è una cartella `nome.app`: la scheda `app.toml`, l'icona, uno o più programmi in `bin/`, i suoi moduli in `lib/`, i suoi

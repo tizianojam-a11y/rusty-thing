@@ -1,0 +1,11 @@
+id = rusty.foto.photo
+name = Foto
+name.en = Photos
+version = 0.2.0
+main = bin/foto
+card = yes
+camera = yes
+# Le scritte si disegnano coi caratteri veri: un po' di pila per il loro rasterizzatore.
+stack = 24
+# Due fondi e una foto intera, le miniature della galleria, e nella vista tre foto a misura di schermo più una intera.
+memory = 12288

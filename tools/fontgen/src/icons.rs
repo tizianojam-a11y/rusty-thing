@@ -578,6 +578,53 @@ fn cat(p: P) -> bool {
     polyline(p, &head) < THIN || eye(11.8) || eye(20.2) || inside(p, &[(14.4, 20.2), (17.6, 20.2), (16.0, 22.2)])
 }
 
+/// Una macchina fotografica: il corpo, la gobba, l'obiettivo e il lampo. Lo stesso disegno lo ha fatto la prima volta uno
+/// script, con la stessa ricetta.
+fn camera_body(p: P) -> bool {
+    let rr = |x0: f32, y0: f32, x1: f32, y1: f32, r: f32| {
+        let (cx, cy) = (p.0.clamp(x0 + r, x1 - r), p.1.clamp(y0 + r, y1 - r));
+        (p.0 - cx) * (p.0 - cx) + (p.1 - cy) * (p.1 - cy) <= r * r
+    };
+    let body = rr(3.0, 9.0, 29.0, 27.0, 3.5) || rr(10.0, 5.5, 20.0, 10.0, 1.5);
+    let d = ((p.0 - 16.0) * (p.0 - 16.0) + (p.1 - 17.5) * (p.1 - 17.5)).sqrt();
+    body && !(4.2..6.3).contains(&d) && !rr(23.0, 11.5, 26.5, 14.0, 1.0)
+}
+
+/// Una foto: la cornice, il sole, due montagne.
+fn picture(p: P) -> bool {
+    let rr = |x0: f32, y0: f32, x1: f32, y1: f32, r: f32| {
+        let (cx, cy) = (p.0.clamp(x0 + r, x1 - r), p.1.clamp(y0 + r, y1 - r));
+        (p.0 - cx) * (p.0 - cx) + (p.1 - cy) * (p.1 - cy) <= r * r
+    };
+    let frame = rr(3.0, 6.0, 29.0, 26.0, 3.0) && !rr(5.5, 8.5, 26.5, 23.5, 1.5);
+    let sun = (p.0 - 21.0) * (p.0 - 21.0) + (p.1 - 12.5) * (p.1 - 12.5) <= 2.6 * 2.6;
+    let below = |x0: f32, top: f32, x1: f32| p.1 <= 23.5 && p.0 > x0 && p.0 < x1 && p.1 >= top + (p.0 - (x0 + x1) / 2.0).abs() * 2.0 * (23.5 - top) / (x1 - x0);
+    frame || sun || below(5.5, 13.0, 21.0) || below(14.0, 16.5, 26.5)
+}
+
+/// Una cinepresa: il corpo e l'obiettivo a tromba.
+fn movie_camera(p: P) -> bool {
+    let rr = |x0: f32, y0: f32, x1: f32, y1: f32, r: f32| {
+        let (cx, cy) = (p.0.clamp(x0 + r, x1 - r), p.1.clamp(y0 + r, y1 - r));
+        (p.0 - cx) * (p.0 - cx) + (p.1 - cy) * (p.1 - cy) <= r * r
+    };
+    let body = rr(3.0, 10.0, 21.0, 25.0, 3.0);
+    let t = ((p.0 - 21.0) / 8.0).clamp(0.0, 1.0);
+    let half = 2.5 + 5.0 * t;
+    let lens = p.0 >= 20.0 && p.0 <= 29.0 && (p.1 - 17.5).abs() <= half;
+    let dot = (p.0 - 8.0) * (p.0 - 8.0) + (p.1 - 14.5) * (p.1 - 14.5) <= 1.8 * 1.8;
+    (body || lens) && !dot
+}
+
+/// Blocchi impilati e uno che cade: Rustis. Lo stesso disegno lo ha fatto la prima volta uno script, con la stessa ricetta.
+fn blocks(p: P) -> bool {
+    [(5.0, 19.0, true), (13.0, 19.0, true), (21.0, 19.0, true), (13.0, 11.0, true), (21.0, 3.0, false)].iter().any(|&(x, y, fill)| {
+        let within = p.0 >= x && p.0 < x + 7.0 && p.1 >= y && p.1 < y + 7.0;
+        let hollow = p.0 >= x + 1.5 && p.0 < x + 5.5 && p.1 >= y + 1.5 && p.1 < y + 5.5;
+        within && (fill || !hollow)
+    })
+}
+
 /// Una microSD, con lo spigolo tagliato e i contatti.
 fn card(p: P) -> bool {
     let edge = [(8.0, 5.0), (19.5, 5.0), (24.5, 10.0), (24.5, 27.0), (8.0, 27.0), (8.0, 5.0)];
@@ -634,7 +681,7 @@ pub const APP_SIZE: usize = 64;
 
 /// Le suite e le app di `apps/`: la cartella e l'icona.
 pub fn apps() -> Vec<(&'static str, Image)> {
-    let shapes: [(&'static str, fn(P) -> bool); 30] = [
+    let shapes: [(&'static str, fn(P) -> bool); 34] = [
         ("settings.suite", gear),
         ("settings.suite/wifi.app", wifi),
         ("settings.suite/bluetooth.app", bluetooth),
@@ -657,8 +704,12 @@ pub fn apps() -> Vec<(&'static str, Image)> {
         ("games.suite", gamepad),
         ("games.suite/paratrooper.app", parachute),
         ("games.suite/alleycat.app", cat),
+        ("games.suite/rustis.app", blocks),
         ("sd.suite", card),
         ("sd.suite/files.app", folder),
+        ("foto.suite", picture),
+        ("foto.suite/foto.app", camera_body),
+        ("foto.suite/video.app", movie_camera),
         ("office.suite", case),
         ("office.suite/mail.app", letter),
         ("office.suite/pdf.app", book),

@@ -6,7 +6,10 @@
 use core::cell::Cell;
 use critical_section::Mutex;
 use log::{info, warn};
-use rusty_bsp::camera::{Camera, Fault, SENSOR};
+use rusty_bsp::{
+    camera::{Camera, Fault, SENSOR},
+    jpeg::Squeeze,
+};
 use rusty_camera::{Auto, Look, Plan};
 use rusty_rt as rt;
 use rusty_ui::camera::State;
@@ -15,6 +18,58 @@ use rusty_ui::camera::State;
 static WANTED: Mutex<Cell<Option<Look>>> = Mutex::new(Cell::new(None));
 static STATE: Mutex<Cell<State>> = Mutex::new(Cell::new(State::Starting));
 static TASK: Mutex<Cell<Option<rt::Task>>> = Mutex::new(Cell::new(None));
+/// Uno scatto chiesto da un'app: dove va, quanto è grande, la qualità e chi aspetta. Poi la risposta.
+static SNAP: Mutex<Cell<Option<Ask>>> = Mutex::new(Cell::new(None));
+static SNAPPED: Mutex<Cell<Option<Result<usize, Squeeze>>>> = Mutex::new(Cell::new(None));
+
+#[derive(Clone, Copy)]
+struct Ask {
+    at: *mut u8,
+    len: usize,
+    quality: u8,
+    who: rt::Task,
+}
+
+// SAFETY: `at` è memoria dell'app che aspetta, ferma finché non c'è la risposta.
+unsafe impl Send for Ask {}
+
+/// Comprime il prossimo quadro intero in `out`, che sta in PSRAM, allineato a 128 byte. Aspetta: un quadro, più la
+/// compressione. `Busy` se la camera non sta dando immagini.
+pub fn snap(out: &mut [u8], quality: u8) -> Result<usize, Squeeze> {
+    if !matches!(state(), State::Live { .. }) {
+        return Err(Squeeze::Busy);
+    }
+    let ask = Ask { at: out.as_mut_ptr(), len: out.len(), quality, who: rt::Task::current() };
+    let task = critical_section::with(|cs| {
+        SNAPPED.borrow(cs).set(None);
+        SNAP.borrow(cs).set(Some(ask));
+        TASK.borrow(cs).get()
+    });
+    if let Some(task) = task {
+        task.unpark();
+    }
+    let until = rt::now() + 1_000_000;
+    loop {
+        if let Some(done) = critical_section::with(|cs| SNAPPED.borrow(cs).take()) {
+            return done;
+        }
+        if rt::now() >= until || wanted().is_none() {
+            // Non arriva: la richiesta non deve restare, perché la memoria dopo non è più di nessuno.
+            critical_section::with(|cs| SNAP.borrow(cs).set(None));
+            // Se il task l'ha già presa, finisce tra poco: si aspetta che lo dica.
+            while critical_section::with(|cs| SNAPPED.borrow(cs).get()).is_none() && rt::now() < until + 600_000 {
+                rt::sleep(2_000);
+            }
+            return critical_section::with(|cs| SNAPPED.borrow(cs).take()).unwrap_or(Err(Squeeze::Busy));
+        }
+        rt::park_until(until);
+    }
+}
+
+/// Mentre il chip comprime, gli altri lavorano.
+fn nap() {
+    rt::sleep(250);
+}
 
 /// Un quadro dura 33 ms: dopo questo tempo non arriva più.
 const PATIENCE: u64 = 300_000;
@@ -79,6 +134,8 @@ pub fn run(mut camera: Camera, screen: rt::Task) -> ! {
 /// Un quadro dopo l'altro, finché qualcuno guarda.
 fn show(camera: &mut Camera, auto: &mut Auto, last: &mut Option<Plan>, screen: rt::Task, opened: u64) -> Result<(), Fault> {
     let (mut count, mut steps, mut lost, mut late) = (0, 0, 0, 0);
+    // Scatti fatti, e il più lento: solo numeri, mai che cosa si vede.
+    let mut snaps = (0u32, 0u64);
     let (mut strength, mut ready) = (None, false);
     let mut first = None;
     if let Some(plan) = last {
@@ -111,6 +168,17 @@ fn show(camera: &mut Camera, auto: &mut Auto, last: &mut Option<Plan>, screen: r
             None => return Err(Fault::Silent),
         }
         let begun = *first.get_or_insert(rt::now());
+        // Un'app vuole questo quadro, ed è già pronto da comprimere.
+        if let Some(ask) = critical_section::with(|cs| SNAP.borrow(cs).take()) {
+            let t = rt::now();
+            // SAFETY: memoria dell'app che aspetta in `snap`, controllata da chi l'ha chiesta, ferma fino alla risposta.
+            let out = unsafe { core::slice::from_raw_parts_mut(ask.at, ask.len) };
+            let done = camera.snap(out, ask.quality, nap);
+            critical_section::with(|cs| SNAPPED.borrow(cs).set(Some(done)));
+            ask.who.unpark();
+            snaps.0 += 1;
+            snaps.1 = snaps.1.max(rt::now() - t);
+        }
         match count % EVERY {
             2 => camera.measure(),
             3 => {
@@ -133,6 +201,9 @@ fn show(camera: &mut Camera, auto: &mut Auto, last: &mut Option<Plan>, screen: r
                         "camera: {count} quadri, uno ogni {} us, {lost} persi; luce {mean}, grigi {}, {plan:?}",
                         (rt::now() - begun) / (count + lost - 1).max(1) as u64, reading.white
                     );
+                    if snaps.0 > 0 {
+                        info!("camera: {} scatti compressi, il più lento in {} us", snaps.0, snaps.1);
+                    }
                 }
             }
             _ => {}

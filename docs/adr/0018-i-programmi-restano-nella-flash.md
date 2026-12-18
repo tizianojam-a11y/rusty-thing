@@ -1,6 +1,11 @@
-# 0018 — I programmi delle app restano nella flash
+# ADR 0018: i programmi delle app restano nella flash
 
-2026-12-16. Completa ADR 0004.
+Data: 2026-12-16. Stato: superata in parte. Completa l'ADR 0004.
+
+> **Aggiornamento.** Poche ore dopo questa decisione la flash della scheda di sviluppo si è guastata (non cancella più). Il sistema
+> ora parte dalla microSD o dal PC (build `usb-boot`, [avvio-sd.md](../avvio-sd.md), [avvio-usb.md](../avvio-usb.md)), e i programmi
+> delle app arrivano con lui in PSRAM. Per non pagarli due volte, i programmi grandi stanno sulla microSD:
+> [ADR 0025](0025-i-programmi-grandi-sulla-microsd.md). Quanto segue vale per una scheda con la flash sana.
 
 ## Il problema
 

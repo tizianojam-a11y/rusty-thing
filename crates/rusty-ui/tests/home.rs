@@ -335,7 +335,7 @@ fn dirty_bands_never_miss_a_pixel() {
         let mut buffers = Buffers::<3>::new();
         let (mut back, mut front, mut at) = (0, 0, None::<(i32, i32)>);
         let mut views = std::collections::HashSet::new();
-        for step in 0..1500 {
+        for step in 0..2500 {
             match rng.below(30) {
                 0 => r.h.settings.wifi.set_status(Status::Idle),
                 1 => r.h.settings.wifi.set_status(Status::Connected { ip: [10, 0, 0, 1] }),

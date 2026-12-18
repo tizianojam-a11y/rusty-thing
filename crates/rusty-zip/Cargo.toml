@@ -2,6 +2,8 @@
 name = "rusty-zip"
 version = "0.0.1"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 publish = false
 description = "Rusty-thing: gli archivi zip e l'XML che sta dentro ai documenti d'ufficio. Si legge, si cambia una parte, e il resto si ricopia com'è."
 

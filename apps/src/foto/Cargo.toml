@@ -1,0 +1,26 @@
+[package]
+name = "foto"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "Foto e Video: la camera del tablet, con galleria e lettore. Foto JPEG e video MJPEG sulla microSD."
+
+[dependencies]
+rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc", "jpeg"] }
+rusty-fx = { path = "../../../crates/rusty-fx" }
+rusty-time = { path = "../../../crates/rusty-time" }
+libm = "0.2"
+
+[[bin]]
+name = "foto"
+path = "src/bin/foto.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "video"
+path = "src/bin/video.rs"
+test = false
+bench = false

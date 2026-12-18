@@ -2,6 +2,8 @@
 name = "rusty-catalog"
 version = "0.0.1"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 publish = false
 description = "Rusty-thing: le app installate sulla microSD, lette dalla cartella App. no_std, la memoria la dà chi chiama."
 

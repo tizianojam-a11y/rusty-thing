@@ -1,6 +1,6 @@
-# 0020 — I documenti si riscrivono il meno possibile
+# ADR 0020: i documenti si riscrivono il meno possibile
 
-2026-12-16.
+Data: 2026-12-16. Stato: accettata.
 
 ## Il problema
 

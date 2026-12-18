@@ -111,7 +111,16 @@ impl Robot {
         Self::launch_with(reader, english, main, start, opens, "")
     }
 
-    fn launch_with(reader: Reader, english: bool, main: fn(App), (document, state): (&str, &[u8]), opens: &'static [&'static str], tale: &str) -> (Self, thread::JoinHandle<u32>) {
+    /// Come [`Robot::start`], per un'app che non sta mai ferma (un titolo animato): non aspetta lo schermo fermo.
+    pub fn start_live(reader: Reader, english: bool, main: fn(App)) -> (Self, thread::JoinHandle<u32>) {
+        Self::launch_full(reader, english, main, ("", b""), &[], "", false)
+    }
+
+    fn launch_with(reader: Reader, english: bool, main: fn(App), start: (&str, &[u8]), opens: &'static [&'static str], tale: &str) -> (Self, thread::JoinHandle<u32>) {
+        Self::launch_full(reader, english, main, start, opens, tale, true)
+    }
+
+    fn launch_full(reader: Reader, english: bool, main: fn(App), (document, state): (&str, &[u8]), opens: &'static [&'static str], tale: &str, settle: bool) -> (Self, thread::JoinHandle<u32>) {
         assert!(READER.set(reader).is_ok());
         let stage = Stage { finger: None, frame: vec![0; 1024 * 600], shown: Instant::now(), frames: 0, ready: false, over: false, state: state.into(), document: document.into(), opens, tale: tale.into(), handed: None };
         let robot = Self(Arc::new(Mutex::new(stage)));
@@ -124,7 +133,9 @@ impl Robot {
             thread::sleep(Duration::from_millis(20));
         }
         thread::sleep(Duration::from_millis(300));
-        robot.still();
+        if settle {
+            robot.still();
+        }
         (robot, app)
     }
 

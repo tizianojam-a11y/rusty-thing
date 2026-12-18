@@ -1,6 +1,6 @@
 # ADR 0012: la camera, senza che la CPU tocchi un pixel
 
-Data: 2026-12-15. Stato: in uso, pagina Camera delle Impostazioni.
+Data: 2026-12-15. Stato: accettata, in uso nella pagina Camera delle Impostazioni. **Modificata dall'[ADR 0026](0026-foto-e-video-sulla-microsd.md)**: l'app Foto può chiedere al sistema di comprimere un quadro in JPEG e salvarlo, quindi l'immagine può lasciare il tablet quando chi lo usa scatta.
 
 ## Il percorso
 ```text
@@ -15,12 +15,12 @@ provato sul PC). Fra un avviso e l'altro dorme.
 
 ## Riservatezza
 - La camera è accesa **solo mentre la sua pagina è aperta**; uscendo si spengono sensore, ricevitore e processore.
-- L'immagine non esce dalla scheda: niente rete, niente file, niente registri. Il tipo `Image` non ha nemmeno un modo per far leggere i
+- L'immagine non esce dalla scheda: niente rete, niente file, niente registri (fino all'ADR 0026: ora escono solo le foto e i video scattati apposta, in JPEG). Il tipo `Image` non ha nemmeno un modo per far leggere i
   punti alla CPU. Nei registri finiscono solo medie e tempi.
 
 ## Regolazione
-- I dati di fabbrica (bianco e colori di 11 luci) sono solo un punto di partenza: all'utente le immagini di fabbrica non piacevano. A giudicare
-  è lui, con i cursori sull'anteprima dal vivo.
+- I dati di fabbrica (bianco e colori di 11 luci) sono solo un punto di partenza: con quelli le immagini non convincevano. A giudicare
+  è chi guarda, con i cursori sull'anteprima dal vivo.
 - Con poca luce, in ordine: 30 ms di esposizione, guadagno fino a 8x, **quadri più lunghi fino a 15 al secondo**, il resto del guadagno
   analogico, e per ultimo quello digitale, che moltiplica anche il rumore. L'esposizione è un multiplo di 10 ms, contro lo sfarfallio delle lampade.
 - Oltre 4x la correzione dei colori si ammorbidisce, perché moltiplica il rumore.

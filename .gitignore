@@ -7,3 +7,8 @@ factory/*.py
 .vscode/
 officina/
 target-*/
+target-names/
+__pycache__/
+*.pyc
+# Immagini e strumenti del firmware di fabbrica: non sono nostri.
+factory/

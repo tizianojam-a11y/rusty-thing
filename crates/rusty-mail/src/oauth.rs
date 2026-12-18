@@ -37,11 +37,16 @@ pub struct Permit {
     pub refresh: String,
 }
 
-/// Il numero di un'app registrata: 32 cifre esadecimali a gruppi.
+/// Il numero di un'app registrata: 32 cifre esadecimali, che Microsoft scrive a gruppi (8-4-4-4-12). Trattini e spazi
+/// si possono mettere o no, anche altrove: sulla tastiera del tablet il trattino è in un'altra pagina. Torna nella forma di Microsoft.
+/// Una «password per le app» non serve: Microsoft risponde «basic authentication is disabled».
 pub fn client(text: &str) -> Option<String> {
-    let t = text.trim().to_ascii_lowercase();
-    let groups: Vec<usize> = t.split('-').map(str::len).collect();
-    (groups == [8, 4, 4, 4, 12] && t.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')).then_some(t)
+    let digits: String = text.chars().filter(|c| !matches!(c, '-' | ' ')).collect::<String>().to_ascii_lowercase();
+    if digits.len() != 32 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let d = &digits;
+    Some(format!("{}-{}-{}-{}-{}", &d[..8], &d[8..12], &d[12..16], &d[16..20], &d[20..]))
 }
 
 pub async fn invite(wire: &mut impl Wire, client: &str) -> Result<Invite, Error> {
@@ -227,7 +232,12 @@ mod tests {
 
     #[test]
     fn app_numbers() {
-        assert!(client(" 01234567-89AB-cdef-0123-456789abcdef ").is_some());
+        let usual = Some(String::from("01234567-89ab-cdef-0123-456789abcdef"));
+        assert_eq!(client(" 01234567-89AB-cdef-0123-456789abcdef "), usual);
+        assert_eq!(client("0123456789abcdef0123456789abcdef"), usual);
+        assert_eq!(client("01234567 89ab cdef 0123 456789abcdef"), usual);
         assert!(client("01234567-89ab-cdef-0123-456789abcde").is_none());
+        assert!(client("abcdefghijklmnop").is_none());
+        assert!(client("0123456789abcdef0123456789abcdeg").is_none());
     }
 }

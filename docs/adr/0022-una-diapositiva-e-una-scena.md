@@ -1,6 +1,6 @@
-# 0022 — Una diapositiva è una scena, e la si dipinge a strisce
+# ADR 0022: una diapositiva è una scena, e la si dipinge a strisce
 
-2026-12-16.
+Data: 2026-12-16. Stato: accettata.
 
 ## Il problema
 

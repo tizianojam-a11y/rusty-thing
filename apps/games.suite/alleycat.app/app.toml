@@ -1,4 +1,10 @@
 id = rusty.games.alleycat
-name = Alley Cat
+name = Rusty-Cat
 version = 0.1.0
 main = bin/alleycat
+# Pila in KB: il filo principale scende fino a 32 KB (la PPU sola ne tiene 14, i disegni a cartone animato fatti
+# all'avvio un paio), misurato con tools/stacks.py.
+stack = 36
+# Memoria in KB: picco misurato 3,1 MB (sim/tests/alleycat_memoria.rs): i tile dei sette piani, la strada per il percorso veloce e i
+# disegni a cartone animato del gatto e del cane. Con metà di margine, perché la memoria si divide in pezzi.
+memory = 5120

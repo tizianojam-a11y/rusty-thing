@@ -22,7 +22,6 @@ use rusty_desk::{
     slide::Felt,
 };
 use rusty_hal::TouchState;
-use rusty_time::DateTime;
 use rusty_type::{
     Look as Letters,
     flow::{Shape, Span, flow, line},

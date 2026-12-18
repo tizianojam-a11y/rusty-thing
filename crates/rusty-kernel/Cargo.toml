@@ -2,6 +2,8 @@
 name = "rusty-kernel"
 version = "0.0.1"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 description = "Il kernel di Rusty-thing: executor async a priorità, canali tipizzati, coda dei timer. no_std, nessuna allocazione."
 
 [dependencies]

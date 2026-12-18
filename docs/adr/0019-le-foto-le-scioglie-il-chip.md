@@ -1,6 +1,6 @@
-# 0019 — Le foto JPEG le scioglie il chip, a fasce
+# ADR 0019: le foto JPEG le scioglie il chip, a fasce
 
-2026-12-16.
+Data: 2026-12-16. Stato: accettata.
 
 ## Il problema
 

@@ -125,7 +125,7 @@
 | 2026-12-16 | dopo eef5531 | programma da 512 KB letto dalla microSD per aprirlo | 42 ms, 12 MB/s | `app-test`, app `guest` |
 | 2026-12-16 | dopo eef5531 | parole sbagliate rileggendo 8 MB dalla microSD | **0**, prima 160-224 | `app-test`, `papers`: il buffer lo scrive il processore prima di ogni lettura |
 | 2026-12-16 | dopo eef5531 | pila del task della microSD: calcolata / misurata | 14512 / 13748 byte su 16384 | gli elenchi delle app stanno in PSRAM; prima 18704 calcolati |
-| 2026-12-16 | dopo c467233 | collegamento cifrato da un'app, dal nome alla fine del saluto: imap.gmail.com / outlook.office365.com | 292 / 161 ms; prima riga del server dopo altri 44 / 109 ms | app `wires`, TLS 1.3, ChaCha20-Poly1305 / AES-256-GCM in software, certificati controllati, Wi-Fi di casa |
+| 2026-12-16 | dopo c467233 | collegamento cifrato da un'app, dal nome alla fine del saluto: imap.gmail.com / outlook.office365.com | 292 / 161 ms; prima riga del server dopo altri 44 / 109 ms | app `wires`, TLS 1.3, ChaCha20-Poly1305 / AES-256-GCM in software, certificati controllati, Wi-Fi domestico |
 | 2026-12-16 | dopo c467233 | scaricamento cifrato di 4 MB in un'app | 274 KB/s | app `wires`, ChaCha20-Poly1305; il limite è la radio in ricezione (380-510 KB/s senza cifratura) |
 | 2026-12-16 | dopo c467233 | cassaforte di un'app: 3000 byte riletti / scritti e verificati | 10-12 / 25-30 ms | `rusty-settings::vault`, 16 settori |
 | 2026-12-16 | dopo c467233 | 600 byte imprevedibili chiesti da un'app | 222-259 us | `rusty-bsp::dice` |

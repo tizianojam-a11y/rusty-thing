@@ -2,6 +2,8 @@
 name = "mail"
 version = "0.1.0"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 publish = false
 description = "Rusty-M4il: la posta di Google, di Microsoft e di chiunque parli IMAP."
 

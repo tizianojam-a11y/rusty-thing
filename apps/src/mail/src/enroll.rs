@@ -232,7 +232,11 @@ impl Enroll {
             }
             Step::Client => {
                 let Some(client) = oauth::client(&text) else {
-                    self.wrong = Some(paragraph(d, Word::BadClient.get(d.lang), Ink::ERROR));
+                    // Una password per le app Microsoft la rifiuta («basic authentication is disabled», provato il 17/12):
+                    // lo si dice qui, invece di farla provare.
+                    let hex = text.bytes().all(|b| b.is_ascii_hexdigit() || matches!(b, b'-' | b' '));
+                    let why = if hex { Word::BadClient } else { Word::NoAppPassword };
+                    self.wrong = Some(paragraph(d, why.get(d.lang), Ink::ERROR));
                     d.redraw();
                     return None;
                 };

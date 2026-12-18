@@ -52,6 +52,20 @@ impl Image {
     pub(crate) fn pointer(&mut self) -> *mut u8 {
         self.at
     }
+
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    /// I suoi byte, ma solo per un chip che li legge col DMA, come il JPEG: la CPU non li guarda mai.
+    pub(crate) fn bytes_for_chip(&self) -> &[u8] {
+        // SAFETY: la memoria è dell'immagine, lunga così; chi la riceve la passa solo all'hardware.
+        unsafe { core::slice::from_raw_parts(self.at, self.width * self.height * 2) }
+    }
 }
 
 /// Gli avvisi del lato che scrive (`dma2d_ll.h`): fine, e i tre errori.

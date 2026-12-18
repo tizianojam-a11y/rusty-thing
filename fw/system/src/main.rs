@@ -21,7 +21,7 @@ mod programs;
 mod storage;
 mod trip;
 
-use core::{cell::Cell, mem::MaybeUninit};
+use core::mem::MaybeUninit;
 use critical_section::Mutex;
 use esp_backtrace::Backtrace;
 use esp_hal::{
@@ -117,18 +117,22 @@ static PROGRAMS: &[(&str, Program)] = &[
     ("rusty.sandbox.projects", program!("projects")),
     ("rusty.sandbox.try", program!("scenes")),
     ("rusty.games.paratrooper", program!("paratrooper")),
+    ("rusty.games.alleycat", program!("alleycat")),
+    ("rusty.games.rustis", program!("rustis")),
     ("rusty.sd.files", program!("files")),
+    ("rusty.foto.photo", program!("foto")),
+    ("rusty.foto.video", program!("video")),
     // Nelle prove ci sono già programmi con dentro le stesse cose, e tutti insieme nella flash non ci stanno.
-    #[cfg(not(feature = "app-test"))]
-    ("rusty.office.mail", program!("mail")),
-    #[cfg(not(feature = "app-test"))]
-    ("rusty.office.pdf", program!("pdf")),
-    #[cfg(not(feature = "app-test"))]
-    ("rusty.office.word", program!("word")),
-    #[cfg(not(feature = "app-test"))]
-    ("rusty.office.xcel", program!("xcel")),
-    #[cfg(not(feature = "app-test"))]
-    ("rusty.office.prez", program!("prez")),
+    #[cfg(not(any(feature = "app-test", feature = "carico")))]
+    ("rusty.office.mail", big_program!("mail")),
+    #[cfg(not(any(feature = "app-test", feature = "carico")))]
+    ("rusty.office.pdf", big_program!("pdf")),
+    #[cfg(not(any(feature = "app-test", feature = "carico")))]
+    ("rusty.office.word", big_program!("word")),
+    #[cfg(not(any(feature = "app-test", feature = "carico")))]
+    ("rusty.office.xcel", big_program!("xcel")),
+    #[cfg(not(any(feature = "app-test", feature = "carico")))]
+    ("rusty.office.prez", big_program!("prez")),
 ];
 static PROGRAM_IDS: [&str; PROGRAMS.len()] = {
     let mut ids = [""; PROGRAMS.len()];
@@ -143,9 +147,87 @@ static PROGRAM_IDS: [&str; PROGRAMS.len()] = {
 /// Quanto tiene per sé la pila di `main`, cioè del task dello schermo. Il resto della RAM interna è delle app.
 const MAIN_STACK: usize = 16 * 1024;
 
-/// L'ultimo stato delle dita, e quando il chip l'ha segnalato.
-static FINGERS: Mutex<Cell<(TouchState, u64)>> =
-    Mutex::new(Cell::new((TouchState { points: [rusty_hal::TouchPoint { id: 0, x: 0, y: 0 }; rusty_hal::MAX_TOUCHES], count: 0 }, 0)));
+/// Gli stati delle dita, e quando il chip li ha segnalati: in coda, perché un tocco breve si appoggia e si stacca anche
+/// tra due quadri, e chi legge solo l'ultimo stato non lo vede mai (2026-12-17: "si lasciano beccare una volta su 2").
+static FINGERS: Mutex<core::cell::RefCell<fingers::Queue>> = Mutex::new(core::cell::RefCell::new(fingers::Queue::new()));
+
+mod fingers {
+    use rusty_hal::TouchState;
+
+    const ROOM: usize = 8;
+
+    pub struct Queue {
+        q: [(TouchState, u64); ROOM],
+        len: usize,
+    }
+
+    /// Le stesse dita: è solo uno spostamento.
+    fn same(a: &TouchState, b: &TouchState) -> bool {
+        a.count == b.count && a.active().iter().zip(b.active()).all(|(p, q)| p.id == q.id)
+    }
+
+    impl Queue {
+        pub const fn new() -> Self {
+            let nobody = TouchState { points: [rusty_hal::TouchPoint { id: 0, x: 0, y: 0 }; rusty_hal::MAX_TOUCHES], count: 0 };
+            Self { q: [(nobody, 0); ROOM], len: 1 }
+        }
+
+        /// Uno stato nuovo. Uno spostamento prende il posto di quello prima, se nessuno l'ha ancora letto: in coda
+        /// restano gli appoggi e i distacchi.
+        pub fn put(&mut self, state: TouchState, at: u64) {
+            if self.len > 1 && same(&self.q[self.len - 1].0, &state) {
+                self.q[self.len - 1] = (state, at);
+                return;
+            }
+            if self.len == ROOM {
+                self.q.copy_within(1.., 0);
+                self.len -= 1;
+            }
+            self.q[self.len] = (state, at);
+            self.len += 1;
+        }
+
+        /// Il più vecchio non ancora letto, e se ce ne sono altri dopo; l'ultimo resta, perché è com'è adesso.
+        pub fn take(&mut self) -> ((TouchState, u64), bool) {
+            if self.len > 1 {
+                self.q.copy_within(1..self.len, 0);
+                self.len -= 1;
+            }
+            (self.q[0], self.len > 1)
+        }
+
+        /// Com'è adesso, senza leggerlo.
+        pub fn last(&self) -> (TouchState, u64) {
+            self.q[self.len - 1]
+        }
+
+        /// Dimentica la coda: chi arriva adesso vede solo com'è adesso.
+        pub fn flush(&mut self) {
+            self.q[0] = self.last();
+            self.len = 1;
+        }
+    }
+}
+
+/// Mette in coda uno stato delle dita.
+fn put_fingers(state: TouchState, at: u64) {
+    critical_section::with(|cs| FINGERS.borrow_ref_mut(cs).put(state, at));
+}
+
+/// Le dita di adesso, senza toccare la coda.
+fn fingers_now() -> TouchState {
+    critical_section::with(|cs| FINGERS.borrow_ref(cs).last()).0
+}
+
+/// Il prossimo stato da leggere, e se ce n'è ancora.
+fn take_fingers() -> ((TouchState, u64), bool) {
+    critical_section::with(|cs| FINGERS.borrow_ref_mut(cs).take())
+}
+
+/// Chi comincia a leggere adesso non deve vedere tocchi vecchi, fatti per un'altra schermata.
+fn flush_fingers() {
+    critical_section::with(|cs| FINGERS.borrow_ref_mut(cs).flush())
+}
 
 /// Legge le dita quando il chip lo chiede, e sveglia lo schermo se qualcosa è cambiato.
 fn touch_task(mut touch: Gt911, screen: Task) -> ! {
@@ -164,7 +246,7 @@ fn touch_task(mut touch: Gt911, screen: Task) -> ! {
             if cfg!(any(feature = "touch-test", feature = "camera-test", feature = "app-test")) {
                 continue;
             }
-            critical_section::with(|cs| FINGERS.borrow(cs).set((state, at)));
+            put_fingers(state, at);
             screen.unpark();
         }
     }
@@ -180,7 +262,7 @@ fn robot(screen: Task) -> ! {
             t.points[0] = rusty_hal::TouchPoint { id: 0, x, y };
             t.count = 1;
         }
-        critical_section::with(|cs| FINGERS.borrow(cs).set((t, rt::now())));
+        put_fingers(t, rt::now());
         screen.unpark();
         // Il passo del touch vero: circa 100 letture al secondo.
         rt::sleep(10_000);
@@ -278,6 +360,7 @@ struct Hosts<'a, E: esp_hal::dma::Mem2MemEngine> {
     idle: &'a mut Idle,
     lane: &'a mut Lane<E>,
     helper: Task,
+    preview: &'a mut eye::Preview,
 }
 
 impl<E: esp_hal::dma::Mem2MemEngine> Hosts<'_, E> {
@@ -290,10 +373,18 @@ impl<E: esp_hal::dma::Mem2MemEngine> Hosts<'_, E> {
             let may_try = self.trip.may_try();
             let (launch, note, baton) = self.trip.now();
             let opener = |path: &str| if may_try && catalog::is_app(path) { Some("") } else { screen.opener(path).map(|o| o.1) };
-            let stage = app::Stage { panel: &mut *self.panel, light: &mut *self.light, idle: &mut *self.idle, brightness, english, opener: &opener, baton };
+            let look = screen.settings.look();
+            let stage = app::Stage { panel: &mut *self.panel, light: &mut *self.light, idle: &mut *self.idle, brightness, english, opener: &opener, baton, preview: Some(&mut *self.preview), look };
             let end = match programs.iter().find(|p| launch.place.is_empty() && p.0 == launch.id) {
-                Some((_, program)) => self.hall.open(launch.id, *program, launch.quota, stage, note, self.lane, self.helper),
-                None => self.hall.open_card(&launch, stage, note, self.lane, self.helper),
+                // I programmi grandi, con l'avvio dal PC, si leggono dalla microSD (`programs::card`).
+                Some((_, program)) => match program.on_card() {
+                    Some((folder, file, print)) => {
+                        let from = Launch { place: &folder, file, ..launch };
+                        self.hall.open_card(&from, Some(&print), stage, note, self.lane, self.helper)
+                    }
+                    None => self.hall.open(launch.id, *program, launch.quota, stage, note, self.lane, self.helper),
+                },
+                None => self.hall.open_card(&launch, None, stage, note, self.lane, self.helper),
             };
             if let (Ok(app::End::Well), Some(place)) = (&end, self.trip.wants_trial()) {
                 let found = installed(screen, place);
@@ -316,6 +407,44 @@ impl<E: esp_hal::dma::Mem2MemEngine> Hosts<'_, E> {
                 end => return (launch.id, !matches!(end, Ok(app::End::Well | app::End::Closed))),
             }
         }
+    }
+}
+
+/// Se il task della microSD ha copiato lì i programmi grandi, la loro PSRAM, subito sopra quella delle app, diventa delle app
+/// (`programs::card`). Lo si aspetta poco: la copia lunga c'è solo la prima volta di ogni versione.
+#[cfg(feature = "usb-boot")]
+fn big_programs_to_apps(psram: &'static mut [u8]) -> &'static mut [u8] {
+    use programs::card;
+    unsafe extern "C" {
+        static _apps_start: u8;
+        static _apps_card_end: u8;
+    }
+    let late = rt::now() + 4_000_000;
+    while card::copy_state() == card::WAITING && rt::now() < late {
+        rt::park_until(rt::now() + 10_000);
+    }
+    let volume = card::copy_state();
+    let (start, end) = (&raw const _apps_start as usize, &raw const _apps_card_end as usize);
+    let top = psram.as_ptr() as usize + psram.len();
+    if volume == card::WAITING || volume == card::FAILED || end <= start {
+        if volume == card::WAITING {
+            log::warn!("programmi grandi: la microSD non ha finito in tempo, restano in PSRAM");
+        }
+        return psram;
+    }
+    // La memoria delle app finisce dove cominciano i programmi, allineata a 128: quello che c'è in mezzo è un buco vuoto.
+    if top > start || start - top >= 128 {
+        log::warn!("programmi grandi: la memoria delle app finisce a {top:#x}, i programmi cominciano a {start:#x}");
+        return psram;
+    }
+    card::moved_to(volume);
+    // SAFETY: da `top` a `end` c'erano solo i programmi grandi, che d'ora in poi nessuno legge più da qui (`Program::read`), e
+    // la PSRAM è tutta mappata nello stesso modo. Prima di darla alle app, il DMA deve saperla PSRAM.
+    unsafe {
+        esp_hal::psram::grow_heap(end);
+        let grown = core::slice::from_raw_parts_mut(psram.as_mut_ptr(), end - psram.as_ptr() as usize);
+        info!("programmi grandi: {} KB di PSRAM in più per le app", (end - top) / 1024);
+        grown
     }
 }
 
@@ -358,7 +487,7 @@ fn robot(screen: Task) -> ! {
             (p.x, p.y) = (x, y);
         }
         app::watch_corners(&t, &mut corners);
-        critical_section::with(|cs| FINGERS.borrow(cs).set((t, rt::now())));
+        put_fingers(t, rt::now());
         screen.unpark();
         rt::sleep(10_000);
     };
@@ -420,7 +549,7 @@ fn robot(screen: Task) -> ! {
             t.points[0] = rusty_hal::TouchPoint { id: 0, x: x as u16, y: y as u16 };
             t.count = 1;
         }
-        critical_section::with(|cs| FINGERS.borrow(cs).set((t, rt::now())));
+        put_fingers(t, rt::now());
         screen.unpark();
         rt::sleep(10_000);
     };
@@ -676,24 +805,49 @@ fn misbehave() -> ! {
 /// luce resta bassa finché la radio non è partita, e poi sale durante l'apertura.
 const CALM: core::ops::Range<u64> = 1_500_000..2_500_000;
 
-/// La luce più alta quando la corrente arriva da un PC: con l'80% cade anche dopo, mentre il Wi-Fi cerca le reti (2,36 s).
+/// La luce più alta quando la corrente arriva da un PC e la radio si accende o cerca le reti: con l'80% è caduta a 0,97 s
+/// (accensione) e a 2,36 s (ricerca).
 const PC_LIGHT: u8 = 35;
 /// E mentre si entra in una rete: è il momento in cui la radio chiede di più.
 const JOIN_LIGHT: u8 = 12;
 
-/// La luce da dare, se quella voluta è `want`: con un alimentatore proprio quella.
-fn fed_light(want: u8, joining: bool) -> u8 {
-    match (rusty_bsp::pc::feeds_us(), joining) {
-        (false, _) => want,
-        (true, false) => want.min(PC_LIGHT),
-        (true, true) => want.min(JOIN_LIGHT),
+/// Quanto chiede la radio adesso. Fuori dai picchi la luce è quella scelta anche dal PC: con la luce al 100% la posta si è
+/// collegata a Gmail dal tablet attaccato al PC (17/12), e prima i menu restavano al 35% per niente.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Strain {
+    Calm,
+    /// Si accende, o cerca le reti.
+    Busy,
+    Joining,
+}
+
+fn strain() -> Strain {
+    service::view(|v| match v.phase {
+        // Fra un tentativo e l'altro la radio è ferma: se la rete salvata non c'è si riprova per sempre, e la luce
+        // resterebbe bassa per sempre.
+        _ if v.straining => Strain::Joining,
+        Phase::Starting => Strain::Busy,
+        _ if v.scanning => Strain::Busy,
+        _ => Strain::Calm,
+    })
+}
+
+/// La luce da dare, se quella voluta è `want`: con un alimentatore sempre quella, dal PC più bassa solo ai picchi della radio.
+fn fed_light(want: u8, strain: Strain) -> u8 {
+    if !rusty_bsp::pc::feeds_us() {
+        return want;
+    }
+    match strain {
+        Strain::Calm => want,
+        Strain::Busy => want.min(PC_LIGHT),
+        Strain::Joining => want.min(JOIN_LIGHT),
     }
 }
 
-/// La luce da dare `age` microsecondi dopo l'avvio, se quella voluta è `want`.
+/// La luce da dare `age` microsecondi dopo l'avvio, se quella voluta è `want`: la radio si sta accendendo.
 fn calm_light(want: u8, age: u64) -> u8 {
     let risen = age.clamp(CALM.start, CALM.end) - CALM.start;
-    fed_light(want, false).min(5 + (95 * risen / (CALM.end - CALM.start)) as u8)
+    fed_light(want, Strain::Busy).min(5 + (95 * risen / (CALM.end - CALM.start)) as u8)
 }
 
 #[main]
@@ -884,7 +1038,7 @@ fn main() -> ! {
         unsafe { psram.align_to_mut::<MaybeUninit<Splash>>() }
     };
     let splash = room.first_mut().expect("PSRAM finita").write(Splash::new());
-    while splash.advance(rt::now()) && (rt::now() - born < CALM.end || critical_section::with(|cs| FINGERS.borrow(cs).get()).0.count == 0) {
+    while splash.advance(rt::now()) && (rt::now() - born < CALM.end || fingers_now().count == 0) {
         let bands = buffers.plan(splash.take_dirty(), panel.back_index());
         if !bands.is_empty() {
             let t = rt::now();
@@ -902,16 +1056,36 @@ fn main() -> ! {
     }
     #[cfg(feature = "app-test")]
     let guest = psram.split_off_mut(..512 * 1024).expect("PSRAM finita");
+    #[cfg(feature = "usb-boot")]
+    let psram = big_programs_to_apps(psram);
     // L'apertura è finita: tutta la PSRAM che avanza è delle app.
     let mut hall = app::Hall::new(psram, fast, rooms);
     let mut idle = Idle::new(None, rt::now());
+    #[cfg(feature = "carico")]
+    {
+        let quota = rusty_bundle::Quota { stack: 24, memory: 2 << 10, card: true, camera: false, net: false };
+        trip.start(rusty_bundle::Launch { id: "rusty.carico", quota, place: "", file: "" });
+        let (_, note, baton) = trip.now();
+        let stage = app::Stage {
+            panel: &mut panel,
+            light: &mut light,
+            idle: &mut idle,
+            brightness: 60,
+            english: false,
+            opener: &|_| None,
+            baton,
+            preview: None,
+            look: Default::default(),
+        };
+        info!("carico: {:?}", hall.open("rusty.carico", program!("carico"), quota, stage, note, &mut lane, helper));
+    }
     #[cfg(feature = "app-test")]
     {
         // Un'app installata copiandone la cartella: la si trova, apre un file per conto di un'altra, e si torna indietro.
         {
             let relay = [("relay", program!("relay"))];
-            let launch = Launch { id: relay[0].0, quota: rusty_bundle::Quota { stack: 24, memory: 4 << 10, card: true, net: false }, place: "", file: "" };
-            let mut hosts = Hosts { hall: &mut hall, trip: &mut *trip, panel: &mut panel, light: &mut light, idle: &mut idle, lane: &mut lane, helper };
+            let launch = Launch { id: relay[0].0, quota: rusty_bundle::Quota { stack: 24, memory: 4 << 10, card: true, camera: false, net: false }, place: "", file: "" };
+            let mut hosts = Hosts { hall: &mut hall, trip: &mut *trip, panel: &mut panel, light: &mut light, idle: &mut idle, lane: &mut lane, helper, preview: &mut preview };
             info!("prova: prepara, {:?}", hosts.travel(launch, &relay, screen));
             // Grande come un'app vera, per misurare quanto ci mette ad aprirsi.
             let wrote = program!("guest").read(|program| files::store("1/rusty-prova/App/ospite.app/bin/app", program, &mut guest[..]));
@@ -921,10 +1095,10 @@ fn main() -> ! {
             until(screen, false);
         }
         let mut open = |(name, program): (&'static str, Program), card: bool, memory: u32| {
-            let quota = rusty_bundle::Quota { stack: match name { "wires" => 40, "letters" => 48, "pages" | "words" | "sheets" | "slides" => 64, _ => 24 }, memory, card, net: name == "wires" || card };
+            let quota = rusty_bundle::Quota { stack: match name { "wires" => 40, "letters" => 48, "pages" | "words" | "sheets" | "slides" => 64, _ => 24 }, memory, card, camera: false, net: name == "wires" || card };
             trip.start(rusty_bundle::Launch { id: name, quota, place: "", file: "" });
             let (_, note, baton) = trip.now();
-            let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, english: false, opener: &|_| None, baton };
+            let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, english: false, opener: &|_| None, baton, preview: None, look: Default::default() };
             let end = hall.open(name, program, quota, stage, note, &mut lane, helper);
             // Il registro ha 4 KB, e li scrive chi resta indietro.
             rt::sleep(20_000);
@@ -1003,7 +1177,8 @@ fn main() -> ! {
     let mut held_light = None;
     let mut restart = None;
     let mut pictures = preview.count();
-    screen.enter(&critical_section::with(|cs| FINGERS.borrow(cs).get()).0);
+    flush_fingers();
+    screen.enter(&fingers_now());
     report.print();
     loop {
         let revision = service::view(|v| v.revision);
@@ -1022,7 +1197,7 @@ fn main() -> ! {
         screen.settings.set_time(unix, synced);
         let pad = service::gamepad();
         screen.settings.bluetooth.set_pad(pad);
-        let (fingers, at) = critical_section::with(|cs| FINGERS.borrow(cs).get());
+        let ((fingers, at), queued) = take_fingers();
         idle.limit = Some(screen.settings.screen_off()).filter(|&s| s != settings::NEVER).map(|s| s as u64 * 1_000_000);
         let (fingers, light_now) = idle.step(&fingers, &pad, rt::now());
         let before = core::mem::replace(&mut lit, light_now);
@@ -1039,15 +1214,20 @@ fn main() -> ! {
             continue;
         }
         screen.settings.set_minutes(((rt::now() - born) / 60_000_000) as u32);
+        // I tocchi del passo prima: quelli di adesso li scrive il prossimo.
+        for tap in screen.take_taps().into_iter().flatten() {
+            info!("home: {tap:?}");
+        }
         if let Some(action) = screen.handle(&fingers, rt::now()) {
             match action {
                 settings::Action::Restart => restart = Some(rt::now() + RESTART_US),
                 settings::Action::Launch(first) => {
                     camera::want(None);
                     storage::watch(false, false);
-                    let mut hosts = Hosts { hall: &mut hall, trip: &mut *trip, panel: &mut panel, light: &mut light, idle: &mut idle, lane: &mut lane, helper };
+                    let mut hosts = Hosts { hall: &mut hall, trip: &mut *trip, panel: &mut panel, light: &mut light, idle: &mut idle, lane: &mut lane, helper, preview: &mut preview };
                     let (id, fell) = hosts.travel(first, PROGRAMS, screen);
-                    screen.returned(id, fell, &critical_section::with(|cs| FINGERS.borrow(cs).get()).0);
+                    flush_fingers();
+                    screen.returned(id, fell, &fingers_now());
                     report = Report::default();
                     continue;
                 }
@@ -1102,12 +1282,12 @@ fn main() -> ! {
             }
         }
         // Dopo il quadro, così riaccendendosi non si vede quello vecchio.
-        let (asked, joining) = (screen.settings.brightness(), service::view(|v| matches!(v.phase, Phase::Joining)));
-        let want = fed_light(asked, joining);
+        let (asked, strain) = (screen.settings.brightness(), strain());
+        let want = fed_light(asked, strain);
         let held = (want < asked).then_some(want);
         if core::mem::replace(&mut held_light, held) != held {
             match held {
-                Some(given) => info!("luce: chiesta {asked}%, data {given}% (corrente dal PC{})", if joining { ", si entra in rete" } else { "" }),
+                Some(given) => info!("luce: chiesta {asked}%, data {given}% (corrente dal PC, {})", if strain == Strain::Joining { "si entra in rete" } else { "la radio si accende o cerca" }),
                 None => info!("luce: {asked}%, come chiesta"),
             }
         }
@@ -1118,8 +1298,8 @@ fn main() -> ! {
         if before == Light::Off {
             info!("schermo: riacceso {} us dopo il tocco", rt::now().saturating_sub(at));
         }
-        if shown {
-            // Il quadro ha già dato il passo.
+        if shown || queued {
+            // Il quadro ha già dato il passo; o ci sono altri tocchi da leggere subito.
         } else if screen.animating() || restart.is_some() {
             rt::sleep(FRAME_US);
         } else {

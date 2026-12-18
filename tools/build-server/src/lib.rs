@@ -147,6 +147,21 @@ pub struct Workshop {
     repo: PathBuf,
 }
 
+/// Dov'è Claude Code. Su Windows `Command` trova solo i `.exe`, e npm mette nel `PATH` un `claude.cmd` che lancia il
+/// programma vero dentro `node_modules`: si va a prendere quello.
+fn claude_program() -> PathBuf {
+    if cfg!(windows) {
+        for dir in std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default() {
+            for found in [dir.join("claude.exe"), dir.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe")] {
+                if found.is_file() {
+                    return found;
+                }
+            }
+        }
+    }
+    "claude".into()
+}
+
 impl Workshop {
     /// Apre l'officina in `root`, o la prepara. `repo` è la radice di Rusty-thing.
     pub fn open(root: &Path, repo: &Path) -> Result<Self, Error> {
@@ -154,7 +169,7 @@ impl Workshop {
             fs::create_dir_all(root.join(part))?;
         }
         let plain = |p: PathBuf| PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\").replace('\\', "/"));
-        let w = Self { claude: "claude".into(), root: plain(root.canonicalize()?), repo: plain(repo.canonicalize()?) };
+        let w = Self { claude: claude_program(), root: plain(root.canonicalize()?), repo: plain(repo.canonicalize()?) };
         put(&w.root.join(".cargo/config.toml"), &fs::read(w.repo.join("apps/.cargo/config.toml"))?)?;
         put(&w.root.join("leggero.ld"), &fs::read(w.repo.join("apps/leggero.ld"))?)?;
         let manifest = "# La scrive l'officina.\n[workspace]\nresolver = \"2\"\nmembers = [\"progetti/*\", \"banco/*\"]\n\n\

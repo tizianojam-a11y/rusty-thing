@@ -3,7 +3,7 @@
 //! Sopra questa linea nessuno conosce registri o finestre: la PPU compone in
 //! un [`Display`], il servizio di input legge un [`Touch`]. Sotto ci sono due
 //! backend: la scheda (DSI + 2D-DMA, GT911) e il simulatore (finestra + mouse).
-//! Gli altri tratti del documento funzionale (AudioOut, NetDevice,
+//! Gli altri tratti previsti dal piano (AudioOut, NetDevice,
 //! BlockDevice) arrivano insieme al motore che li usa.
 
 #![no_std]

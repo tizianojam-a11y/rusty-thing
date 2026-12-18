@@ -1,6 +1,6 @@
-# 0021 — I conti si rifanno solo dove serve, e il foglio resta di Excel
+# ADR 0021: i conti si rifanno solo dove serve, e il foglio resta di Excel
 
-2026-12-16.
+Data: 2026-12-16. Stato: accettata.
 
 ## Il problema
 

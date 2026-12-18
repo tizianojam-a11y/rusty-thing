@@ -2,6 +2,8 @@
 name = "rusty-sd"
 version = "0.0.1"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 publish = false
 description = "La microSD di Rusty-thing, a 4 bit e 40 MHz con DMA. Legge e scrive."
 

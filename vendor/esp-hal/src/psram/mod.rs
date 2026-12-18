@@ -146,6 +146,17 @@ pub(crate) fn in_use() -> bool {
     cfg!(code_in_psram) || !psram_range().is_empty()
 }
 
+/// rusty-thing: memory above the heap that the firmware gave to it, up to `end`. From now on DMA
+/// treats a buffer there as PSRAM too.
+///
+/// # Safety
+///
+/// The memory up to `end` is PSRAM, mapped like the heap, and nobody uses it as before.
+#[cfg(feature = "usb-boot")]
+pub unsafe fn grow_heap(end: usize) {
+    MAPPED_PSRAM_END.fetch_max(end, Ordering::AcqRel);
+}
+
 /// # Safety
 ///
 /// Must only be called once.

@@ -18,8 +18,10 @@ pagina: lo decide chi li gestisce.
 
 ## Outlook, Hotmail, Live
 
-Microsoft non accetta più password dalle app: serve un permesso, e il permesso si dà a un'app registrata. La registri tu,
-gratis, e non la vede nessun altro.
+Microsoft non accetta più password dalle app, **nemmeno le «password per le app»** di 16 lettere: provato il 2026-12-17, il
+server risponde «basic authentication is disabled». Se ne scrivi una, il tablet lo dice subito.
+
+Serve un permesso, e il permesso si dà a un'app registrata. La registri tu, gratis, e non la vede nessun altro.
 
 1. Su <https://outlook.live.com>, *Impostazioni → Posta → Inoltro e IMAP*: permetti ai dispositivi e alle app di usare
    **IMAP**.
@@ -27,7 +29,8 @@ gratis, e non la vede nessun altro.
    scegli **solo account Microsoft personali**. Microsoft può chiedere prima di aprire un account Azure gratuito.
 3. Nell'app appena fatta, *Autenticazione*: metti su **Sì** «Consenti flussi client pubblici» e salva. Non serve nessun
    segreto.
-4. Nella pagina *Panoramica* c'è l'**ID applicazione (client)**: 32 cifre e lettere, a gruppi.
+4. Nella pagina *Panoramica* c'è l'**ID applicazione (client)**: 32 cifre e lettere, a gruppi. I trattini si possono
+   saltare.
 5. Sul tablet: **Ufficio → Rusty-M4il → Outlook, Hotmail, Live**, l'indirizzo, poi quel numero. Compare un codice: da
    un PC o dal telefono apri l'indirizzo scritto sopra, scrivi il codice ed entra col tuo account. Il tablet se ne
    accorge da solo.

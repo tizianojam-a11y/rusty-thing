@@ -2,6 +2,8 @@
 name = "rusty-tls"
 version = "0.0.1"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 publish = false
 description = "Collegamenti cifrati per le app: TLS 1.3 e 1.2 sopra una presa di rete."
 

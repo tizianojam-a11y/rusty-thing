@@ -1,46 +1,151 @@
-# Rusty-thing
+# Rusty-thing — a bare-metal Rust tablet OS for the ESP32-P4
 
-Sistema operativo nativo in Rust per la Guition JC1060P470C (ESP32-P4 + ESP32-C6, 7" 1024x600 touch).
-Documento funzionale: il doc condiviso "Rusty-thing — Documento Funzionale".
+**Rusty-thing** is a complete operating system for a 7" ESP32-P4 touch tablet, written from scratch in **Rust, `no_std`, with no ESP-IDF and no FreeRTOS**. It has its own dual-core kernel and a hardware-accelerated graphics pipeline. Apps run isolated in user mode. It ships an office suite, a camera app, and games running at 60 fps on a microcontroller.
 
-## Struttura
-- `crates/rusty-hal`     tratti HAL (`Display`, `Touch`): li implementano il simulatore e la scheda
-- `crates/rusty-bundle`  un'app è una cartella: come si legge; le app del sistema sono in `apps/`
-- `crates/rusty-files`   risponde alle richieste sui file delle app, con una microSD vera o finta
-- `crates/rusty-image`   JPEG, PNG e BMP, già ridotti alla misura che serve
-- `crates/rusty-hosted`  il protocollo verso il chip radio ESP32-C6 (Wi-Fi e Bluetooth LE), senza hardware
-- `crates/rusty-kernel`  nucleo del kernel: scheduler, executor async a priorità, canali, coda dei timer
-- `crates/rusty-demo`    le scene di prova (parallasse e Mode 7), le stesse sul simulatore e sulla scheda
-- `crates/rusty-ppu`     PPU software: layer di tile, layer affini (Mode 7), sprite, palette RGB565
-- `sim/`                 rusty-sim: il sistema sul PC, finestra 1024x600 e mouse al posto del touch
-- `fw/hello`             primo firmware: seriale + log, verifica toolchain e scheda (fase 0)
-- `fw/display`           secondo firmware: accende il pannello 1024x600 via MIPI-DSI (fase 1)
-- `fw/audit`             inventario dell'hardware: interroga i componenti via USB (esito in `docs/hardware.md`)
-- `fw/bsp`               driver della scheda: pannello, touch, luminosità, log USB
-- `fw/rt`                il kernel sul P4: cambio di contesto, timer, avvio dei due core
-- `fw/kernel`            prove e misure del kernel sulla scheda (`--features overflow`: prova della pila finita)
-- `crates/rusty-time`    data, ora legale, ora da internet
-- `crates/rusty-ui`      l'interfaccia a tocco: caratteri, tastiera, impostazioni e Wi-Fi
-- `crates/rusty-settings` le impostazioni che restano dopo lo spegnimento
-- `tools/fontgen`        prepara i caratteri per rusty-ui
-- `fw/system`            **il sistema**: schermo, touch e rete insieme
-- `fw/gfx`               composizione dei quadri a fasce, su due core
-- `fw/net`               la rete: collegamento SDIO col C6 e Wi-Fi
-- `fw/sd`                la microSD, per ora in sola lettura
-- `vendor/esp-hal`       la libreria del chip con tre correzioni nostre (`vendor/README.md`)
-- `fw/radio`             prove del Wi-Fi sulla scheda
-- `fw/demo`              la PPU sul pannello vero, su due core, con touch (`--features probe` per le misure)
-- `fw/audio`             prova audio: suona due note e ascolta dal microfono
-- `fw/turn`              misura della rotazione per il modo verticale (`docs/adr/0010`)
-- `factory/`             dump del firmware di fabbrica (NON committare: in .gitignore)
-- `tools/`               script per setup, dump e flash
-- `docs/piano.md`        **il piano**: roadmap, tappe, sottopiani, moduli
-- `docs/`                giorno 1, log delle sessioni, ADR, benchmark
+Target board: **Guition JC1060P470C** (ESP32-P4 + ESP32-C6, 1024×600 MIPI-DSI display, GT911 touch, OV02C10 camera, 32 MB PSRAM).
 
-## Comandi rapidi (PowerShell, nella cartella del repo)
-    cargo test                                    # tutti i test, sull'host
-    cargo run --release -p rusty-sim              # simulatore: [1] parallasse, [2] Mode 7, mouse = touch, [Esc] esce
-    cargo run --release -p rusty-sim -- --bench   # benchmark della PPU, PNG in target\sim
-    .\tools\info.ps1          # identifica chip, flash, PSRAM
-    .\tools\dump.ps1          # salva factory\factory.bin (tutta la flash)
-    cd fw\hello; cargo run --release   # compila, flasha, apre il monitor seriale
+> 🇮🇹 Il progetto nasce in italiano: codice, commenti e documentazione tecnica sono in italiano. Leggi il [README in italiano](README.it.md).
+
+![Rusty-Cat running on Rusty-thing](docs/img/rusty-cat.png)
+
+## Why it is interesting
+
+- **Pure Rust, bare metal, on the ESP32-P4.** The kernel, drivers and UI are all in Rust. It uses [esp-hal](https://github.com/esp-rs/esp-hal) with a few documented fixes, and no C SDK. It runs on the RISC-V dual-core at 400 MHz.
+- **A real kernel.** It has its own async executor with priorities on two cores, a preemptive scheduler, timers and channels.
+  - Context switch in **1.55 µs**.
+  - Interrupt latency of about 110 ns on average.
+  - All values are measured on the board; see [the benchmarks](docs/bench/bench.md).
+- **Apps are isolated.** Every app is a separate RISC-V program loaded from a folder. It runs in user mode behind the RISC-V PMP, with its own memory quota and stack. It talks to the system through a small, versioned ABI ([`rusty-abi`](crates/rusty-abi), [`rusty-sdk`](crates/rusty-sdk)). A crashing app dies alone.
+- **A console-style PPU.** [`rusty-ppu`](crates/rusty-ppu) is a software PPU with tile layers, affine "Mode 7" layers, sprites and palettes.
+  - It is vectorized with the ESP32-P4 **PIE SIMD** extension.
+  - It renders 3 parallax layers plus 200 sprites in **5 ms per frame**, rendering in bands on both cores, and keeps **60 fps** even with 8 full-screen layers.
+- **Hardware engines driven from Rust:**
+  - the JPEG codec: a 12 MP photo decodes in 107 ms;
+  - PPA scaling and rotation, 2D-DMA, and the MIPI-CSI camera with ISP;
+  - Wi-Fi and Bluetooth LE through the ESP32-C6 over SDIO (ESP-Hosted).
+  - Wi-Fi throughput is **33.6 Mbit/s TCP**.
+- **Its own file system, formats and network stack on top of pure-Rust crypto.**
+  - [`rusty-tls`](crates/rusty-tls): TLS 1.2/1.3 for apps, built on rustls and RustCrypto, verified against the Mozilla roots.
+  - [`rusty-fs`](crates/rusty-fs): FAT32 and exFAT, read and write.
+  - [`rusty-pdf`](crates/rusty-pdf): PDF rendering.
+  - [`rusty-word`](crates/rusty-word) and [`rusty-calc`](crates/rusty-calc): DOCX and XLSX, with a formula engine.
+  - [`rusty-zip`](crates/rusty-zip), and [`rusty-type`](crates/rusty-type) for anti-aliased text with the Inter typeface.
+- **Runs on your PC.** The same apps and UI run in a desktop simulator (`sim/`). It is used by more than 20 automated UI tests that tap the screen with a scripted finger and save screenshots.
+
+## Apps
+
+| World | Apps |
+| --- | --- |
+| **Office** | **Rusty-M4il** (IMAP/SMTP over TLS; Gmail with app passwords, Outlook/Hotmail via the OAuth2 device flow) · **Rusty-PDF** · **Rusty-W0rd** (DOCX) · **Rusty-Xc3l** (XLSX with formulas) · **Rusty-Pr3z** (slides) |
+| **Photos** | **Foto**: camera with live preview, self-timer, gallery, pinch-zoom viewer · **Video**: MJPEG recording to microSD, player with seek bar |
+| **Games** | **Rusty-troopers** (arcade shooter) · **Rustis** (falling blocks) · **Rusty-Cat** (hand-drawn cartoon runner with parallax) |
+| **SD** | **Files**: browse, copy, move, rename and delete on microSD (FAT32/exFAT) |
+| **Settings** | Wi-Fi, Bluetooth LE gamepads, screen, language (IT/EN), camera tuning, storage, system |
+| **Sandbox** | **Projects**: describe an app on the tablet; Claude Code on your PC writes it, builds it, tests it in the simulator and installs it back over an encrypted link ([ADR 0024](docs/adr/0024-l-officina-delle-app.md)) |
+
+The home screen is a "two orbits" launcher: worlds on the left thumb, apps on the right thumb.
+
+| | |
+| --- | --- |
+| ![Home screen](docs/img/home.png) | ![Rustis](docs/img/rustis.png) |
+| ![Photo gallery](docs/img/foto-gallery.png) | ![Video player](docs/img/video-player.png) |
+| ![Rusty-troopers](docs/img/troopers.png) | ![Rusty-Cat crash](docs/img/rusty-cat-crash.png) |
+| ![Rusty-Xc3l spreadsheet](docs/img/xcel.png) | ![Rusty-W0rd document](docs/img/word.png) |
+
+*Screenshots come from the desktop simulator, which runs the same code as the tablet.*
+
+## Hardware
+
+| Part | Chip | Status |
+| --- | --- | --- |
+| SoC | ESP32-P4 v3.2, dual-core RISC-V 400 MHz, 32 MB PSRAM | ✅ |
+| Display | 7" 1024×600, JD9165, MIPI-DSI 2 lanes | ✅ 60 fps |
+| Touch | GT911, I²C | ✅ |
+| Radio | ESP32-C6 over SDIO, ESP-Hosted firmware | ✅ Wi-Fi, BLE |
+| Camera | OV02C10 2 MP, MIPI-CSI | ✅ preview, photos, video |
+| microSD | SDMMC 4-bit | ✅ read/write, boot from SD |
+| Audio | ES8311 codec | 🔶 codec answers; no speaker fitted on the test board |
+| Ethernet | IP101 | ⬜ |
+
+The full inventory is in [docs/hardware.md](docs/hardware.md).
+
+## Quick start
+
+### 1. Try it on your PC (no hardware needed)
+
+```sh
+rustup toolchain install stable
+cargo run --release -p rusty-sim -- --ui      # home screen and settings, mouse = finger
+cargo run --release -p rusty-sim               # PPU demo scenes: [1] parallax, [2] Mode 7
+cargo test                                     # host tests for every crate
+cd sim && cargo test --release --test rustis   # an app driven by a scripted finger; screenshots in target/sim
+```
+
+### 2. Run it on the board
+
+```sh
+rustup target add riscv32imafc-unknown-none-elf
+cargo install espflash
+cd fw/system
+cargo run --release          # builds every app, links the system, flashes and opens the log
+```
+
+The development board used for this project has a damaged flash chip. For that reason the project can also boot the whole system from the **microSD card** or straight **over USB into RAM**; see [docs/avvio-sd.md](docs/avvio-sd.md) and [docs/avvio-usb.md](docs/avvio-usb.md). These paths work on healthy boards too.
+
+### 3. Write an app
+
+An app is a folder with a manifest (`app.toml`), a 64×64 icon and a RISC-V binary built with [`rusty-sdk`](crates/rusty-sdk):
+
+```rust
+#![no_std]
+#![no_main]
+rusty_sdk::app!(main);
+
+fn main(app: rusty_sdk::App) {
+    // draw with the PPU or straight into the framebuffer, read touch and gamepad,
+    // open files, sockets, the camera... everything goes through the ABI.
+}
+```
+
+Look at [`apps/src`](apps/src) for complete examples, from the games to the PDF reader. Apps are copied to `App/` on the microSD and appear on the home screen.
+
+## Repository layout
+
+```
+crates/   portable libraries: kernel, PPU, UI, file systems, TLS, PDF, DOCX, XLSX, mail, SDK, ABI…
+fw/       firmware for the board: system, boot loader, drivers (bsp), hardware tests and benchmarks
+apps/     the system apps (one folder per app) and their sources in apps/src
+sim/      desktop simulator and the scripted UI tests
+tools/    font and icon generators, SD image, USB boot, stack analysis, the Claude Code app workshop
+vendor/   third-party crates with small documented fixes (see vendor/README.md)
+docs/     architecture decisions (ADR), plan, hardware inventory, benchmarks, development diary
+```
+
+## Documentation
+
+- [docs/README.md](docs/README.md): index of all documents.
+- [Architecture decision records](docs/adr/): 26 ADRs explaining every major design choice, from the vector PPU to user-mode apps.
+- [Benchmarks](docs/bench/bench.md): every number measured on the real board, with conditions.
+- [Development plan](docs/piano.md) and [diary](docs/log.md).
+
+The documentation is written in Italian. Code identifiers and this README are in English.
+
+## Status
+
+Rusty-thing is an **experimental hobby OS**, developed in the open. On real hardware it boots, joins Wi-Fi, reads mail and PDFs, takes photos and runs the games. Some parts are not done yet: audio output, Ethernet, signed updates and power management. Expect rough edges.
+
+## Contributing
+
+Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). If you own a Guition JC1060P470C or another ESP32-P4 board, reports from your hardware are especially valuable.
+
+## License
+
+Dual-licensed under **MIT** ([LICENSE-MIT](LICENSE-MIT)) or **Apache-2.0** ([LICENSE-APACHE](LICENSE-APACHE)), at your option. Third-party code in `vendor/` keeps its own licenses. The Inter typeface is under the SIL Open Font License ([OFL](crates/rusty-type/assets/OFL-Inter.txt)).
+
+## Author
+
+Created and developed by [@tizianojam-a11y](https://github.com/tizianojam-a11y), with [Claude Code](https://claude.com/claude-code) as a pair programmer.
+
+---
+
+<sub>Keywords: ESP32-P4 Rust OS, bare-metal Rust operating system, no_std tablet, embedded Rust GUI, RISC-V hobby OS, ESP32-P4 display MIPI-DSI Rust, Guition JC1060P470C firmware, JC1060P470 Rust, ESP32-C6 ESP-Hosted Rust, esp-hal tablet, ESP32 PDF reader, ESP32 email client, ESP32 camera app, ESP32 games 60 fps, software PPU Mode 7, embedded office suite.</sub>

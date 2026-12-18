@@ -67,6 +67,7 @@ struct Meter {
 pub fn main(mut app: App) {
     let start = now();
     let art = Box::new(Art::new());
+    let exit = rusty_fx::Exit::new(view::exit_word(app.english), &mut rusty_fx::Writer::new());
     let mut stage = Stage::new();
     log!("disegni pronti in {} ms, sfondo di {} tile", (now() - start) / 1000, art.count());
 
@@ -156,7 +157,7 @@ pub fn main(mut app: App) {
         stage.set(&art, &game, shake);
         let begun = now();
         let (_, h) = app.screen.size();
-        app.screen.draw(&Frame::new(&art, &stage, &game, mode, (record, best), app.english, drift as f32 * CLOUD_SPEED, shake), 0..h / BAND);
+        app.screen.draw(&Frame::new(&art, &exit, &stage, &game, mode, (record, best), app.english, drift as f32 * CLOUD_SPEED, shake), 0..h / BAND);
         let took = now() - begun;
         if mode == Mode::Play && game.phase != Phase::Over {
             (meter.frames, meter.sum, meter.worst) = (meter.frames + 1, meter.sum + took, meter.worst.max(took));

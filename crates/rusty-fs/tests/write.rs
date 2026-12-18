@@ -663,3 +663,43 @@ fn un_file_in_fila_si_riscrive_da_fuori() {
     assert_eq!(back[3 * 512..][..1024], new);
     assert_eq!(back[..3 * 512], noise(200_000, 4)[..3 * 512]);
 }
+
+/// L'intestazione di un video si sa solo alla fine: si riscrive sopra a ciò che è già sulla scheda, anche con il file a
+/// pezzi sparsi, e chi legge trova il file giusto.
+#[test]
+fn a_draft_can_rewrite_its_beginning() {
+    let mut v = open(Card::new(blank(64 * MB, 4096)));
+    let root = v.root();
+    // Buchi tra un file e l'altro: la bozza si spezza.
+    for i in 0..6 {
+        v.put(&root, &format!("pieno {i}"), &noise(4096 * 3, i), NOW).unwrap();
+    }
+    for i in (0..6).step_by(2) {
+        v.remove(&root, &format!("pieno {i}")).unwrap();
+    }
+    let mut want = noise(300_000 + 77, 9);
+    let mut d = v.draft(0).unwrap();
+    for piece in want.chunks(7_000) {
+        v.push(&mut d, piece).unwrap();
+    }
+    let head = noise(1024, 10);
+    want[..1024].copy_from_slice(&head);
+    v.patch(&mut d, 0, &head).unwrap();
+    let far = noise(512, 11);
+    want[12_288..12_800].copy_from_slice(&far);
+    v.patch(&mut d, 12_288, &far).unwrap();
+    // Fuori da ciò che è scritto, o non a blocchi interi: no.
+    assert!(v.patch(&mut d, 300_032, &noise(512, 12)).is_err());
+    assert!(v.patch(&mut d, 10, &noise(512, 12)).is_err());
+    assert!(v.patch(&mut d, 0, &noise(100, 12)).is_err());
+    v.save(d, &root, "video.avi", NOW).unwrap();
+    v.sync().unwrap();
+    let card = take(v);
+    let mut wanted = Tree::new();
+    for i in (1..6).step_by(2) {
+        wanted.insert(format!("pieno {i}"), Some(noise(4096 * 3, i)));
+    }
+    wanted.insert("video.avi".into(), Some(want));
+    perfect(&card.data, &wanted);
+    assert!(others(&card.data, "video") == wanted);
+}

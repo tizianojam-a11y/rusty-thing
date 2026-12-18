@@ -134,6 +134,9 @@ pub struct View {
     pub revision: u32,
     pub phase: Phase,
     pub scanning: bool,
+    /// La radio sta entrando in una rete adesso, o aspetta l'indirizzo: chiede più corrente. Fra un tentativo e l'altro no,
+    /// anche se la fase resta [`Phase::Joining`].
+    pub straining: bool,
     pub networks: heapless::Vec<Network, MAX_NETWORKS>,
     name: Text<32>,
 }
@@ -146,7 +149,7 @@ impl View {
 }
 
 static VIEW: Mutex<RefCell<View>> =
-    Mutex::new(RefCell::new(View { revision: 0, phase: Phase::Starting, scanning: false, networks: heapless::Vec::new(), name: Text { bytes: [0; 32], len: 0 } }));
+    Mutex::new(RefCell::new(View { revision: 0, phase: Phase::Starting, scanning: false, straining: false, networks: heapless::Vec::new(), name: Text { bytes: [0; 32], len: 0 } }));
 static COMMANDS: Channel<Command, 4> = Channel::new();
 
 /// Guarda lo stato. `f` deve essere breve: gira a interruzioni spente.
@@ -304,7 +307,7 @@ pub fn run(slot: Slot<'_, 1, Async>, mut reset: Output, storage: &'static mut St
         service.down();
         service.settled = false;
         (service.searching, service.answer, service.leaving) = (NEVER, NEVER, NEVER);
-        publish(|v| (v.phase, v.scanning) = (Phase::Starting, false));
+        publish(|v| (v.phase, v.scanning, v.straining) = (Phase::Starting, false, false));
         loop {
             rest(e);
             match service.wifi.restart(&mut reset) {
@@ -347,6 +350,8 @@ impl Service<'_> {
                 // Cercando la radio cambia canale: finché si aspetta l'indirizzo non la si distrae. E i
                 // primi tentativi falliti si ripetono subito, senza una ricerca di mezzo.
                 self.scan = false;
+                // Prima di cominciare: dal PC la luce deve scendere prima del picco della radio.
+                publish(|v| v.scanning = true);
                 if tolerate(self.wifi.begin_scan())? {
                     self.searching = rt::now() + SCAN_TIME;
                 }
@@ -381,6 +386,10 @@ impl Service<'_> {
             wake();
         }
         let bluetooth = bluetooth.due();
+        let straining = self.answer != NEVER || self.address != NEVER;
+        if critical_section::with(|cs| VIEW.borrow_ref(cs).straining) != straining {
+            publish(|v| v.straining = straining);
+        }
         // Con un evento in coda non si dorme: nessun avviso del chip verrebbe a ricordarlo.
         if read > 0 || self.wifi.has_events() {
             return Ok(());
@@ -476,6 +485,8 @@ impl Service<'_> {
         self.retry = NEVER;
         if let Some(c) = &self.wanted {
             log::info!("wifi: ingresso, tentativo {}", self.failures + 1);
+            // Prima del comando: dal PC la luce deve scendere prima del picco della radio.
+            publish(|v| v.straining = true);
             if tolerate(self.wifi.join(c.name.get(), c.password.get()))? {
                 self.answer = rt::now() + JOIN_TIME;
             } else {

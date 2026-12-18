@@ -1,0 +1,10 @@
+id = rusty.foto.video
+name = Video
+name.en = Videos
+version = 0.2.0
+main = bin/video
+card = yes
+camera = yes
+stack = 24
+# Come Foto, più sei quadri da 256 KB in fila mentre si gira.
+memory = 12288

@@ -1,6 +1,6 @@
 # Il tablet si avvia dalla microSD
 
-La flash di questa scheda non cancella più: ciò che ci si scrive resta per sempre. Dentro c'è solo un programma d'avvio da 160 KB. Il sistema sta sulla microSD, in `rusty-thing/sistema.bin`, e si cambia quante volte si vuole.
+Sulla scheda di sviluppo la flash non cancella più ([hardware.md](hardware.md)): ciò che ci si scrive resta per sempre. Dentro c'è solo un programma d'avvio da 160 KB. Il sistema sta sulla microSD, in `rusty-thing/sistema.bin`, e si cambia quante volte si vuole.
 
 ## Cambiare il sistema
 ```
@@ -8,13 +8,13 @@ cd fw\system; cargo build --release --features usb-boot --target-dir target-usb
 cd ..\boot; cargo build --release --features save --target-dir target-save
 cd ..\..; python tools\sdimage.py install
 ```
-Va via USB in 26 secondi, e la copia di prima resta come `sistema-prima.bin`. Senza cavo: `python tools\sdimage.py file sistema.bin`, e si copia il file nella cartella `rusty-thing` della microSD.
+Va via USB in 26 secondi (porta con `--port`), e la copia di prima resta come `sistema-prima.bin`. Senza cavo: `python tools\sdimage.py file sistema.bin`, e si copia il file nella cartella `rusty-thing` della microSD.
 
 ## Che cosa succede all'accensione
 1. La ROM carica il vecchio programma d'avvio di Espressif, rovinato, da 0x2000. Dentro è scavato un percorso di 83 istruzioni.
 2. Il percorso chiede alla ROM di copiare 160 KB da 0xF30000 a 0x4FF80000, e ci salta dentro.
 3. Quello è `fw/boot`: accende la PSRAM, legge `sistema.bin` (12,7 MB in 0,87 s), ne controlla le somme e lo mette ai suoi indirizzi.
-4. Il sistema parte, e gira dalla PSRAM come sempre.
+4. Il sistema parte, e gira dalla PSRAM come sempre. I programmi grandi delle app li copia a sua volta sulla microSD: [ADR 0025](adr/0025-i-programmi-grandi-sulla-microsd.md).
 
 **Un lampo di luce al secondo** vuol dire che la microSD non c'è o il sistema non si legge. Il programma riprova da solo: prima `sistema.bin`, poi `sistema-prima.bin`.
 
@@ -35,7 +35,7 @@ Va via USB in 26 secondi, e la copia di prima resta come `sistema-prima.bin`. Se
 **Mai** `espflash` o un comando che cancella: blocca il chip finché non si stacca la corrente.
 
 ## Le impostazioni
-In `rusty-thing/memoria.bin`, cifrate: ADR 0023. Le app leggono la cartella `rusty-thing` ma non la cambiano, e «Formatta» su questa scheda non c'è. Dal PC si può ancora fare tutto: cancellando la cartella il tablet non parte più.
+In `rusty-thing/memoria.bin`, cifrate: [ADR 0023](adr/0023-le-impostazioni-sulla-microsd-cifrate.md). Le app leggono la cartella `rusty-thing` ma non la cambiano, e «Formatta» su questa scheda non c'è. Dal PC si può ancora fare tutto: cancellando la cartella il tablet non parte più.
 
 ## Non provato
 Accensione con un alimentatore, e con la microSD assente.

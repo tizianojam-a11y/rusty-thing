@@ -2,6 +2,8 @@
 name = "paratrooper"
 version = "0.1.0"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 publish = false
 description = "Rusty-troopers: un cannone contro elicotteri e paracadutisti, con regole, disegni e nome nostri."
 
@@ -9,6 +11,7 @@ description = "Rusty-troopers: un cannone contro elicotteri e paracadutisti, con
 rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc"] }
 rusty-ppu = { path = "../../../crates/rusty-ppu" }
 rusty-ui = { path = "../../../crates/rusty-ui" }
+rusty-fx = { path = "../../../crates/rusty-fx" }
 libm = "0.2"
 
 [target.'cfg(target_os = "none")'.dependencies]

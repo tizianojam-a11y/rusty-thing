@@ -2,6 +2,8 @@
 name = "fontgen"
 version = "0.0.1"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 publish = false
 description = "Genera i caratteri e le icone di crates/rusty-ui. Si lancia a mano sul PC: il firmware usa i file già generati."
 

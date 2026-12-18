@@ -1,6 +1,6 @@
-# 0023 — Le impostazioni sulla microSD, cifrate
+# ADR 0023: le impostazioni sulla microSD, cifrate
 
-2026-12-16. Sostituisce ADR 0006 quando il sistema parte dalla microSD.
+Data: 2026-12-16. Stato: accettata. Sostituisce l'[ADR 0006](0006-impostazioni-nella-flash.md) quando il sistema parte dalla microSD, e sposta lì anche la cassaforte dell'[ADR 0017](0017-la-rete-delle-app.md).
 
 ## Il problema
 

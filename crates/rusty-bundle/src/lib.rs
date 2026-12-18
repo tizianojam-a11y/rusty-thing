@@ -115,6 +115,7 @@ struct Fields<'a> {
     stack: Option<&'a str>,
     memory: Option<&'a str>,
     card: Option<&'a str>,
+    camera: Option<&'a str>,
     net: Option<&'a str>,
     opens: Option<&'a str>,
 }
@@ -152,6 +153,7 @@ impl<'a> Fields<'a> {
                 "stack" => f.stack = value,
                 "memory" => f.memory = value,
                 "card" => f.card = value,
+                "camera" => f.camera = value,
                 "net" => f.net = value,
                 "opens" => f.opens = value,
                 "needs" => f.needs = value,
@@ -178,6 +180,7 @@ impl<'a> Manifest<'a> {
                 stack: kilobytes("stack", f.stack, Quota::USUAL.stack)?,
                 memory: kilobytes("memory", f.memory, Quota::USUAL.memory)?,
                 card: permit("card", f.card)?,
+                camera: permit("camera", f.camera)?,
                 net: permit("net", f.net)?,
             },
         })
@@ -193,12 +196,14 @@ pub struct Quota {
     pub memory: u32,
     /// `card = yes`: leggere e cambiare tutti i file della microSD.
     pub card: bool,
+    /// `camera = yes`: accendere la camera, vederla e scattare. Si accende solo mentre l'app si vede.
+    pub camera: bool,
     /// Può parlare con internet.
     pub net: bool,
 }
 
 impl Quota {
-    pub const USUAL: Self = Self { stack: 16, memory: 2 << 10, card: false, net: false };
+    pub const USUAL: Self = Self { stack: 16, memory: 2 << 10, card: false, camera: false, net: false };
 }
 
 /// La scheda di una suite.
@@ -314,6 +319,8 @@ mod tests {
         let card = |more: &str| Manifest::parse(&["id = a\nname = b\nversion = 1\nmain = x\n", more].concat()).map(|m| m.quota.card);
         assert_eq!((card(""), card("card = no"), card("card = yes")), (Ok(false), Ok(false), Ok(true)));
         assert_eq!(card("card = forse"), Err(Error::Choice("card")));
+        let camera = |more: &str| Manifest::parse(&["id = a\nname = b\nversion = 1\nmain = x\n", more].concat()).map(|m| m.quota.camera);
+        assert_eq!((camera(""), camera("camera = yes")), (Ok(false), Ok(true)));
     }
 
     #[test]

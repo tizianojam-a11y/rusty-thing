@@ -55,6 +55,15 @@ pub trait Board: Send {
     }
     /// L'app ha passato la mano per questo file, lasciando questo stato: finisce qui.
     fn hand(&mut self, _path: &str, _state: &[u8]) {}
+    /// La camera: dove mettere l'anteprima (e se allo specchio), o `None` per spegnerla. `true` se dà già immagini.
+    /// L'anteprima la disegna la scheda finta in `show`, nel rettangolo dato.
+    fn camera(&mut self, _at: Option<(usize, usize, bool)>) -> Result<bool, rusty_abi::Error> {
+        Err(rusty_abi::Error::Gone)
+    }
+    /// Un quadro intero della camera, in JPEG.
+    fn snap(&mut self, _to: &mut [u8], _quality: u8) -> Result<usize, rusty_abi::Error> {
+        Err(rusty_abi::Error::Busy)
+    }
 }
 
 struct System {
@@ -214,6 +223,16 @@ pub fn hand(path: &str, state: &[u8]) -> rusty_abi::Error {
     board.hand(path, state);
     drop(board);
     exit(0)
+}
+
+pub fn camera(x: u32, y: u32, mode: u32) -> Result<u32, rusty_abi::Error> {
+    use rusty_abi::camera::{LIVE, MIRROR, ON};
+    let at = (mode & ON != 0).then_some((x as usize, y as usize, mode & MIRROR != 0));
+    system().board.lock().unwrap().camera(at).map(|live| if live { LIVE } else { 0 })
+}
+
+pub fn snap(to: &mut [u8], quality: u8) -> Result<usize, rusty_abi::Error> {
+    system().board.lock().unwrap().snap(to, quality)
 }
 
 pub fn show() -> u32 {

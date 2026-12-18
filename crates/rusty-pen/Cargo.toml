@@ -2,6 +2,8 @@
 name = "rusty-pen"
 version = "0.0.1"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 publish = false
 description = "Rusty-thing: da contorni e linee a pixel RGB565. La usano il lettore PDF e le presentazioni."
 

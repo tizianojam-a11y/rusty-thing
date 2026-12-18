@@ -2,6 +2,8 @@
 name = "scenes"
 version = "0.0.1"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
 publish = false
 description = "Le scene della PPU come app: la prova che un gioco nel livello utente va come dentro al sistema."
 

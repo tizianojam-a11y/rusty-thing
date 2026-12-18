@@ -1,6 +1,6 @@
-# 0024 — L'officina: le app le scrive Claude, le prova il PC
+# ADR 0024: l'officina, le app le scrive Claude e le prova il PC
 
-2026-12-17. Stato: **accettata e fatta** (sì dell'utente: «possiamo utilizzare Claude Code con la sola subscription senza API»). Provata nel simulatore
+Data: 2026-12-17. Stato: **accettata e fatta**, con Claude Code e il suo abbonamento, senza chiavi API. Provata nel simulatore
 con l'officina vera e un finto Claude; una richiesta vera a Claude Code ha dato un cronometro che si compila e si prova. **Manca la prova sul tablet.**
 
 ## L'idea

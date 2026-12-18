@@ -111,6 +111,7 @@ pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8], mut halves:
     {
         let _ = card.open();
         crate::keep::recall(&mut card, desk);
+        crate::programs::to_card(&mut card, desk, space, crate::PROGRAMS);
     }
     if cfg!(feature = "sd-test") {
         measure(&mut card, space);

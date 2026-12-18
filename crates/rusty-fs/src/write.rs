@@ -190,6 +190,24 @@ impl<D: DiskMut> Volume<'_, D> {
         self.pour(&mut draft.body, data)
     }
 
+    /// Riscrive blocchi interi già sulla scheda: `at` e la lunghezza di `data` sono multipli di 512, e tutto sta prima
+    /// dell'ultimo blocco ancora a metà. Per l'intestazione che si sa solo alla fine.
+    pub fn patch(&mut self, draft: &mut Draft, at: u64, data: &[u8]) -> Got<D, ()> {
+        let done = draft.body.size - draft.body.size % BLOCK as u64;
+        if draft.ticket != self.pen.ticket {
+            return Err(Fault::NotFound);
+        }
+        if at % BLOCK as u64 != 0 || data.len() % BLOCK != 0 || at + data.len() as u64 > done {
+            return Err(Fault::Refused);
+        }
+        self.wake()?;
+        for (i, piece) in data.chunks(BLOCK).enumerate() {
+            let (block, _) = self.place(&mut draft.body.stream, at + (i * BLOCK) as u64)?.ok_or(Fault::Broken)?;
+            self.blast(block, piece)?;
+        }
+        Ok(())
+    }
+
     /// Dà un nome al file. Se c'era già lo sostituisce, tutto insieme: o quello di prima, o quello nuovo.
     pub fn save(&mut self, draft: Draft, dir: &Dir, name: &str, now: Stamp) -> Got<D, ()> {
         if draft.ticket != self.pen.ticket {

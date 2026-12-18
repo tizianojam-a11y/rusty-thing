@@ -1448,6 +1448,7 @@ dependencies = [
  "rusty-settings",
  "rusty-time",
  "rusty-ui",
+ "sha2",
  "static_cell",
 ]
 

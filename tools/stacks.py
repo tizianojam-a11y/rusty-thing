@@ -43,6 +43,9 @@ for row in tool("objdump", "-d", "--no-show-raw-insn", "--mattr=+zba,+zbb,+zbs,+
             n = int(args[2], 0)
         elif m := re.fullmatch(r"sh([123])add", op):
             n = regs[args[1]] << int(m[1]) if args[2] == "sp" and args[1] in regs else None
+        elif op == "andi" and args[1] == "sp":
+            # La pila si riallinea a 2^k byte: nel caso peggiore se ne perdono quasi tanti.
+            n = int(args[2], 0)
         elif op in ("sub", "add") and args[1] == "sp":
             n = regs.get(args[2]) if op == "add" else -regs[args[2]] if args[2] in regs else None
         elif names.get(me, "").startswith(("rusty_rt::user::", "rusty_user_trap")):
@@ -146,4 +149,22 @@ if {"_stack_start_cpu0", "_stack_end_cpu0"} <= symbols.keys() and "main" in wher
         size = int(m[1]) * 1024
     bad += n + RESERVE > size
     print(f"       main: {n:6} su {size:6}  ne avanzano {size - RESERVE - n}")
+# Un'app (`python tools/stacks.py <programma con i nomi> <scheda app.toml>`): i due fili hanno la pila `stack` della scheda.
+# Il quadro si dipinge attraverso `&dyn Picture`, che qui non si segue: alla strada di ogni filo si somma il `paint` piu' profondo.
+if "_start" in where and len(sys.argv) > 2:
+    card = open(sys.argv[2], encoding="utf-8").read()
+    size = int(m[1]) * 1024 if (m := re.search(r"^stack = (\d+)", card, re.M)) else 16 * 1024
+    paints = [f for f in frames if re.search(r"as rusty_compose::Picture>::paint$", names.get(f, ""))]
+    paint = max((deepest(f) for f in paints), default=(0, (), False), key=lambda d: d[0])
+    print(f"\nL'app, con pile da {size} byte e {RESERVE} lasciati alle interruzioni:")
+    helper = next((f for f in frames if re.search(r"rusty_sdk::helper$", names.get(f, ""))), None)
+    for label, f in (("filo 1", where["_start"]), ("filo 2", helper)):
+        if f is None:
+            continue
+        n = deepest(f)[0] + paint[0]
+        bad += n + RESERVE > size
+        print(f"  {label}: {n:6} su {size:6}  {'TROPPO POCO' if n + RESERVE > size else f'ne avanzano {size - RESERVE - n}'}")
+    for w in paint[1]:
+        if frames[w] >= 256:
+            print(f"   paint {frames[w]:6}  {short(names.get(w, hex(w)))}")
 sys.exit(bad > 0)
