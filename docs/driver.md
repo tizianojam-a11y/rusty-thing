@@ -127,7 +127,7 @@ Prova: la scena con 200 sprite resta a 5 ms per quadro.
 - [x] Rusty-thing usa i due crate (`fw/bsp/src/camera/sensor.rs` e `isp.rs` sono diventati un sottile strato). Pila della camera invariata, 2.736 byte su 6.144. Installato sul tablet il 2026-12-18
 - [x] Prova sulla scheda in buona luce (2026-12-18), superata: **un quadro ogni 33,3-33,6 ms, cioè 30 al secondo**, 2 persi su 479. Esposizione 1.052 righe, sotto il massimo di 1.156, quindi il quadro non si allunga. Una foto compressa in 11,2 ms. Colori giudicati «perfetti» dallo sviluppatore
 - [ ] Esempio di anteprima a schermo: deciso di farlo quando esiste la cattura di esp-hal, perché un esempio con la nostra cattura (`fw/bsp/src/camera/csi.rs`) sarebbe codice che nessuno può riusare
-- [ ] Pubblicare i due crate
+- [x] Pubblicati su crates.io il 2026-12-18, `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0, su richiesta dello sviluppatore, senza aspettare la risposta dell'autore della #6739: se chiederà un'altra interfaccia per l'ISP, uscirà una 0.2
 
 Prova: 30 quadri al secondo a colori sulla Guition.
 
