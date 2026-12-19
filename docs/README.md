@@ -59,7 +59,7 @@ Ogni ADR ha numero, titolo, data e stato. "Superata" vuol dire che un ADR più r
 | [0021](adr/0021-i-conti-si-rifanno-solo-dove-serve.md) | I conti si rifanno solo dove serve | 2026-12-16 | accettata | Rusty-Xc3l: ricalcolo per dipendenze, il file resta di Excel |
 | [0022](adr/0022-una-diapositiva-e-una-scena.md) | Una diapositiva è una scena | 2026-12-16 | accettata | Rusty-Pr3z: scena dipinta a strisce, il resto del file intatto |
 | [0023](adr/0023-le-impostazioni-sulla-microsd-cifrate.md) | Le impostazioni sulla microSD, cifrate | 2026-12-16 | accettata | XChaCha20-Poly1305 con chiave legata al chip, senza bruciare eFuse |
-| [0024](adr/0024-l-officina-delle-app.md) | L'officina delle app | 2026-12-17 | accettata | Claude Code sul PC scrive l'app, l'officina la prova, il tablet la installa |
+| [0024](adr/0024-l-officina-delle-app.md) | L'officina delle app | 2026-12-17 | superata | Claude Code sul PC scriveva l'app; tolta il 2026-12-19, il tablet deve bastare a se stesso |
 | [0025](adr/0025-i-programmi-grandi-sulla-microsd.md) | I programmi grandi sulla microSD | 2026-12-17 | accettata | I programmi dell'ufficio si caricano dalla microSD: circa 8 MB in più alle app |
 | [0026](adr/0026-foto-e-video-sulla-microsd.md) | Foto e video sulla microSD | 2026-12-17 | accettata | App Foto: scatti JPEG e video MJPEG, l'anteprima resta del sistema |
 
@@ -68,6 +68,5 @@ Ogni ADR ha numero, titolo, data e stato. "Superata" vuol dire che un ADR più r
 - **Scheda / tablet**: la Guition JC1060P470C con Rusty-thing sopra.
 - **Simulatore** (`sim`, rusty-sim): lo stesso codice che gira sul PC, in una finestra 1024x600.
 - **Mondo / suite**: una cartella di app, un'icona dell'orbita sinistra. **Universo**: una suite con più mondi (Foto e Video).
-- **Officina**: il build server sul PC (`tools/build-server`) dove Claude Code scrive le app chieste da Progetti.
 - **Contratto** (ABI): le chiamate di sistema delle app, con un numero di versione (`rusty-abi`).
 - **Segni del piano**: ✅ fatto · 🔶 in parte · ⬜ da fare · 👤 serve una prova a mano o un pezzo di hardware.

@@ -1,9 +1,0 @@
-id = rusty.sandbox.projects
-name = Progetti
-name.en = Projects
-version = 0.1.0
-main = bin/projects
-# Parla con l'officina sul PC, e installa sulla microSD le app che costruisce.
-card = yes
-net = yes
-stack = 48

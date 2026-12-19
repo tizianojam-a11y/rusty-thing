@@ -1,5 +1,8 @@
 # ADR 0024: l'officina, le app le scrive Claude e le prova il PC
 
+**Superata il 2026-12-19: l'officina è tolta dal sistema e dal repository.** Dipendeva da un PC acceso, e il tablet deve
+bastare a se stesso. Il codice resta nella storia di git, prima del commit che la toglie.
+
 Data: 2026-12-17. Stato: **accettata e fatta**, con Claude Code e il suo abbonamento, senza chiavi API. Provata nel simulatore
 con l'officina vera e un finto Claude; una richiesta vera a Claude Code ha dato un cronometro che si compila e si prova. **Manca la prova sul tablet.**
 

@@ -12,3 +12,4 @@ rusty-fs = { path = "../rusty-fs" }
 rusty-hal = { path = "../rusty-hal" }
 rusty-bundle = { path = "../rusty-bundle" }
 rusty-time = { path = "../rusty-time" }
+rusty-math = { path = "../rusty-math" }

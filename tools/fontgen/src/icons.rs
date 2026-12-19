@@ -512,12 +512,6 @@ fn chip(p: P) -> bool {
     block(p, (16.0, 16.0), (7.5, 7.5), 2.0).abs().min(pins) < THIN || block(p, (16.0, 16.0), (2.6, 2.6), 0.8) < 0.0
 }
 
-/// Un cubo visto dallo spigolo: lo spazio dove si costruisce.
-fn cube(p: P) -> bool {
-    let edge = [(16.0, 4.5), (26.0, 10.2), (26.0, 21.8), (16.0, 27.5), (6.0, 21.8), (6.0, 10.2), (16.0, 4.5)];
-    polyline(p, &edge).min(polyline(p, &[(6.0, 10.2), (16.0, 16.0), (26.0, 10.2)])).min(segment(p, (16.0, 16.0), (16.0, 27.5))) < THIN
-}
-
 fn house(p: P) -> bool {
     let walls = polyline(p, &[(7.5, 14.5), (7.5, 26.5), (24.5, 26.5), (24.5, 14.5)]);
     let roof = polyline(p, &[(4.5, 16.5), (16.0, 5.5), (27.5, 16.5)]);
@@ -536,14 +530,6 @@ fn code(p: P) -> bool {
 
 fn play(p: P) -> bool {
     polyline(p, &[(10.5, 6.5), (25.5, 16.0), (10.5, 25.5), (10.5, 6.5)]) < THIN + 0.2
-}
-
-fn publish(p: P) -> bool {
-    segment(p, (16.0, 20.0), (16.0, 5.5)).min(polyline(p, &[(10.5, 11.0), (16.0, 5.5), (21.5, 11.0)])).min(polyline(p, &[(6.0, 19.5), (6.0, 26.0), (26.0, 26.0), (26.0, 19.5)])) < THIN
-}
-
-fn install(p: P) -> bool {
-    segment(p, (16.0, 5.5), (16.0, 20.0)).min(polyline(p, &[(10.5, 14.5), (16.0, 20.0), (21.5, 14.5)])).min(polyline(p, &[(6.0, 19.5), (6.0, 26.0), (26.0, 26.0), (26.0, 19.5)])) < THIN
 }
 
 fn bulb(p: P) -> bool {
@@ -591,7 +577,7 @@ fn camera_body(p: P) -> bool {
 }
 
 /// Una foto: la cornice, il sole, due montagne.
-fn picture(p: P) -> bool {
+fn photo(p: P) -> bool {
     let rr = |x0: f32, y0: f32, x1: f32, y1: f32, r: f32| {
         let (cx, cy) = (p.0.clamp(x0 + r, x1 - r), p.1.clamp(y0 + r, y1 - r));
         (p.0 - cx) * (p.0 - cx) + (p.1 - cy) * (p.1 - cy) <= r * r
@@ -681,7 +667,7 @@ pub const APP_SIZE: usize = 64;
 
 /// Le suite e le app di `apps/`: la cartella e l'icona.
 pub fn apps() -> Vec<(&'static str, Image)> {
-    let shapes: [(&'static str, fn(P) -> bool); 34] = [
+    let shapes: [(&'static str, fn(P) -> bool); 30] = [
         ("settings.suite", gear),
         ("settings.suite/wifi.app", wifi),
         ("settings.suite/bluetooth.app", bluetooth),
@@ -690,10 +676,6 @@ pub fn apps() -> Vec<(&'static str, Image)> {
         ("settings.suite/system.app", chip),
         ("settings.suite/camera.app", camera),
         ("settings.suite/storage.app", card),
-        ("sandbox.suite", cube),
-        ("sandbox.suite/projects.app", code),
-        ("sandbox.suite/try.app", play),
-        ("sandbox.suite/publish.app", publish),
         ("house.suite", house),
         ("house.suite/lights.app", bulb),
         ("house.suite/climate.app", thermometer),
@@ -707,7 +689,7 @@ pub fn apps() -> Vec<(&'static str, Image)> {
         ("games.suite/rustis.app", blocks),
         ("sd.suite", card),
         ("sd.suite/files.app", folder),
-        ("foto.suite", picture),
+        ("foto.suite", photo),
         ("foto.suite/foto.app", camera_body),
         ("foto.suite/video.app", movie_camera),
         ("office.suite", case),

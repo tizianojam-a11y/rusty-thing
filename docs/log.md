@@ -17,6 +17,15 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: via la Sandbox e l'officina
+- Il mondo **Sandbox** non c'è più, e con lui Progetti (l'officina), Prova (le scene della PPU) e Pubblica: l'officina
+  dipendeva da un PC acceso, e il tablet deve bastare a se stesso. Cancellati anche il build server sul PC
+  (`tools/build-server`), il filo cifrato che usava solo lui (`rusty-link`), le loro prove nel simulatore e due icone.
+  [ADR 0024](adr/0024-l-officina-delle-app.md) superata; il codice resta nella storia di git.
+- La prova della home che chiedeva un programma ora usa Rustis. Le prove di `rusty-ui` passano tutte.
+- Il generatore di icone (`tools/fontgen`) non si compilava già prima: due funzioni `picture`. Quella del mondo Foto
+  ora si chiama `photo`; tolta anche `install`, che nessuno usava.
+
 ## 2026-12-19: Rusty-troopers non cade più all'avvio; pila misurata e conti veloci per tutte le app
 - Rusty-troopers si chiudeva prima del primo quadro: "scrittura vietata" sotto la pila. Dati grezzi: il ciclo principale
   teneva 12,5 KB di pila (prima delle scritte Bangers 9,9) e il disegno della PPU 13,4: più dei 24 KB della scheda.

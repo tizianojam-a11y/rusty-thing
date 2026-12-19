@@ -33,7 +33,7 @@ use rusty_hal::{SCREEN_H, SCREEN_W, TouchState, button};
 use rusty_time::DateTime;
 
 /// Ciò che fa parte del sistema. Le cartelle vere sono in `apps/`.
-pub static SYSTEM: [Item; 8] = {
+pub static SYSTEM: [Item; 7] = {
     macro_rules! suite {
         ($suite:literal, [$($app:literal),*]) => {{
             const CARD: &str = include_str!(concat!("../../../apps/", $suite, "/suite.toml"));
@@ -53,7 +53,6 @@ pub static SYSTEM: [Item; 8] = {
     }
     [
         suite!("settings.suite", ["wifi.app", "bluetooth.app", "screen.app", "language.app", "system.app", "camera.app", "storage.app"]),
-        suite!("sandbox.suite", ["projects.app", "try.app", "publish.app"]),
         suite!("house.suite", ["lights.app", "climate.app", "sensors.app"]),
         suite!("youtube.suite", ["search.app", "watch.app"]),
         suite!("games.suite", ["troopers.app", "rusty-cat.app", "rustis.app"]),
@@ -245,6 +244,8 @@ pub struct HomeScreen {
     thumb: Option<Thumb>,
     /// L'app da aprire, appena finito coi gesti di questo passo.
     opening: Option<(At, Target)>,
+    /// L'icona dell'ultimo programma avviato, centro e raggio in pixel: da lì parte il lampo dell'apertura.
+    launched: Option<(i32, i32, i32)>,
     /// Gli `id` delle app di cui c'è il programma.
     programs: &'static [&'static str],
     /// L'app che si è appena chiusa per un errore: si dice finché non si tocca qualcosa.
@@ -277,6 +278,7 @@ impl HomeScreen {
             power: 256,
             thumb: None,
             opening: None,
+            launched: None,
             programs: &[],
             fell: None,
             back: Button::new(Rect::new(16, 16, 64, 64)),
@@ -514,7 +516,14 @@ impl HomeScreen {
         // Si entra e basta: nessun effetto, il dito vede subito la pagina.
         let (at, page) = match self.opening.take()? {
             (at, Target::Page(page)) => (at, page),
-            (_, Target::Program(launch)) => return Some(Action::Launch(launch)),
+            (at, Target::Program(launch)) => {
+                let c = match at {
+                    At::World(i) => self.left.body(i).circle,
+                    At::App(i) => self.right.body(i).circle,
+                };
+                self.launched = Some((c.x / 16, c.y / 16, c.r / 16));
+                return Some(Action::Launch(launch));
+            }
         };
         self.show(View::Running(at));
         self.settings.open(page, touch);
@@ -600,6 +609,11 @@ impl HomeScreen {
                 }
             }
         }
+    }
+
+    /// L'icona dell'ultimo programma avviato: centro e raggio, in pixel.
+    pub fn launched_from(&self) -> Option<(i32, i32, i32)> {
+        self.launched
     }
 
     /// Avvia l'app, se si può: altrimenti mostra la sua cartella. Un mondo apre il suo menu, se ce l'ha, o
@@ -915,11 +929,11 @@ mod tests {
 
     #[test]
     fn a_program_is_asked_for_and_its_fall_is_told_once() {
-        const TRY: &str = "rusty.sandbox.try";
+        const TRY: &str = "rusty.games.rustis";
         let mut home = HomeScreen::new(Lang::It, 80);
         home.set_items(&SYSTEM);
         let mut now = 0;
-        let world = home.worlds.iter().position(|w| w.as_ref().is_some_and(|w| w.name(Lang::It) == "Sandbox")).unwrap();
+        let world = home.worlds.iter().position(|w| w.as_ref().is_some_and(|w| w.name(Lang::It) == "Giochi")).unwrap();
         home.left.load(SYSTEM.len(), world);
         home.load_world(world);
         let app = home.apps.iter().position(|a| matches!(a, Some(Shown::App(a)) if a.manifest.id == TRY)).unwrap();
@@ -977,7 +991,7 @@ mod tests {
             let Shown::Suite(suite, m) = world else { panic!() };
             assert_eq!(home.apps.iter().flatten().count(), suite.apps.len(), "{}", suite.folder);
             // Una suite accesa ha almeno un'app che si apre.
-            let opens = home.apps.iter().flatten().any(|a| a.ready(&["rusty.sd.files", "rusty.games.troopers", "rusty.sandbox.projects", "rusty.office.mail", "rusty.office.pdf", "rusty.office.word", "rusty.office.xcel", "rusty.office.prez", "rusty.foto.photo", "rusty.foto.video"]));
+            let opens = home.apps.iter().flatten().any(|a| a.ready(&["rusty.sd.files", "rusty.games.troopers", "rusty.office.mail", "rusty.office.pdf", "rusty.office.word", "rusty.office.xcel", "rusty.office.prez", "rusty.foto.photo", "rusty.foto.video"]));
             assert_eq!(opens, world.ready(&[]), "{}", suite.folder);
             for lang in Lang::ALL {
                 assert!(TITLE.width(world.name(lang).chars()) <= WORLD_AT.w);

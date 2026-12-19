@@ -41,7 +41,6 @@ Target board: **Guition JC1060P470C** (ESP32-P4 + ESP32-C6, 1024×600 MIPI-DSI d
 | **Games** | **Rusty-troopers** (arcade shooter) · **Rustis** (falling blocks) · **Rusty-Cat** (hand-drawn cartoon runner with parallax) |
 | **SD** | **Files**: browse, copy, move, rename and delete on microSD (FAT32/exFAT) |
 | **Settings** | Wi-Fi, Bluetooth LE gamepads, screen, language (IT/EN), camera tuning, storage, system |
-| **Sandbox** | **Projects**: describe an app on the tablet; Claude Code on your PC writes it, builds it, tests it in the simulator and installs it back over an encrypted link ([ADR 0024](docs/adr/0024-l-officina-delle-app.md)) |
 
 The home screen is a "two orbits" launcher: worlds on the left thumb, apps on the right thumb.
 

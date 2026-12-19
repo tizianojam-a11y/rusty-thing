@@ -20,7 +20,7 @@ microSD ([avvio-sd.md](avvio-sd.md)) o dal PC ([avvio-usb.md](avvio-usb.md)), le
 | 1 Boot e kernel | cambio di contesto sotto 2 us su due core | ✅ 1,55 us | - |
 | 2 Display, touch, simulatore | 60 quadri/s, touch sotto 20 ms | ✅ 60 quadri/s, massimo 10,7 ms | - |
 | 3 PPU e audio | Rusty-troopers a 60 quadri/s, audio senza scatti | 🔶 PPU fatta; giochi scritti (Rusty-troopers, Rustis, Rusty-Cat) | audio (👤 cassa); costo per quadro dei giochi misurato sul tablet |
-| 4 Rete, app, launcher | app da SD, ricarica al volo dal build server | 🔶 Wi-Fi, Bluetooth LE, TLS 1.3, schermata iniziale, app isolate installate dalla microSD, officina | Ethernet; officina provata sul tablet; HTTP, WebSocket, mDNS |
+| 4 Rete, app, launcher | app da SD | 🔶 Wi-Fi, Bluetooth LE, TLS 1.3, schermata iniziale, app isolate installate dalla microSD | Ethernet; HTTP, WebSocket, mDNS |
 | 5 Media e camera | 480p a 30 quadri/s, streaming 1080p | 🔶 camera a 30 quadri/s, JPEG del chip, app Foto e Video (MJPEG) | video 480p e H.264: tappa F |
 | 6 Maturazione | aggiornamento con ritorno indietro, una settimana senza riavvii | 🔶 si rialza da solo dopo un errore (C8); sistema sulla microSD con la copia di prima | firme, prova lunga: tappa G |
 
@@ -55,7 +55,7 @@ A App e launcher ──> B File ──> O Suite Office ──> D Sviluppo dalla 
 
 | Passo | Che cosa | Moduli | Chiuso quando |
 | --- | --- | --- | --- |
-| 🔶 A1 | **Schermata iniziale**: due orbite sotto i pollici dentro una megafab, mondi a sinistra e app a destra ([ADR 0009](adr/0009-due-orbite-nella-megafab.md)). Ogni icona è una **cartella**, la pressione lunga ne mostra il contenuto ([ADR 0008](adr/0008-un-app-e-una-cartella.md)). Sulla scheda. Funzionano i mondi Impostazioni, Sandbox, SD, Ufficio, Giochi e Foto; Home Assistant e YouTube si vedono e dicono che cosa manca. I tocchi si mettono in fila, e le icone si prendono anche un po' da lontano (2026-12-17) | `rusty-bundle`, `rusty-ui` `fw/system` `apps/` | disegno approvato; dall'accensione si entra e si esce col dito |
+| 🔶 A1 | **Schermata iniziale**: due orbite sotto i pollici dentro una megafab, mondi a sinistra e app a destra ([ADR 0009](adr/0009-due-orbite-nella-megafab.md)). Ogni icona è una **cartella**, la pressione lunga ne mostra il contenuto ([ADR 0008](adr/0008-un-app-e-una-cartella.md)). Sulla scheda. Funzionano i mondi Impostazioni, SD, Ufficio, Giochi e Foto; Home Assistant e YouTube si vedono e dicono che cosa manca. I tocchi si mettono in fila, e le icone si prendono anche un po' da lontano (2026-12-17) | `rusty-bundle`, `rusty-ui` `fw/system` `apps/` | disegno approvato; dall'accensione si entra e si esce col dito |
 | 🔶 A2 | **Si guida anche col controller**: levetta sinistra o frecce su e giù per i mondi, levetta destra per le app, A apre, X il mondo, Y la cartella, B indietro. ✅ Nella schermata iniziale, provato con i test; 👤 non ancora col controller vero. Manca muoversi dentro le pagine delle impostazioni: serve un segno di dove si è, da approvare | `rusty-ui::steer` | tutte le impostazioni si usano senza toccare lo schermo |
 | ✅ A3 | **Memoria a regioni**: ogni app la sua, restituita intera | `rusty-mem` | ✅ un giorno simulato di apri e chiudi senza perdere un byte |
 | ✅ A4 | **Chiamate di sistema**: elenco, versioni, controllo dei parametri | `rusty-abi`, `rusty-kernel` | ✅ 173 cicli, 0,43 us. Oggi il contratto è alla versione 9 (file, rete, JPEG, camera, fuso, caratteri condivisi) |
@@ -98,9 +98,9 @@ Le regole che A3-A6 rispettano, e come si verificano, sono nell'[ADR 0011](adr/0
 | 🔶 D1 | ✅ TLS 1.3 nelle app, con i certificati controllati ([ADR 0017](adr/0017-la-rete-delle-app.md)). Da fare: HTTP, WebSocket, ricerca in rete locale (mDNS) | `rusty-tls`, nuovo `rusty-web` |
 | ⬜ D2 | Ethernet, preferita al Wi-Fi quando c'è il cavo | `fw/net` |
 | 🔶 D3 | **Aggiornamento con ritorno indietro.** Con la flash guasta il sistema sta sulla microSD: il nuovo si scrive accanto e il vecchio resta come `sistema-prima.bin`, che parte se il nuovo non si legge ([avvio-sd.md](avvio-sd.md)). Mancano firme e aggiornamento dalla rete | `fw/boot`, `tools/sdimage.py`, nuovo `fw/ota` |
-| 🔶 D4 | **Officina**: build server sul PC, app ricaricata al volo, registro e immagine dello schermo di ritorno ([ADR 0024](adr/0024-l-officina-delle-app.md)). Fatto: Claude Code scrive, l'officina prova, il filo cifrato (`rusty-link`), Progetti sul tablet. 👤 Manca la prova sul tablet (la porta dell'officina va aperta nel firewall del PC) | `tools/build-server` `crates/rusty-link` `apps/src/projects` |
-| 🔶 D5 | **App "AI coder"**: è diventata **Progetti**, nel mondo Sandbox (D4) | `apps/src/projects` |
-| ⬜ D6 | **Senza cavo**: messaggi di debug e programmi nuovi via Wi-Fi, così la scheda sta su un alimentatore. Solo da un PC abbinato: altrimenti chiunque in rete potrebbe cambiarle il programma. Si appoggia a D3 e D4 | `fw/ota` `tools/build-server` |
+| ❌ D4 | **Officina**: tolta il 2026-12-19 ([ADR 0024](adr/0024-l-officina-delle-app.md)), dipendeva da un PC | - |
+| ❌ D5 | **App "AI coder"**: era Progetti, tolta con l'officina | - |
+| ⬜ D6 | **Senza cavo**: messaggi di debug e programmi nuovi via Wi-Fi, così la scheda sta su un alimentatore. Solo da un PC abbinato: altrimenti chiunque in rete potrebbe cambiarle il programma. Si appoggia a D3 | `fw/ota` |
 
 ### E. Audio · F. Console e media · G. Maturazione
 
@@ -136,7 +136,6 @@ sincronizzazione. Valutazione, acceleratori e tredici compiti: **[suite-office.m
 | Mondo | Che cosa c'è | Che cosa serve ancora | Passi |
 | --- | --- | --- | --- |
 | Impostazioni | ✅ Wi-Fi, Bluetooth, Schermo, Lingua, Memoria, Camera, Sistema; pagina Data e ora | vedi [impostazioni.md](impostazioni.md) | C6 |
-| Sandbox | ✅ Prova (scene della PPU), Progetti (officina) | prova dell'officina sul tablet | A3-A7, D4 |
 | SD | ✅ Sfoglia | scrittura in FAT | B1-B4 |
 | Ufficio | ✅ posta, PDF, W0rd, Xc3l, Pr3z | ePub, sincronizzazione | O |
 | Giochi | 🔶 Rusty-troopers, Rustis, Rusty-Cat | audio, prova a mano | A2-A7, E, F |
@@ -152,10 +151,10 @@ sincronizzazione. Valutazione, acceleratori e tredici compiti: **[suite-office.m
 | Interfaccia | `rusty-ui` `rusty-type` `rusty-compose` `rusty-fx` `rusty-desk` | - |
 | Documenti | `rusty-zip` `rusty-word` `rusty-calc` `rusty-show` `rusty-pdf` `rusty-pen` `rusty-image` `rusty-mail` | - |
 | Motori | `rusty-ppu` `rusty-camera` `fw/gfx` | `rusty-audio` (E), `rusty-media` (F) |
-| Servizi | `rusty-settings` `rusty-time` `fw/net` `rusty-hosted` `rusty-fs` `rusty-files` `rusty-catalog` `rusty-tls` `rusty-link` | `rusty-hid` (C), `rusty-web` `fw/ota` (D) |
+| Servizi | `rusty-settings` `rusty-time` `fw/net` `rusty-hosted` `rusty-fs` `rusty-files` `rusty-catalog` `rusty-tls` | `rusty-hid` (C), `rusty-web` `fw/ota` (D) |
 | Nucleo | `rusty-kernel` `fw/rt` `rusty-bundle` `rusty-mem` `rusty-abi` `rusty-loader` | - |
 | Scheda | `rusty-hal` `fw/bsp` `fw/sd` `fw/boot` | driver USB (B), codifica e decodifica video (F) |
-| Sul PC | `sim` `rusty-sdk` `tools/*` `tools/build-server` | `tools/board-check` (C) |
+| Sul PC | `sim` `rusty-sdk` `tools/*` | `tools/board-check` (C) |
 
 Regola: `crates/` non tocca l'hardware e si prova sul PC; `fw/` è solo ciò che tocca la scheda. Un modulo nuovo nasce quando serve al
 passo in corso, non prima.

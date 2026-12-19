@@ -116,8 +116,6 @@ static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::ne
 
 /// I programmi delle app del sistema, per `id` della loro scheda. Li compila `build.rs`.
 static PROGRAMS: &[(&str, Program)] = &[
-    ("rusty.sandbox.projects", program!("projects")),
-    ("rusty.sandbox.try", program!("scenes")),
     ("rusty.games.troopers", program!("troopers")),
     ("rusty.games.cat", program!("rusty-cat")),
     ("rusty.games.rustis", program!("rustis")),
