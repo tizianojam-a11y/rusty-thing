@@ -1,6 +1,10 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-19 | dopo f12c76d | ES8311, prova ad anello (`cassa-test`): mix mono rimandato dal codec su ASDOUT (0x44) e confrontato | 15.360 campioni giusti su 15.360, in due giri | ESP32-P4 v3.2, I2S0 a 48 kHz, ricevitore su `I2S_SIG_LOOPBACK`, 64 blocchi da 5 ms registrati in PSRAM |
+| 2026-12-19 | dopo f12c76d | ES8311, ritardo dal calcolo del blocco al codec | **12,7 ms** (12.708–12.729 us su 4 giri) | come sopra, anello di 4 blocchi con 2 davanti al DMA |
+| 2026-12-19 | dopo f12c76d | ES8311, registri riletti dopo l'avvio | 6 su 6 giusti | formato, mute, volume, rampa, ritorno |
+| 2026-12-19 | dopo f12c76d | suono col mix mono verso la cassa | 224 us a blocco da 5 ms (44 per mille di un core), il più caro 298 us; pila del task 1968 su 3072 | build normale (`usb-boot,cast`), 40 s dopo l'avvio |
 | 2026-12-14 | scheletro PPU | rusty-sim, 1024x600, 3 layer + 200 sprite 16x16 | ~5,8 ms/frame (170 fps) | host x86_64, 1 core, codice scalare, release |
 | 2026-12-14 | dopo 178d94f | rusty-sim --bench, scena parallasse: 3 layer + 200 sprite 16x16, 1024x600 | ~5,1 ms/frame (196 fps), minimo 4,2 ms | PC i5-12400F, Windows 11, 1 core, codice scalare, release, media di 3 giri da 120 frame |
 | 2026-12-14 | dopo 178d94f | rusty-sim --bench, scena mode7: cielo + pavimento affine 380 righe + 9 sprite, 1024x600 | ~4,7 ms/frame (211 fps), minimo 3,4 ms | come sopra |

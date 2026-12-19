@@ -71,6 +71,41 @@ in [bench/bench.md](bench/bench.md).
   energia, e l'operazione dopo rifà reset e configurazione del DMA. Con `set_polled` il driver resta pronto: il costo
   fisso scende da 39 a 32 us.
 
+## Il codec ES8311: che cosa fa da solo
+
+Fonti: il foglio dati di Everest con le tabelle dei registri (ES8311 DS, copia su
+[files.waveshare.com](https://files.waveshare.com/wiki/common/ES8311.DS.pdf)), la User Guide Rev 1.11 di settembre 2018
+([files.waveshare.com](https://files.waveshare.com/wiki/common/ES8311.user.Guide.pdf)) e il foglio dati rev 7.0 di
+Espressif ([dl.espressif.com](https://dl.espressif.com/dl/schematics/Audio_ES8311.pdf), senza mappa dei registri).
+
+- **Il DAC è mono.** Prende un solo canale dall'I2S: il sinistro, se 0x09 bit 7 (`SDP_IN_SEL`) è 0 (User Guide 11.1).
+  Prima la cassa perdeva la parte destra del mix: rullante e piatti, che i brani spostano a destra, uscivano più
+  piano. **Fatto:** il task del suono manda la media dei due canali in tutti e due gli slot, e la cassa sente tutto.
+  La trasmissione resta stereo.
+- **La rampa del volume** (0x37, bit 7:4 `DAC_RAMPRATE`): il codec porta il volume a destinazione a passi di 0,25 dB,
+  senza schiocchi, e vale anche per il compressore. **Fatto:** 0,25 dB ogni 32 campioni (0x48: l'equalizzatore resta
+  escluso). Avanza solo col clock dell'I2S: a DMA fermo resta dov'è.
+- **Il compressore (DRC)** (0x34 e 0x35, soglie da −30,1 a −6 dB). Quando è acceso, il volume del DAC diventa il suo
+  guadagno massimo. Serve da limitatore quando ci sarà un volume regolabile. Con il volume fisso di oggi (−10 dB) non
+  farebbe niente, e resta spento.
+- **L'equalizzatore** (0x38–0x43, un filtro del primo ordine). Il formato dei coefficienti non è pubblicato: il foglio
+  dati rimanda a uno strumento di Everest. Senza formato non si usa ("il modello non inventa registri").
+- **Il ritorno digitale** (0x44 bit 6:4 `ADCDAT_SEL` = 6, User Guide 10.4) rimanda su ASDOUT quello che il codec
+  riceve, prima del volume e del compressore. Su questa scheda ASDOUT arriva al P4 (DIN, GPIO 48). **Fatto:** la prova
+  `cassa-test` confronta campione per campione quello che torna col mix atteso. È la prova della cassa senza cassa.
+- **La rilettura dei registri.** Dopo l'avvio si rileggono 6 registri chiave (formato, mute, volume, rampa, ritorno).
+  Se uno è sbagliato lo dice il log.
+
+Che cosa ha insegnato la prova ad anello, misurato sulla scheda:
+
+| Che cosa | Risultato |
+|---|---|
+| Ricevitore con un clock suo | campioni sfasati di 2 bit (letti come finestre a cavallo di due parole) |
+| Ricevitore sul BCK e WS del trasmettitore (`I2S_SIG_LOOPBACK`, TRM cap. 51) | allineato |
+| Registrazione in un colpo solo, descrittori letti per intero | i primi 410 campioni giusti, poi tutto sfalsato: l'I2S non riempie sempre un descrittore (uno aveva 62 byte su 4032) |
+| Flusso ricomposto dalla parte scritta di ogni descrittore | **15 360 su 15 360 giusti, in due giri** |
+| Dal calcolo del blocco al codec | **12,7 ms** (12 708–12 729 us) |
+
 ## Prossimi passi possibili
 
 - **Una pila propria per le interruzioni nel nucleo**, come ESP-IDF (`xIsrStack`). Toglierebbe il KB lasciato alle

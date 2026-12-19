@@ -6,6 +6,10 @@
 //! `es8311_config_sample`). La sequenza è quella provata sulla scheda a 16 kHz in `fw/audio`; per 48 kHz la riga della
 //! tabella dei clock `{12288000, 48000, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0xff, 0x04, 0x10, 0x10}` cambia solo
 //! `dac_osr` (registro 0x04: 0x10 invece di 0x20).
+//!
+//! Il significato dei registri è dal foglio dati Everest (ES8311 DS, tabelle dei registri) e dalla ES8311 User Guide
+//! Rev 1.11 (cap. 10–11). Il DAC è uno solo, mono: prende il canale sinistro della porta seriale (registro 0x09, bit 7 a
+//! 0, User Guide 11.1). Per questo `fw/system/src/sound.rs` manda in tutti e due i canali la media dei due.
 
 use esp_hal::i2c::master::Error;
 
@@ -18,7 +22,7 @@ const REG_DAC_VOLUME: u8 = 0x32;
 const REG_ID: [u8; 2] = [0xFD, 0xFE];
 
 #[rustfmt::skip]
-const INIT: [(u8, u8); 46] = [
+const INIT: [(u8, u8); 47] = [
     // es8311_open: reset degli stati interni e riferimenti analogici
     (0x0D, 0xFA), (0x44, 0x08), (0x44, 0x08), (0x01, 0x30), (0x02, 0x00), (0x03, 0x10),
     (0x16, 0x24), (0x04, 0x10), (0x05, 0x00), (0x0B, 0x00), (0x0C, 0x00), (0x10, 0x1F),
@@ -40,7 +44,19 @@ const INIT: [(u8, u8); 46] = [
     (0x31, 0x00),
     // i registri dei formati vanno confermati dopo l'accensione
     (0x09, 0x0C), (0x0A, 0x0C), (0x00, 0x80),
+    // rampa morbida del volume: 0,25 dB ogni 32 campioni (10 dB in 27 ms), EQ del DAC escluso come prima (bit 3).
+    // Dopo il volume iniziale, che così arriva subito: la rampa avanza col clock dell'I2S e sfumerebbe il primo suono.
+    (REG_RAMP, RAMP),
 ];
+
+/// Rampa del volume e del DRC (bit 7:4) ed esclusione dell'EQ del DAC (bit 3, 1 = escluso).
+const REG_RAMP: u8 = 0x37;
+/// 4 = 0,25 dB ogni 32 LRCK; 0x08 = EQ escluso. Il formato dei coefficienti dell'EQ non è pubblicato.
+const RAMP: u8 = 0x48;
+
+/// I registri da rileggere dopo l'avvio, col valore atteso: formato in ingresso e in uscita, silenziamento, volume,
+/// rampa, ritorno dei dati su ASDOUT.
+pub const CHECK: [(u8, u8); 6] = [(0x09, 0x0C), (0x0A, 0x0C), (0x31, 0x00), (REG_DAC_VOLUME, 0xAB), (REG_RAMP, RAMP), (0x44, 0x08)];
 
 /// Configura il codec e ne restituisce l'identità. Va chiamata con MCLK già attivo. Il bus si prende per un registro
 /// alla volta, e tra uno e l'altro `pause` aspetta 1 ms come Espressif: il touch non aspetta mai più di una scrittura.
@@ -51,6 +67,27 @@ pub async fn init(bus: &Bus, pause: impl Fn()) -> Result<[u8; 2], Error> {
         pause();
     }
     Ok(id)
+}
+
+/// Rilegge [`CHECK`]: quanti registri hanno il valore atteso, e il primo diverso (registro, letto).
+pub async fn check(bus: &Bus) -> Result<(usize, Option<(u8, u8)>), Error> {
+    let (mut good, mut first) = (0, None);
+    for (reg, want) in CHECK {
+        let got = read(bus, reg).await?;
+        if got == want {
+            good += 1;
+        } else if first.is_none() {
+            first = Some((reg, got));
+        }
+    }
+    Ok((good, first))
+}
+
+/// Manda su ASDOUT i dati che entrano da DSDIN, sinistro e destro ("digital feedback", User Guide 10.4, registro 0x44
+/// bit 6:4 = 6): l'ingresso del DAC prima di volume e DRC. Serve alla prova della cassa senza cassa.
+/// `on` a falso torna al valore dell'avvio.
+pub async fn feedback(bus: &Bus, on: bool) -> Result<(), Error> {
+    bus.lock().await.write_async(ADDR, &[0x44, if on { 0x68 } else { 0x08 }]).await
 }
 
 pub async fn read(bus: &Bus, reg: u8) -> Result<u8, Error> {

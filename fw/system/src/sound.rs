@@ -3,8 +3,8 @@
 //!
 //! Mentre suona, l'orologio è il DMA dell'I2S: un anello di 4 blocchi (`rusty_bsp::ring`) che gira da solo; si calcola
 //! un blocco quando il DMA ne ha liberato uno, e la cassa non va mai né avanti né indietro rispetto al codec. Davanti al
-//! DMA restano 2 blocchi scritti: 10–20 ms tra il calcolo e la cassa. Nel silenzio non si calcola e non si spedisce
-//! niente (DTX): sigillare e spedire un blocco costa circa 140 us e un giro della rete (misurato), e il sistema sta zitto
+//! DMA restano 2 blocchi scritti: 12,7 ms tra il calcolo e il codec (misurati con `cassa-test`). Nel silenzio non si
+//! calcola e non si spedisce niente (DTX): sigillare e spedire un blocco costa circa 140 us e un giro della rete (misurato), e il sistema sta zitto
 //! quasi sempre. Dopo mezzo secondo di silenzio il DMA si ferma e l'amplificatore si spegne; al suono dopo ripartono,
 //! con l'anello pieno di zeri davanti perché l'amplificatore si accenda senza schiocco.
 //!
@@ -37,7 +37,7 @@ const BYTES: usize = SAMPLES * 2;
 /// L'anello: un descrittore per blocco.
 const DMA_BYTES: usize = BLOCKS * BYTES;
 /// Blocchi scritti davanti a quello pre-letto dal DMA (BF0). Il blocco prima di BF0 può essere ancora in uscita: con 4
-/// blocchi restano fuori BF0 e quello prima, si scrivono i 2 dopo. Dal calcolo alla cassa 10–20 ms.
+/// blocchi restano fuori BF0 e quello prima, si scrivono i 2 dopo. Dal calcolo al codec 12,7 ms, misurati con `cassa-test`.
 const AHEAD: u64 = 2;
 /// La PSRAM passa dalla cache L2, con righe da 128 byte per esp-hal: indirizzo e misura del buffer ne sono multipli.
 const LINE: usize = 128;
@@ -71,6 +71,9 @@ pub struct Parts {
     pub tx: I2sTx<'static, Blocking>,
     pub amp: Output<'static>,
     pub bus: &'static Bus,
+    /// Il ritorno dal codec (DIN, GPIO48), per la prova della cassa senza cassa.
+    #[cfg(feature = "cassa-test")]
+    pub rx: Option<(esp_hal::i2s::master::I2sRx<'static, Blocking>, &'static mut [u8])>,
 }
 
 enum State {
@@ -173,16 +176,25 @@ impl Speaker {
         }
     }
 
+    /// Il DAC dell'ES8311 è mono e prende solo il canale sinistro (foglio dati, registro 0x09; User Guide 11.1): alla
+    /// cassa va la media dei due, in tutti e due i canali. Un suono spostato a destra non si perde, uno al centro resta
+    /// a 0,707 (il panorama è a potenza costante). La trasmissione riceve lo stereo, prima di qui.
     fn push(&mut self, samples: &[i16]) {
         if let State::Playing(t) = &mut self.state {
             let block = t.block(self.written as usize % BLOCKS);
-            for (o, s) in block.as_chunks_mut::<2>().0.iter_mut().zip(samples) {
-                *o = s.to_le_bytes();
+            for (o, s) in block.as_chunks_mut::<4>().0.iter_mut().zip(samples.as_chunks::<2>().0) {
+                let m = mono(s[0], s[1]).to_le_bytes();
+                *o = [m[0], m[1], m[0], m[1]];
             }
             t.done();
             self.written += 1;
         }
     }
+}
+
+/// La media di sinistro e destro, senza mai saturare.
+fn mono(left: i16, right: i16) -> i16 {
+    ((left as i32 + right as i32) >> 1) as i16
 }
 
 /// Divide la memoria e prepara la cassa. A parte, perché il suo spazio sulla pila non si sommi a quello del ciclo.
@@ -207,20 +219,142 @@ fn prepare(memory: &'static mut [u8], parts: Parts) -> (Speaker, &'static mut Au
 }
 
 #[inline(never)]
-fn codec(bus: &'static Bus) {
+fn codec(bus: &'static Bus) -> bool {
     match rt::block_on(es8311::init(bus, || rt::sleep(1000))) {
-        Ok(id) => info!("cassa: codec ES8311 pronto (identità {:02x} {:02x}), 48 kHz, DMA in PSRAM", id[0], id[1]),
-        Err(e) => warn!("cassa: il codec non risponde ({e:?}), il suono va solo nella trasmissione"),
+        Ok(id) => {
+            info!("cassa: codec ES8311 pronto (identità {:02x} {:02x}), 48 kHz, DMA in PSRAM", id[0], id[1]);
+            true
+        }
+        Err(e) => {
+            warn!("cassa: il codec non risponde ({e:?}), il suono va solo nella trasmissione");
+            false
+        }
     }
 }
 
-pub fn run(memory: &'static mut [u8], parts: Parts) -> ! {
+/// Rilegge i registri del codec dopo l'avvio. A parte da [`codec`]: le due pile non si sommano.
+#[inline(never)]
+fn check(bus: &'static Bus) {
+    match rt::block_on(es8311::check(bus)) {
+        Ok((good, None)) => info!("cassa: {good} registri riletti, tutti giusti"),
+        Ok((good, Some((reg, got)))) => {
+            warn!("cassa: {good} registri su {} giusti; {reg:#04x} vale {got:#04x}", es8311::CHECK.len())
+        }
+        Err(e) => warn!("cassa: rilettura dei registri fallita ({e:?})"),
+    }
+}
+
+/// Prova della cassa senza cassa: il codec rimanda su ASDOUT quello che riceve (User Guide 10.4), il P4 lo registra da
+/// DIN in un colpo solo (128 KB in PSRAM, 0,68 s: il flusso di esp-hal in ricezione ha la stessa corsa sulle righe dei
+/// descrittori trovata in trasmissione, e consegnava fuori ordine) e lo confronta campione per campione col mix atteso.
+/// La posizione del primo campione nella registrazione dà il ritardo vero dall'anello al codec. I campioni sono fatti
+/// perché il mix `m` sia dispari e mai zero, e sinistro e destro valgano `m + d` e `m - d` con `d` mai zero: senza il
+/// mix il codec riceverebbe `m + d`, e la prova lo direbbe.
+#[cfg(feature = "cassa-test")]
+#[inline(never)]
+fn loopback(speaker: &mut Speaker, block: &mut [i16], rx: esp_hal::i2s::master::I2sRx<'static, Blocking>, memory: &'static mut [u8]) {
+    use esp_hal::dma::{BurstSize, DmaRxBuf};
+    // 64 blocchi (0,32 s): stanno tutti nella registrazione anche coi descrittori riempiti a metà.
+    const SENT: usize = 64;
+    static RX_LINKS: ConstStaticCell<InternalMemory<[DmaDescriptor; 48]>> = ConstStaticCell::new(InternalMemory::new([DmaDescriptor::EMPTY; 48]));
+    fn mixed(k: usize) -> (i16, i16) {
+        let h = (k as u32).wrapping_mul(2_654_435_761);
+        let m = ((h >> 16) as i32 % 16_000) | 1;
+        let d = (((h >> 3) & 0x1fff) as i32 - 4096) | 1;
+        ((m + d) as i16, m as i16)
+    }
+    let memory = DmaAlignedMut::new(memory).expect("memoria della prova non allineata");
+    let buf = match DmaRxBuf::new_with_min_burst(RX_LINKS.take().get_mut().unsize(), memory, BurstSize::Size64) {
+        Ok(b) => b,
+        Err(e) => return warn!("cassa: prova, buffer di ricezione: {e:?}"),
+    };
+    let Ok(transfer) = rx.read(buf) else {
+        return warn!("cassa: prova, il DMA in ricezione non parte");
+    };
+    let began = rt::now();
+    let mut sent_at = 0;
+    let mut b = 0;
+    while !transfer.is_done() {
+        speaker.wait();
+        for (i, pair) in block.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            let (plus, m) = mixed(b * BLOCK + i);
+            *pair = if b < SENT { [plus, (2 * m as i32 - plus as i32) as i16] } else { [0, 0] };
+        }
+        if b == 0 {
+            sent_at = rt::now();
+        }
+        speaker.push(block);
+        b += 1;
+    }
+    let (result, _rx, buf) = transfer.wait();
+    let (links, memory) = buf.split();
+    memory.invalidate();
+    links.invalidate();
+    // L'I2S non riempie sempre un descrittore (lo dice esp-hal per `read`; misurato: il secondo ne aveva 62 byte su
+    // 4032): il flusso si ricompone dalla parte scritta di ognuno.
+    let memory = memory.into_inner();
+    let base = memory.as_ptr() as usize;
+    let mut end = 0;
+    for d in links.iter().take_while(|d| d.size() > 0 && !d.buffer.is_null()) {
+        let start = d.buffer as usize - base;
+        memory.copy_within(start..start + d.len(), end);
+        end += d.len();
+    }
+    let frames = memory[..end].as_chunks::<4>().0;
+    let at = |i: usize| (i16::from_le_bytes([frames[i][0], frames[i][1]]), i16::from_le_bytes([frames[i][2], frames[i][3]]));
+    let first = (0..frames.len() - 1).find(|&i| at(i) == (mixed(0).1, mixed(0).1) && at(i + 1) == (mixed(1).1, mixed(1).1));
+    let Some(first) = first else {
+        let raw: [(i16, i16); 6] = core::array::from_fn(|i| at(frames.iter().position(|f| *f != [0; 4]).unwrap_or(0) + i));
+        return warn!("cassa: prova ad anello, il primo campione non torna ({result:?}); i primi non nulli {raw:?}");
+    };
+    let (mut good, mut bad) = (0, [(0usize, (0i16, 0i16), 0i16); 10]);
+    let mut bads = 0;
+    for k in 0..(SENT * BLOCK).min(frames.len() - first) {
+        let want = mixed(k).1;
+        if at(first + k) == (want, want) {
+            good += 1;
+        } else {
+            if bads < bad.len() {
+                bad[bads] = (k, at(first + k), want);
+            }
+            bads += 1;
+        }
+    }
+    let first_bad = &bad[..bads.min(bad.len())];
+    info!("cassa: prova, esito {result:?}, primo campione al quadro {first} (byte {})", first * 4);
+    let back = began + first as u64 * 1_000_000 / rusty_audio::RATE as u64;
+    info!(
+        "cassa: prova ad anello, {good} campioni giusti su {}; dal calcolo al codec {} us; {bads} sbagliati, i primi {first_bad:?}",
+        SENT * BLOCK,
+        back.saturating_sub(sent_at)
+    );
+}
+
+/// Il ritorno dei dati su ASDOUT, acceso o spento. A parte da [`loopback`]: le due pile non si sommano.
+#[cfg(feature = "cassa-test")]
+#[inline(never)]
+fn feedback(bus: &'static Bus, on: bool) -> bool {
+    rt::block_on(es8311::feedback(bus, on)).inspect_err(|e| warn!("cassa: prova, il codec non risponde ({e:?})")).is_ok()
+}
+
+pub fn run(memory: &'static mut [u8], #[allow(unused_mut)] mut parts: Parts) -> ! {
     let bus = parts.bus;
+    #[cfg(feature = "cassa-test")]
+    let rx = parts.rx.take();
     let (mut speaker, audio, block) = prepare(memory, parts);
     // Il codec vuole MCLK acceso mentre lo si configura: il DMA gira con zeri, l'amplificatore resta spento.
     speaker.start();
     speaker.amp.set_low();
-    codec(bus);
+    if codec(bus) {
+        check(bus);
+    }
+    #[cfg(feature = "cassa-test")]
+    if let Some((rx, memory)) = rx
+        && feedback(bus, true)
+    {
+        loopback(&mut speaker, block, rx, memory);
+        feedback(bus, false);
+    }
     speaker.stop();
     speaker.starts = 0;
 

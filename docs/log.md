@@ -6,6 +6,23 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-19: la cassa sente tutto il mix; prova della cassa senza cassa
+
+Con i fogli dati del codec scaricati (Everest ES8311 DS e User Guide, Espressif rev 7.0), lo studio è in
+[studio-accelerazioni-audio.md](studio-accelerazioni-audio.md), sezione sul codec.
+
+- **Il DAC dell'ES8311 è mono** e prendeva solo il canale sinistro: rullante e piatti, spostati a destra, uscivano
+  più piano. Ora la cassa riceve la media dei due canali; la trasmissione resta stereo.
+- **Rampa del volume nel codec** (0x37): 0,25 dB ogni 32 campioni, niente schiocchi quando il volume cambierà.
+- **Rilettura di 6 registri** dopo l'avvio: 6 su 6 giusti.
+- **Prova ad anello (`cassa-test`).** Il codec rimanda su ASDOUT quello che riceve, il P4 lo registra da GPIO 48 e lo
+  confronta campione per campione: 15.360 su 15.360 giusti, in due giri, 12,7 ms dal calcolo al codec. Trovato
+  coi dati: il ricevitore deve usare il clock del trasmettitore (`I2S_SIG_LOOPBACK`), altrimenti legge 2 bit fuori
+  fase; e l'I2S non riempie sempre un descrittore di ricezione, quindi la registrazione si ricompone dalla parte
+  scritta di ognuno.
+- Compressore ed equalizzatore studiati: il primo servirà col volume regolabile, il secondo non si usa perché il formato
+  dei coefficienti non è pubblicato.
+
 ## 2026-12-19: l'AES del chip sigilla la trasmissione; l'anello della cassa letto come dice il manuale
 
 Prima lo studio, poi il codice: [studio-accelerazioni-audio.md](studio-accelerazioni-audio.md) passa in rassegna

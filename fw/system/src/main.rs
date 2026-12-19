@@ -988,6 +988,8 @@ fn main() -> ! {
         psram.split_off_mut(..cast::ROOM.next_multiple_of(128)).expect("PSRAM finita")
     };
     let sound_memory = psram.split_off_mut(..sound::MEMORY.next_multiple_of(128)).expect("PSRAM finita");
+    #[cfg(feature = "cassa-test")]
+    let loop_memory = psram.split_off_mut(..128 * 1024).expect("PSRAM finita");
     memory::give(vault);
     let screen = Task::current();
     // Il driver del controller si crea dentro il task: le sue interruzioni sono del core che lo usa.
@@ -1069,13 +1071,21 @@ fn main() -> ! {
             .with_sample_rate(Rate::from_hz(rusty_audio::RATE))
             .with_channels(Channels::STEREO)
             .with_data_format(DataFormat::Data16Channel16);
-        let i2s = I2s::new(p.I2S0, p.DMA_CH0, TdmConfig::new_tdm_philips().with_tx_config(unit).with_rx_config(unit))
+        // Il ricevitore usa BCK e WS del trasmettitore (TRM, I2S_SIG_LOOPBACK): con un clock suo leggeva il codec 2
+        // colpi fuori fase (misurato con `cassa-test`). Il trasmettitore non cambia.
+        let i2s = I2s::new(
+            p.I2S0,
+            p.DMA_CH0,
+            TdmConfig::new_tdm_philips().with_tx_config(unit).with_rx_config(unit).with_signal_loopback(true),
+        )
             .expect("I2S del suono")
             .with_mclk(p.GPIO13);
         sound::Parts {
             tx: i2s.i2s_tx.with_bclk(p.GPIO12).with_ws(p.GPIO10).with_dout(p.GPIO9).build(),
             amp: Output::new(p.GPIO11, Level::Low, OutputConfig::default()),
             bus,
+            #[cfg(feature = "cassa-test")]
+            rx: Some((i2s.i2s_rx.with_din(p.GPIO48).build(), loop_memory)),
         }
     };
     rt::spawn("suono", PRIO_SOUND, Cpu::ProCpu, SOUND.take(), move || sound::run(sound_memory, sound_parts));

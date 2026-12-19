@@ -44,6 +44,8 @@ bluetooth-trace = ["rusty-hosted/trace"]
 h264-test = ["dep:rusty-cast"]
 # Prova dell'AES-GCM del chip contro ChaCha20 software (fw/system/src/aes_test.rs).
 aes-test = ["dep:rusty-cast"]
+# Prova della cassa senza cassa: il codec rimanda i campioni ricevuti, si confrontano (fw/system/src/sound.rs).
+cassa-test = []
 # La trasmissione dello schermo a un ricevitore in LAN (piano T): tools/cast o crates/rusty-cast-pc.
 cast = ["dep:rusty-cast", "rusty-net/cast"]
 

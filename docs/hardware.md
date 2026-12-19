@@ -11,7 +11,7 @@ Scheda Guition JC1060P470C_I_W_Y, revisione V3 (etichetta della scatola: SKU 101
 | Display JD9165 1024x600 | acceso con `fw/display`, verificato a occhio | MIPI-DSI 2 linee, reset GPIO0, luce GPIO23 |
 | Touch GT911 | id "911", firmware 0x1060, risoluzione dichiarata **1085x600** | I2C 0x5D (risponde anche a 0x14), reset GPIO22, INT GPIO21 |
 | **Camera OV02C10** (2 MP) | id 0x5602 nei registri 300A/300B; **immagini a 30 quadri/s** il 2026-12-15 | I2C 0x36, MIPI-CSI a 1 linea, 1288x728 RAW10; 1164 righe da 28,50 us |
-| Codec audio ES8311 | id 83 11 | I2C 0x18; I2S MCLK 13, BCLK 12, WS 10, DOUT 9, DIN 48 |
+| Codec audio ES8311 | id 83 11; DAC **mono** (prende il canale sinistro, User Guide 11.1); il ritorno digitale (0x44) torna giusto su DIN, 15.360 campioni su 15.360 (`cassa-test`) | I2C 0x18; I2S MCLK 13, BCLK 12, WS 10, DOUT 9, DIN 48 |
 | Microfono | livello fermo a 13 a stanza vuota, salti fino a 780 con una persona vicina (`fw/audio`); qualità non valutata | ingresso analogico del codec ES8311 |
 | Orologio, probabile RX8130 | i secondi avanzano (49 -> 51 in 2,1 s); il modello non ha un id | I2C 0x32 |
 | Ethernet IP101 | id 0243:0c54, indirizzo 1, cavo scollegato | MDC 31, MDIO 52, reset 51, RMII 28/29/30/34/35/49/50 |
