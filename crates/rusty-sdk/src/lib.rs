@@ -77,8 +77,11 @@ pub struct App {
     pub screen: Screen,
     /// Memoria interna: poca e veloce, per ciò che si legge di continuo.
     pub fast: &'static mut [u8],
-    /// L'utente ha scelto l'inglese.
+    /// L'utente non ha scelto l'italiano: un'app che ha solo italiano e inglese mostra l'inglese.
     pub english: bool,
+    /// La lingua scelta, come la numera [`abi::Start::language`]: 0 italiano, 1 inglese, 2 tedesco, 3 francese, 4
+    /// spagnolo, 5 cinese, 6 russo.
+    pub language: u8,
     /// Il file da aprire, se la si è aperta per quello: un percorso come quelli di [`files`].
     pub document: Option<&'static str>,
     /// Ciò che aveva lasciato con [`files::hand`], se riparte dopo; altrimenti vuoto.
@@ -119,7 +122,8 @@ pub unsafe fn enter(start: *const Start, main: fn(App)) -> ! {
                 start.back as usize % FRAMES,
             ),
             fast: core::slice::from_raw_parts_mut(sys::pointer(start.fast.start), start.fast.len as usize),
-            english: start.lang == 1,
+            english: start.language != 0,
+            language: start.language as u8,
             document: core::str::from_utf8(core::slice::from_raw_parts(sys::pointer(start.document.start), start.document.len as usize)).ok().filter(|d| !d.is_empty()),
             state: core::slice::from_raw_parts(sys::pointer(start.state.start), start.state.len as usize),
             tale: core::str::from_utf8(core::slice::from_raw_parts(sys::pointer(start.tale.start), start.tale.len as usize)).unwrap_or_default(),

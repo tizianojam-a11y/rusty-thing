@@ -433,7 +433,7 @@ impl Mail {
                 if let Some(h) = head {
                     let lang = self.desk.lang;
                     let top = format!("\n\n---- {} ----\n{}\n{}\n{}\n\n", Word::Forwarded.get(lang), h.from.address, full(h.date, lang), h.subject);
-                    let draft = Draft { subject: about(&h.subject, if lang == Lang::It { "I" } else { "Fwd" }), text: top + &self.text(), ..Draft::default() };
+                    let draft = Draft { subject: about(&h.subject, if lang.words() == Lang::It { "I" } else { "Fwd" }), text: top + &self.text(), ..Draft::default() };
                     self.write(draft, None);
                 }
             }

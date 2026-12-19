@@ -338,7 +338,7 @@ fn size<const N: usize>(line: &mut Line<N>, bytes: u64, lang: Lang) -> core::fmt
     if whole >= 100 || shift == 10 {
         return write!(line, "{whole} {unit}");
     }
-    write!(line, "{whole}{}{part} {unit}", if lang == Lang::It { ',' } else { '.' })
+    write!(line, "{whole}{}{part} {unit}", if lang.comma() { ',' } else { '.' })
 }
 
 #[cfg(test)]

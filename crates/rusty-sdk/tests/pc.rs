@@ -48,7 +48,7 @@ impl pc::Board for Fake {
 #[test]
 fn an_app_runs_and_ends() {
     let seen = Arc::new(Mutex::new(Vec::new()));
-    assert_eq!(pc::run(main, false, Box::new(Fake(seen.clone()))), 42);
+    assert_eq!(pc::run(main, 0, Box::new(Fake(seen.clone()))), 42);
     let seen = seen.lock().unwrap();
     assert!(seen.len() == 50 && seen.iter().all(|good| *good));
 }

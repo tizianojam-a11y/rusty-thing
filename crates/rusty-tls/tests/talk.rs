@@ -126,6 +126,6 @@ fn over_a_real_socket() {
         tls.write_all(&line).unwrap();
         // Chiude senza salutare.
     });
-    assert_eq!(pc::run(main, false, Box::new(Fake)), 0);
+    assert_eq!(pc::run(main, 0, Box::new(Fake)), 0);
     there.join().unwrap();
 }

@@ -39,12 +39,12 @@ pub struct Desk {
 
 impl Desk {
     pub fn new(app: &App) -> Self {
-        Self { lang: if app.english { Lang::En } else { Lang::It }, t: Type::new(), dirty: Bands::ALL }
+        Self { lang: Lang::from_code(app.language), t: Type::new(), dirty: Bands::ALL }
     }
 
     /// Come [`Desk::new`], senza corsivo: [`Type::upright`].
     pub fn upright(app: &App) -> Self {
-        Self { lang: if app.english { Lang::En } else { Lang::It }, t: Type::upright(), dirty: Bands::ALL }
+        Self { lang: Lang::from_code(app.language), t: Type::upright(), dirty: Bands::ALL }
     }
 
     pub fn redraw(&mut self) {
@@ -88,8 +88,8 @@ macro_rules! words {
             pub const ALL: &[Self] = &[$(Self::$key),*];
 
             pub const fn get(self, lang: rusty_ui::strings::Lang) -> &'static str {
-                match (self, lang) {
-                    $((Self::$key, rusty_ui::strings::Lang::It) => $it, (Self::$key, rusty_ui::strings::Lang::En) => $en,)*
+                match (self, lang.words()) {
+                    $((Self::$key, rusty_ui::strings::Lang::It) => $it, (Self::$key, _) => $en,)*
                 }
             }
         }
@@ -98,7 +98,7 @@ macro_rules! words {
 
 /// Come Windows: 1 MB sono 1024 KB.
 pub fn size(bytes: u32, lang: Lang) -> String {
-    let comma = if lang == Lang::It { ',' } else { '.' };
+    let comma = if lang.comma() { ',' } else { '.' };
     match bytes {
         0..1024 => format!("{bytes} byte"),
         1024..1_048_576 => format!("{} KB", bytes / 1024),

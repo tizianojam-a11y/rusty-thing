@@ -88,5 +88,5 @@ fn main(mut app: App) {
 
 #[test]
 fn long_work_and_drawing_go_together() {
-    assert_eq!(pc::run(main, false, Box::new(Screen)), 0);
+    assert_eq!(pc::run(main, 0, Box::new(Screen)), 0);
 }

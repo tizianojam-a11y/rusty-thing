@@ -370,12 +370,12 @@ impl<E: esp_hal::dma::Mem2MemEngine> Hosts<'_, E> {
     fn travel(&mut self, first: Launch<'static>, programs: &[(&str, Program)], screen: &mut HomeScreen) -> (&'static str, bool) {
         self.trip.start(first);
         loop {
-            let (brightness, english) = (screen.settings.brightness(), screen.settings.lang() == Lang::En);
+            let (brightness, language) = (screen.settings.brightness(), screen.settings.lang().code());
             let may_try = self.trip.may_try();
             let (launch, note, baton) = self.trip.now();
             let opener = |path: &str| if may_try && catalog::is_app(path) { Some("") } else { screen.opener(path).map(|o| o.1) };
             let look = screen.settings.look();
-            let stage = app::Stage { panel: &mut *self.panel, light: &mut *self.light, idle: &mut *self.idle, brightness, english, opener: &opener, baton, preview: Some(&mut *self.preview), look };
+            let stage = app::Stage { panel: &mut *self.panel, light: &mut *self.light, idle: &mut *self.idle, brightness, language, opener: &opener, baton, preview: Some(&mut *self.preview), look };
             let end = match programs.iter().find(|p| launch.place.is_empty() && p.0 == launch.id) {
                 // I programmi grandi, con l'avvio dal PC, si leggono dalla microSD (`programs::card`).
                 Some((_, program)) => match program.on_card() {
@@ -758,7 +758,7 @@ fn obey(action: settings::Action) {
         settings::Action::AskTime => return ip::ask_time(),
         // Prima si saluta la rete: il punto d'accesso non deve credere che ci siamo ancora.
         settings::Action::Restart => return send(Some(Command::Leave)),
-        settings::Action::Language(l) => return memory::change(|s| s.language = (l == Lang::En) as u8),
+        settings::Action::Language(l) => return memory::change(|s| s.language = l.code()),
         settings::Action::ConnectGamepad(id) => return send(Some(Command::ConnectGamepad(unpack(id)))),
         settings::Action::ForgetGamepad => return send(Some(Command::ForgetGamepad)),
         settings::Action::SearchBluetooth(on) => return send(Some(Command::SearchBluetooth(on))),
@@ -1055,7 +1055,7 @@ fn main() -> ! {
     if left_out > 0 {
         log::error!("{left_out} app con la scheda illeggibile");
     }
-    screen.settings.set(if settings.language == 1 { Lang::En } else { Lang::It }, settings.brightness, settings.screen_off);
+    screen.settings.set(Lang::from_code(settings.language), settings.brightness, settings.screen_off);
     screen.settings.set_zone(rusty_time::Zone::from_number(settings.zone));
     screen.settings.set_fell(past.fell);
     screen.settings.set_look(Look::from_bytes(settings.look));
@@ -1114,7 +1114,7 @@ fn main() -> ! {
             light: &mut light,
             idle: &mut idle,
             brightness: 60,
-            english: false,
+            language: 0,
             opener: &|_| None,
             baton,
             preview: None,
@@ -1141,7 +1141,7 @@ fn main() -> ! {
             let quota = rusty_bundle::Quota { stack: match name { "wires" => 40, "letters" => 48, "pages" | "words" | "sheets" | "slides" => 64, _ => 24 }, memory, card, camera: false, net: name == "wires" || card };
             trip.start(rusty_bundle::Launch { id: name, quota, place: "", file: "" });
             let (_, note, baton) = trip.now();
-            let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, english: false, opener: &|_| None, baton, preview: None, look: Default::default() };
+            let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, language: 0, opener: &|_| None, baton, preview: None, look: Default::default() };
             let end = hall.open(name, program, quota, stage, note, &mut lane, helper);
             // Il registro ha 4 KB, e li scrive chi resta indietro.
             rt::sleep(20_000);

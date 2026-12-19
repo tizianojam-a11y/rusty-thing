@@ -124,7 +124,7 @@ impl CameraPage {
         }
         if let State::Live { exposure, gain, light } = self.state {
             let mut line = Line::<80>::new();
-            let comma = if lang == Lang::It { ',' } else { '.' };
+            let comma = if lang.comma() { ',' } else { '.' };
             let _ = write!(
                 line,
                 "{} {}{comma}{} ms   {} {}{comma}{}x   {} {light} K",

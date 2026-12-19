@@ -131,17 +131,17 @@ fn cut(line: &mut String, font: &Font, width: i32) {
 /// Come Windows: 1 GB sono 1024 MB. Così i numeri si confrontano col PC.
 pub fn size(bytes: u64, lang: Lang) -> String {
     let (unit, shift) = match bytes {
-        0..0x400 => return format!("{bytes} byte{}", if lang == Lang::En && bytes != 1 { "s" } else { "" }),
+        0..0x400 => return format!("{bytes} byte{}", if lang.words() == Lang::En && bytes != 1 { "s" } else { "" }),
         0x400..0x10_0000 => ("KB", 10),
         0x10_0000..0x4000_0000 => ("MB", 20),
         0x4000_0000..0x100_0000_0000 => ("GB", 30),
         _ => ("TB", 40),
     };
     let tenths = (bytes as u128 * 10 >> shift) as u64;
-    match (tenths, lang) {
+    match (tenths, lang.comma()) {
         (100.., _) => format!("{} {unit}", tenths / 10),
-        (_, Lang::It) => format!("{},{} {unit}", tenths / 10, tenths % 10),
-        (_, Lang::En) => format!("{}.{} {unit}", tenths / 10, tenths % 10),
+        (_, true) => format!("{},{} {unit}", tenths / 10, tenths % 10),
+        (_, false) => format!("{}.{} {unit}", tenths / 10, tenths % 10),
     }
 }
 
@@ -151,7 +151,7 @@ pub fn count(n: usize, lang: Lang) -> String {
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(if lang == Lang::It { '.' } else { ',' });
+            out.push(if lang.comma() { '.' } else { ',' });
         }
         out.push(c);
     }

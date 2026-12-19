@@ -13,8 +13,9 @@
 #![no_std]
 
 /// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD. 3: aprire un file con un'altra app. 4: internet,
-/// numeri a caso, l'ora, e ciò che l'app vuole ritrovare. 5: le foto JPEG sciolte dal chip.
-pub const VERSION: u32 = 9;
+/// numeri a caso, l'ora, e ciò che l'app vuole ritrovare. 5: le foto JPEG sciolte dal chip. 10: le sette lingue
+/// ([`Start::language`]).
+pub const VERSION: u32 = 10;
 
 /// I numeri delle chiamate.
 pub mod call {
@@ -427,7 +428,8 @@ pub struct Start {
     pub height: u32,
     /// In quale framebuffer disegnare il primo quadro.
     pub back: u32,
-    /// 0 italiano, 1 inglese.
+    /// 0 italiano, 1 inglese. Dalla versione 10 ogni lingua che non è l'italiano dà 1: un'app fatta prima la mostra in
+    /// inglese. La lingua vera è in [`Start::language`].
     pub lang: u32,
     /// Il percorso del file da aprire, se la si è aperta per quello; altrimenti vuoto. Dalla versione 3, come il prossimo.
     pub document: Span,
@@ -441,6 +443,8 @@ pub struct Start {
     /// I caratteri di `rusty-type` (regolare, grassetto, corsivo, grassetto corsivo), in sola lettura: li tiene il sistema una
     /// volta sola, invece di mezzo MB in ogni app che scrive. Dalla versione 8.
     pub fonts: [Span; 4],
+    /// La lingua scelta: 0 italiano, 1 inglese, 2 tedesco, 3 francese, 4 spagnolo, 5 cinese, 6 russo. Dalla versione 10.
+    pub language: u32,
 }
 
 /// Com'è finita un'app provata.
@@ -489,7 +493,8 @@ mod tests {
     /// Le misure fanno parte del patto: cambiarle rompe le app già scritte.
     #[test]
     fn layout() {
-        assert_eq!((size_of::<Start>(), align_of::<Start>()), (116, 4));
+        // Dalla versione 10 c'è `language`, in fondo: i 116 byte di prima restano come erano.
+        assert_eq!((size_of::<Start>(), align_of::<Start>(), core::mem::offset_of!(Start, language)), (120, 4, 116));
         assert_eq!((size_of::<Input>(), align_of::<Input>()), (48, 4));
         assert_eq!(core::mem::offset_of!(Input, buttons), 44);
         assert_eq!((size_of::<file::Request>(), align_of::<file::Request>()), (40, 8));

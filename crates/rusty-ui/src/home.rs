@@ -173,7 +173,7 @@ impl Shown {
             Self::App(a) => (a.manifest.name, a.manifest.name_en),
             Self::Suite(_, m) => (m.name, m.name_en),
         };
-        en.filter(|_| lang == Lang::En).unwrap_or(name)
+        en.filter(|_| lang.words() == Lang::En).unwrap_or(name)
     }
 
     fn icon(&self) -> &'static [u8; ICON_BYTES] {
@@ -722,7 +722,7 @@ impl HomeScreen {
                 let _ = write!(line, "{:02}:{:02}", t.hour, t.minute);
                 label(p, &CLOCK, CLOCK_AT, &line, Color::Text);
                 let mut line = Line::new();
-                let (weekday, month) = (WEEKDAYS[lang as usize][t.weekday as usize % 7], MONTHS[lang as usize][(t.month as usize + 11) % 12]);
+                let (weekday, month) = (WEEKDAYS[lang.words() as usize][t.weekday as usize % 7], MONTHS[lang.words() as usize][(t.month as usize + 11) % 12]);
                 let _ = write!(line, "{weekday} {} {month}", t.day);
                 label(p, &SMALL, DATE_AT, &line, Color::Dim);
             }
@@ -768,7 +768,7 @@ impl HomeScreen {
         // Ciò che manca alla suite, se manca anche all'app.
         if !app.is_some_and(|a| a.ready(self.programs))
             && let Some(Shown::Suite(_, m)) = world
-            && let Some(needs) = m.needs_en.filter(|_| lang == Lang::En).or(m.needs)
+            && let Some(needs) = m.needs_en.filter(|_| lang.words() == Lang::En).or(m.needs)
         {
             return p.label(&SMALL, STATE_AT, Align::Center, needs.chars(), Color::Dim, Color::Screen);
         }
@@ -1016,7 +1016,7 @@ mod tests {
                 assert!(SMALL.width(t.get(lang).chars()) <= CARD.w - 32, "{t:?} {lang:?}");
             }
             let longest = |names: &[&str]| names.iter().map(|n| SMALL.width(n.chars())).max().unwrap();
-            let date = longest(&WEEKDAYS[lang as usize]) + longest(&MONTHS[lang as usize]) + SMALL.width(" 30 ".chars());
+            let date = longest(&WEEKDAYS[lang.words() as usize]) + longest(&MONTHS[lang.words() as usize]) + SMALL.width(" 30 ".chars());
             assert!(date <= DATE_AT.w, "{lang:?}: {date}");
         }
         assert!(CLOCK.width("00:00".chars()) <= CLOCK_AT.w && CLOCK.cap <= CLOCK_AT.h);

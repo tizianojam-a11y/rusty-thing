@@ -165,7 +165,7 @@ pub struct SettingsScreen {
     light: Slider,
     screen_off: u16,
     durations: [Button; SCREEN_OFF.len()],
-    languages: [Button; Lang::ALL.len()],
+    languages: [Button; Lang::READY.len()],
     info: Info,
     minutes: u32,
     /// L'ultimo avvio è venuto da un errore.
@@ -487,7 +487,7 @@ impl SettingsScreen {
                 });
             }
             Page::Language => {
-                for (b, lang) in self.languages.iter_mut().zip(Lang::ALL) {
+                for (b, lang) in self.languages.iter_mut().zip(Lang::READY) {
                     if b.touch(g, &mut self.dirty) && lang != self.lang {
                         self.set_lang(lang);
                         return Some(Action::Language(lang));
@@ -537,7 +537,7 @@ impl SettingsScreen {
             Page::Storage => self.storage.paint(p, self.lang),
             Page::Clock => self.clock.paint(p, self.lang),
             Page::Language => {
-                for (b, lang) in self.languages.iter().zip(Lang::ALL) {
+                for (b, lang) in self.languages.iter().zip(Lang::READY) {
                     b.paint(p, lang.name(), (lang == self.lang).then_some(Icon::Check), Style::Normal, true, Color::Screen);
                 }
             }
@@ -626,7 +626,7 @@ impl SettingsScreen {
         let _ = match (days, hours) {
             (0, 0) => write!(time, "{minutes} min"),
             (0, _) => write!(time, "{hours} h {minutes} min"),
-            _ => write!(time, "{days} {} {hours} h", if self.lang == Lang::It { "g" } else { "d" }),
+            _ => write!(time, "{days} {} {hours} h", if self.lang.words() == Lang::It { "g" } else { "d" }),
         };
         if self.fell {
             let _ = write!(time, ", {}", Text::AfterError.get(self.lang));

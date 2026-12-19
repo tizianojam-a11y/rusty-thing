@@ -118,7 +118,7 @@ impl Panel {
         row(2, 2, &core::array::from_fn::<_, COLORS, _>(|i| Key::Fill(Some(i))));
         row(3, 1, &[Key::Edge(None)]);
         row(3, 2, &core::array::from_fn::<_, COLORS, _>(|i| Key::Edge(Some(i))));
-        let names = if d.lang == Lang::It { ["G", "C", "S"] } else { ["B", "I", "U"] };
+        let names = if d.lang.words() == Lang::It { ["G", "C", "S"] } else { ["B", "I", "U"] };
         let looks = [Look::new(26).bold(), Look::new(26).italic(), Look::new(26)];
         let mut text = |s: &str, l: Look, ink| line(&mut d.t, s, l, ink, 260);
         let letters = core::array::from_fn(|i| text(names[i], looks[i], Ink::TEXT));
@@ -177,7 +177,7 @@ impl Panel {
         d.dirty.mark(AREA);
         if let Some(l) = now.letters {
             let tenths = rusty_math::roundf(l.size * 10.0) as i32;
-            let part = if tenths % 10 == 0 { String::new() } else { format!("{}{}", if d.lang == Lang::It { ',' } else { '.' }, tenths % 10) };
+            let part = if tenths % 10 == 0 { String::new() } else { format!("{}{}", if d.lang.comma() { ',' } else { '.' }, tenths % 10) };
             self.size = line(&mut d.t, &format!("{}{part}", tenths / 10), Look::new(24), Ink::TEXT, W);
         }
         (self.now, self.colors) = (now, colors.to_vec());

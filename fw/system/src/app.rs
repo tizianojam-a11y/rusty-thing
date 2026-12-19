@@ -119,7 +119,8 @@ pub struct Stage<'a> {
     pub idle: &'a mut Idle,
     /// La luce scelta dall'utente.
     pub brightness: u8,
-    pub english: bool,
+    /// La lingua scelta, come `rusty_ui::strings::Lang::code`.
+    pub language: u8,
     /// Come si chiama l'app che apre il file con questo nome.
     pub opener: &'a dyn Fn(&str) -> Option<&'static str>,
     /// Dove l'app scrive a chi passa la mano.
@@ -878,12 +879,13 @@ impl Hall {
             width: SCREEN_W as u32,
             height: SCREEN_H as u32,
             back: back as u32,
-            lang: stage.english as u32,
+            lang: (stage.language != 0) as u32,
             document: Span { start: texts as u32, len: document.len() as u32 },
             state: Span { start: (texts + document.len()) as u32, len: state.len() as u32 },
             tale: Span { start: (texts + document.len() + state.len()) as u32, len: tale.len() as u32 },
             zone: crate::memory::current().zone as u32,
             fonts: crate::fonts::FACES.map(|(at, len)| Span { start: self.fonts.start + at as u32, len: len as u32 }),
+            language: stage.language as u32,
         };
         const { assert!(FRAMES == panel::BUFFERS && abi::ROOM == size_of::<Room>()) };
         // SAFETY: in cima alla memoria libera dell'app, allineato a 64.

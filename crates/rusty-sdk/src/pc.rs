@@ -1,7 +1,7 @@
 //! Il sistema finto, per far girare un'app sul PC: due fili veri, memoria presa dal PC, e uno schermo che è di chi la lancia.
 //!
 //! ```ignore
-//! let code = rusty_sdk::pc::run(orologio::main, false, Box::new(Finestra::new()));
+//! let code = rusty_sdk::pc::run(orologio::main, 0, Box::new(Finestra::new()));
 //! ```
 //!
 //! Un'app per processo: le sue variabili statiche non tornano com'erano.
@@ -91,7 +91,8 @@ fn system() -> &'static System {
 struct Over(u32);
 
 /// Esegue l'app finché non finisce, e ne restituisce il codice.
-pub fn run(main: fn(crate::App), english: bool, mut board: Box<dyn Board>) -> u32 {
+/// `language` come [`crate::App::language`].
+pub fn run(main: fn(crate::App), language: u8, mut board: Box<dyn Board>) -> u32 {
     let ((document, state), tale) = (board.start(), board.tale());
     crate::ZONE.store(board.zone(), core::sync::atomic::Ordering::Relaxed);
     let files = board.reader().map(|r| rusty_files::pc::Service::start(r, || unpark(0)));
@@ -118,7 +119,8 @@ pub fn run(main: fn(crate::App), english: bool, mut board: Box<dyn Board>) -> u3
                     (WIDTH, HEIGHT),
                     0,
                 ),
-                english,
+                english: language != 0,
+                language,
                 document: Some(&*document.leak()).filter(|d| !d.is_empty()),
                 state: state.leak(),
                 tale: tale.leak(),

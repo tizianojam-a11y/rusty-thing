@@ -126,7 +126,7 @@ impl Robot {
         let robot = Self(Arc::new(Mutex::new(stage)));
         assert!(STAGE.set(robot.clone()).is_ok());
         let board = Box::new(robot.clone());
-        let app = thread::spawn(move || pc::run(main, english, board));
+        let app = thread::spawn(move || pc::run(main, english as u8, board));
         robot.film();
         while !robot.0.lock().unwrap().ready {
             assert!(!app.is_finished(), "la preparazione non è riuscita");

@@ -106,5 +106,5 @@ fn main(_: App) {
 #[test]
 fn files_come_and_go() {
     READER.set(Reader::blank(16)).ok().unwrap();
-    assert_eq!(pc::run(main, false, Box::new(Fake)), 7);
+    assert_eq!(pc::run(main, 0, Box::new(Fake)), 7);
 }

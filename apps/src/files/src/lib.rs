@@ -450,7 +450,7 @@ impl rusty_sdk::Picture for View<'_> {
 }
 
 pub fn main(mut app: App) {
-    let mut files = Files::new(if app.english { Lang::En } else { Lang::It });
+    let mut files = Files::new(Lang::from_code(app.language));
     files.resume = Place::read(app.state);
     let (mut pointer, mut buffers) = (Pointer::new(), Buffers::<{ rusty_sdk::abi::FRAMES }>::new());
     // Il dito che ha aperto l'app non tocca niente di ciò che c'è dentro.

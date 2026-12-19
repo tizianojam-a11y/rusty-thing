@@ -218,7 +218,7 @@ impl Panel {
         row(2, 4, &core::array::from_fn::<_, 8, _>(Key::Ink));
         row(3, 4, &core::array::from_fn::<_, 8, _>(Key::Fill));
         keys.push((Key::Csv, Button::new(place(0, 3, 3))));
-        let it = d.lang == Lang::It;
+        let it = d.lang.words() == Lang::It;
         let mut text = |s: &str, l: Letters| line(&mut d.t, s, l, Ink::TEXT, 260);
         // Come nei programmi che già si conoscono: grassetto, corsivo, sottolineato, barrato.
         let names = if it { ["G", "C", "S", "ab"] } else { ["B", "I", "U", "ab"] };
@@ -256,7 +256,7 @@ impl Panel {
             self.now = Some(now);
             d.dirty.mark(AREA);
             let (whole, part) = (now.size / 10, now.size % 10);
-            let size = if part == 0 { format!("{whole}") } else { format!("{whole}{}{part}", if d.lang == Lang::It { ',' } else { '.' }) };
+            let size = if part == 0 { format!("{whole}") } else { format!("{whole}{}{part}", if d.lang.comma() { ',' } else { '.' }) };
             self.size = line(&mut d.t, &size, Letters::new(24), Ink::TEXT, W);
         }
     }

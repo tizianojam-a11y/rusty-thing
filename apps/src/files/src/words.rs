@@ -14,7 +14,7 @@ macro_rules! words {
 
             pub const fn get(self, lang: Lang) -> &'static str {
                 match (self, lang) {
-                    $((Self::$key, Lang::It) => $it, (Self::$key, Lang::En) => $en,)*
+                    $((Self::$key, Lang::It) => $it, (Self::$key, _) => $en,)*
                 }
             }
         }

@@ -104,7 +104,7 @@ impl Panel {
         let looks = [Look::new(19), Look::new(23).bold(), Look::new(21).bold(), Look::new(19).bold(), Look::new(17).bold(), Look::new(19).italic()];
         let labels = names.iter().zip(looks).map(|(w, l)| line(&mut d.t, w.get(lang), l, Ink::TEXT, 150)).collect();
         // Come nei programmi che già si conoscono: grassetto, corsivo, sottolineato, barrato.
-        let letters = if lang == Lang::It { ["G", "C", "S", "ab"] } else { ["B", "I", "U", "ab"] };
+        let letters = if lang.words() == Lang::It { ["G", "C", "S", "ab"] } else { ["B", "I", "U", "ab"] };
         let looks = [Look::new(26).bold(), Look::new(26).italic(), Look::new(26), Look::new(24)];
         let mut each = letters.iter().zip(looks).map(|(s, l)| line(&mut d.t, s, l, Ink::TEXT, 100));
         let letters = core::array::from_fn(|_| each.next().unwrap_or_default());
@@ -152,7 +152,7 @@ impl Panel {
             d.dirty.mark(AREA);
         }
         let half = now.face.half;
-        let size = if half % 2 == 0 { format!("{}", half / 2) } else { format!("{}{}5", half / 2, if d.lang == Lang::It { ',' } else { '.' }) };
+        let size = if half % 2 == 0 { format!("{}", half / 2) } else { format!("{}{}5", half / 2, if d.lang.comma() { ',' } else { '.' }) };
         self.size = line(&mut d.t, &size, Look::new(24), Ink::TEXT, 90);
         let count: String = format!("{words} {}, {chars} {}", Word::Words.get(d.lang), Word::Letters.get(d.lang));
         self.count = line(&mut d.t, &count, Look::new(18), Ink::DIM, 330);

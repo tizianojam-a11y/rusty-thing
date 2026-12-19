@@ -44,11 +44,12 @@ const fn cell(i: usize) -> Rect {
     Rect::new(12 + WIDE * (i % COLS) as i32, TOP + ROW * (i / COLS) as i32, WIDE, ROW)
 }
 
-/// Il segno di un tasto in una lingua: in inglese i decimali hanno il punto, e la virgola divide gli argomenti.
+/// Il segno di un tasto in una lingua: dove i decimali hanno il punto, la virgola divide gli argomenti. Segue le formule
+/// ([`crate::view::tongue`]): finché il foglio conosce solo le formule italiane e inglesi, le altre lingue usano le inglesi.
 fn own(k: Press, lang: Lang) -> Press {
-    match (k, lang) {
-        (Char(','), Lang::En) => Char('.'),
-        (Char(';'), Lang::En) => Char(','),
+    match (k, lang.words() == Lang::It) {
+        (Char(','), false) => Char('.'),
+        (Char(';'), false) => Char(','),
         _ => k,
     }
 }

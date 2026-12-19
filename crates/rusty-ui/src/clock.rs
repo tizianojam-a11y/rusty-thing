@@ -159,7 +159,7 @@ impl ClockPage {
                 let _ = write!(line, "{:02}:{:02}", t.hour, t.minute);
                 p.label(&CLOCK, TIME, Align::Center, line.chars(), Color::Text, Color::Panel);
                 let mut line = Line::<48>::new();
-                let _ = write!(line, "{} {} {} {}", WEEKDAYS[lang as usize][t.weekday as usize % 7], t.day, month(&t, lang), t.year);
+                let _ = write!(line, "{} {} {} {}", WEEKDAYS[lang.words() as usize][t.weekday as usize % 7], t.day, month(&t, lang), t.year);
                 p.label(&BODY, DATE, Align::Center, line.chars(), Color::Dim, Color::Panel);
             }
             None => p.label(&TITLE, TIME, Align::Center, Text::TimeUnknown.get(lang).chars(), Color::Dim, Color::Panel),
@@ -204,11 +204,11 @@ impl ClockPage {
     fn since(&self, line: &mut Line<64>, at: UnixMicros, lang: Lang) {
         let (then, today) = (self.zone.local(at), self.now.map(|t| self.zone.local(t)));
         let same_day = today.is_some_and(|t| (t.year, t.month, t.day) == (then.year, then.month, then.day));
-        let _ = match (lang, same_day) {
+        let _ = match (lang.words(), same_day) {
             (Lang::It, true) => write!(line, "Presa da internet alle {}:{:02}", then.hour, then.minute),
             (Lang::It, false) => write!(line, "Presa da internet il {} {}, {}:{:02}", then.day, month(&then, lang), then.hour, then.minute),
-            (Lang::En, true) => write!(line, "From the internet at {}:{:02}", then.hour, then.minute),
-            (Lang::En, false) => write!(line, "From the internet on {} {}, {}:{:02}", month(&then, lang), then.day, then.hour, then.minute),
+            (_, true) => write!(line, "From the internet at {}:{:02}", then.hour, then.minute),
+            (_, false) => write!(line, "From the internet on {} {}, {}:{:02}", month(&then, lang), then.day, then.hour, then.minute),
         };
     }
 
@@ -229,7 +229,7 @@ impl ClockPage {
 }
 
 fn month(t: &DateTime, lang: Lang) -> &'static str {
-    MONTHS[lang as usize][(t.month as usize + 11) % 12]
+    MONTHS[lang.words() as usize][(t.month as usize + 11) % 12]
 }
 
 #[cfg(test)]
@@ -263,7 +263,7 @@ mod tests {
             assert!(TITLE.width(Text::TimeUnknown.get(lang).chars()) <= TIME.w);
             // Il giorno più lungo, e la fonte con il giorno.
             let mut line = Line::<48>::new();
-            let _ = write!(line, "{} 30 {} 2026", WEEKDAYS[lang as usize][2], MONTHS[lang as usize][8]);
+            let _ = write!(line, "{} 30 {} 2026", WEEKDAYS[lang.words() as usize][2], MONTHS[lang.words() as usize][8]);
             assert!(BODY.width(line.chars()) <= DATE.w, "{}", line.as_str());
             let page = ClockPage { now: Some(SUMMER), ..ClockPage::new() };
             let mut line = Line::<64>::new();

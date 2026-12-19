@@ -17,6 +17,19 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: sette lingue nel modello (L1)
+- `rusty_ui::strings::Lang` ha sette voci con un numero fisso: 0 italiano, 1 inglese, 2 tedesco, 3 francese, 4 spagnolo,
+  5 cinese, 6 russo. I numeri salvati prima (0 e 1) restano validi; uno sconosciuto vale italiano.
+- `Lang::words()`: la lingua in cui ci sono le parole. Finché una lingua non è tradotta (L5) si legge in inglese.
+  `Lang::comma()`: la virgola dei decimali, giusta già per tutte e sette. Nelle impostazioni si scelgono solo le lingue
+  di `Lang::READY` (oggi italiano e inglese): nessuno sceglie il tedesco per poi leggere l'inglese.
+- Contratto delle app alla **versione 10**: `Start::lang` non cambia significato (0 italiano, 1 ogni altra), e il campo
+  nuovo `Start::language`, in fondo alla struttura (offset 116, 120 byte in tutto), ha la lingua vera. Un'app fatta prima
+  mostra l'inglese a chi ha scelto il tedesco. L'SDK dà `App::language`; `App::english` vuol dire "non italiano".
+- Sistema, scrivania delle app, Posta, File, W0rd, Xc3l, Pr3z passano dal numero della lingua. Il foglio di calcolo
+  tiene i separatori delle sue formule (italiane o inglesi) finché non ne conosce altre.
+- Prove: tutto il workspace, il simulatore, le librerie delle app; sulla scheda il sistema parte con la lingua salvata.
+
 ## 2026-12-19: il lampo dell'apertura, veloce; Home Assistant nel piano
 - **Il lampo**: al tocco su un'icona parte un fulmine verso il centro, uno scoppio con l'onda, poi un nucleo che pulsa
   finché l'app non mostra il suo primo quadro. Il disegno è `rusty_ui::bolt`, puro e provato sul PC; il compito

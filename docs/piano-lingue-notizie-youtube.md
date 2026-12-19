@@ -43,7 +43,7 @@ Obiettivo: il sistema e ogni app in sette lingue, con caratteri, tastiere, date 
 
 | Passo | Che cosa | Chiuso quando |
 | --- | --- | --- |
-| L1 | **Il modello**: `Lang` con sette voci; alle app arriva il numero della lingua al posto di `english` (`Start.lang` c'è già: cambia il significato, quindi una versione nuova del contratto); impostazione salvata con le vecchie che restano valide | le app vecchie vedono ancora italiano o inglese |
+| ✅ L1 | **Il modello** (2026-12-19; fatto così: `lang` resta 0 o 1, e il campo nuovo `Start::language`, in fondo, ha la lingua vera; nelle impostazioni si scelgono solo le lingue di `Lang::READY`): `Lang` con sette voci; alle app arriva il numero della lingua al posto di `english` (`Start.lang` c'è già: cambia il significato, quindi una versione nuova del contratto); impostazione salvata con le vecchie che restano valide | le app vecchie vedono ancora italiano o inglese |
 | L2 | **Testi in tabelle** per lingua al posto delle coppie: un file per lingua, controllato da una prova (nessuna voce mancante, nessun segno che il carattere non ha) | stessa uscita di oggi in italiano e inglese |
 | L3 | **Caratteri latini e cirillici** per l'interfaccia: Latin Extended-A, virgolette tedesche e francesi, cirillico (U+0400-04FF), nelle tre misure; indirizzi a 32 bit | ogni testo di tedesco, francese, spagnolo e russo si disegna senza U+FFFD |
 | L4 | **Caratteri cinesi**: i circa 3.500 caratteri più usati (lista ufficiale da scegliere), dalla microSD in PSRAM solo quando la lingua è il cinese; stima da misurare: 1-1,5 MB per misura | tutte le voci cinesi si disegnano; avvio in cinese misurato |

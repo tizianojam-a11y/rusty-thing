@@ -145,7 +145,7 @@ const MONTHS: [[&str; 12]; 2] = [
 ];
 
 fn month(d: &DateTime, lang: Lang) -> &'static str {
-    MONTHS[(lang == Lang::En) as usize][d.month as usize - 1]
+    MONTHS[(lang.words() == Lang::En) as usize][d.month as usize - 1]
 }
 
 /// Per un elenco: l'ora se è di oggi, il giorno se è di quest'anno. `at` in secondi, `now` in microsecondi.
@@ -158,7 +158,7 @@ pub fn brief(at: i64, now: Option<i64>, lang: Lang) -> String {
     let m = &month(&d, lang)[..3];
     match () {
         () if (d.year, d.month, d.day) == (n.year, n.month, n.day) => format!("{}:{:02}", d.hour, d.minute),
-        () if d.year == n.year && lang == Lang::En => format!("{m} {}", d.day),
+        () if d.year == n.year && lang.words() == Lang::En => format!("{m} {}", d.day),
         () if d.year == n.year => format!("{} {m}", d.day),
         () => format!("{}/{}/{}", d.day, d.month, d.year),
     }
@@ -170,9 +170,9 @@ pub fn full(at: i64, lang: Lang) -> String {
     }
     let d = rusty_time::Zone::from_number(rusty_sdk::zone()).local(at.saturating_mul(1_000_000));
     let m = month(&d, lang);
-    match lang {
-        Lang::En => format!("{m} {}, {}, {}:{:02}", d.day, d.year, d.hour, d.minute),
+    match lang.words() {
         Lang::It => format!("{} {m} {}, {}:{:02}", d.day, d.year, d.hour, d.minute),
+        _ => format!("{m} {}, {}, {}:{:02}", d.day, d.year, d.hour, d.minute),
     }
 }
 

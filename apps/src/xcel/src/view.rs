@@ -320,7 +320,7 @@ fn p_ramp(bg: Color, fg: Color) -> &'static Ramp {
 }
 
 pub fn tongue(lang: Lang) -> Tongue {
-    if lang == Lang::It { Tongue::It } else { Tongue::En }
+    if lang.words() == Lang::It { Tongue::It } else { Tongue::En }
 }
 
 impl Pane for View {

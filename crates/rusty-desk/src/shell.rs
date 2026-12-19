@@ -625,7 +625,7 @@ impl<P: Paper> Scene for Shell<P> {
             View::Ask => What::Ask,
             View::Naming(b) => What::Naming(&b.0, &b.1),
         };
-        let new = if self.desk.lang == Lang::It { P::NEW.0 } else { P::NEW.1 };
+        let new = if self.desk.lang.words() == Lang::It { P::NEW.0 } else { P::NEW.1 };
         Sight { shell: Frame { desk: &self.desk, names: &self.names, list: &self.list, title: &self.title, note: self.note.as_ref(), back: &self.back, new: &self.new, go: &self.go, keep: &self.keep, drop: &self.drop }, what, new, saved: self.is_saved() }
     }
 }

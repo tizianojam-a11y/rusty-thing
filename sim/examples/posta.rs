@@ -70,5 +70,5 @@ fn main_app(_: App) {
 }
 
 fn main() {
-    pc::run(main_app, false, Box::new(Nothing));
+    pc::run(main_app, 0, Box::new(Nothing));
 }
