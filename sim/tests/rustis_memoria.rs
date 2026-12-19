@@ -26,7 +26,7 @@ static A: Counting = Counting;
 fn la_memoria_sta_nella_scheda() {
     let base = NOW.load(Relaxed);
     TOP.store(base, Relaxed);
-    let mut writer = rusty_fx::Writer::new();
+    let mut writer = rusty_fx::Writer::cartoon();
     for english in [false, true] {
         let art = rustis::art::Art::new(english, &mut writer);
         let words = if english { &rustis::view::ENGLISH } else { &rustis::view::ITALIAN };

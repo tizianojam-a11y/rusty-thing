@@ -66,7 +66,7 @@ mod scene {
 
     impl Play {
         fn new(things: &[(Kind, f32)]) -> Self {
-            let mut writer = rusty_fx::Writer::new();
+            let mut writer = rusty_fx::Writer::cartoon();
             let texts = Texts::new(&ITALIAN, &mut writer);
             let mut game = Game::new(77);
             game.things.clear();

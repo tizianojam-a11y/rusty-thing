@@ -27,7 +27,7 @@ fn la_memoria_sta_nella_scheda() {
     use rusty_cat::{art::Art, game::Game, view::{Fx, ITALIAN, Stage, Texts}};
     let base = NOW.load(Relaxed);
     TOP.store(base, Relaxed);
-    let mut writer = rusty_fx::Writer::new();
+    let mut writer = rusty_fx::Writer::cartoon();
     let art = Art::new();
     let mut texts = Texts::new(&ITALIAN, &mut writer);
     let (mut game, mut fx, mut stage) = (Game::new(7), Fx::new(7), Stage::new());

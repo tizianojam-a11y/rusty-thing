@@ -198,12 +198,12 @@ fn backdrop(words: &Labels, writer: &mut Writer) -> Vec<u16> {
     // Le scritte fisse dei pannelli.
     let mut put = |m: &Mask, x: i32, y: i32, c: u16| m.paint(&mut px, W, 0, x, y, |_| c);
     let dim = hex(0x8C93B8);
-    put(&writer.text(17, true, 2, words.hold), HOLD.x, LEFT.y + 10, dim);
-    put(&writer.text(17, true, 2, words.next), NEXT.x, RIGHT.y + 10, dim);
+    put(&writer.text(19, true, 2, words.hold), HOLD.x, LEFT.y + 10, dim);
+    put(&writer.text(19, true, 2, words.next), NEXT.x, RIGHT.y + 10, dim);
     for (i, s) in words.stats.iter().enumerate() {
-        put(&writer.text(15, true, 2, s), STATS[i].0, STATS[i].1, dim);
+        put(&writer.text(17, true, 2, s), STATS[i].0, STATS[i].1, dim);
     }
-    let word = writer.text(16, true, 0, words.pause);
+    let word = writer.text(18, true, 1, words.pause);
     // Il tasto della pausa: due sbarre e la parola.
     glass(&mut px, &PAUSE, 12.0, 0x2A2F52, 0.0);
     let x0 = PAUSE.x + (PAUSE.w - 16 - word.w as i32) / 2;

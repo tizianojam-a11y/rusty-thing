@@ -153,7 +153,7 @@ Issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). If
 
 ## License
 
-Dual-licensed under **MIT** ([LICENSE-MIT](LICENSE-MIT)) or **Apache-2.0** ([LICENSE-APACHE](LICENSE-APACHE)), at your option. Third-party code in `vendor/` keeps its own licenses. The Inter typeface is under the SIL Open Font License ([OFL](crates/rusty-type/assets/OFL-Inter.txt)).
+Dual-licensed under **MIT** ([LICENSE-MIT](LICENSE-MIT)) or **Apache-2.0** ([LICENSE-APACHE](LICENSE-APACHE)), at your option. Third-party code in `vendor/` keeps its own licenses. The Inter typeface is under the SIL Open Font License ([OFL](crates/rusty-type/assets/OFL-Inter.txt)); so is the Bangers typeface used by the games ([OFL](crates/rusty-fx/assets/OFL-Bangers.txt)).
 
 ## Author
 

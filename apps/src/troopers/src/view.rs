@@ -4,13 +4,12 @@ use crate::{
     art::{Art, CLOUD_SPLIT, CLOUDS, Cast, Piece},
     game::{BARREL, Fall, GROUND, Game, PIVOT, Phase, W, cos, sin},
 };
-use alloc::vec::Vec;
-use core::fmt::Write;
+use alloc::{format, vec::Vec};
+use rusty_fx::{Mask, Writer, color::hex};
 use rusty_ppu::{MAX_LAYERS, Rgb565, Scene, rgb};
 use rusty_sdk::Picture;
 use rusty_ui::{
-    Align, Painter, Rect,
-    font::{BODY, SMALL, TITLE},
+    Painter, Rect,
     theme::{Color, DARK, mix},
 };
 
@@ -22,11 +21,6 @@ const SPRITES: usize = 512;
 /// Dove si tocca per fermarsi.
 pub const PAUSE: Rect = Rect { x: W as i32 - 88, y: 0, w: 88, h: 64 };
 /// Il tasto per tornare alla schermata iniziale del tablet: c'è quando il gioco è fermo.
-/// La parola del tasto per uscire.
-pub fn exit_word(english: bool) -> &'static str {
-    if english { ENGLISH.exit } else { ITALIAN.exit }
-}
-
 pub const EXIT: Rect = {
     let a = rusty_fx::exit::AREA;
     Rect { x: a.x, y: a.y, w: a.w, h: a.h }
@@ -79,28 +73,88 @@ const ENGLISH: Words = Words {
     exit: "Exit",
 };
 
-/// Una riga corta, scritta senza chiedere memoria.
-struct Line([u8; 40], usize);
+/// Le scritte, col carattere da cartone animato dei giochi, già in forma di maschera: quelle fisse una volta sola, i numeri
+/// quando cambiano.
+pub struct Texts {
+    writer: Writer,
+    words: &'static Words,
+    title: Mask,
+    start: Mask,
+    how: [Mask; 3],
+    paused: Mask,
+    resume: Mask,
+    over: Mask,
+    best: Mask,
+    again: Mask,
+    score: (u32, Mask),
+    /// L'ondata: piccola in alto, grande nei primi due secondi.
+    wave: (u32, Mask, Mask),
+    record: (u32, Mask),
+    /// "+N" per ogni N già visto: sono pochi.
+    gains: Vec<(u32, Mask)>,
+    /// Il tasto per uscire, uguale in tutti i giochi.
+    pub exit: rusty_fx::Exit,
+}
 
-impl Write for Line {
-    fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        let to = self.0.get_mut(self.1..self.1 + s.len()).ok_or(core::fmt::Error)?;
-        to.copy_from_slice(s.as_bytes());
-        self.1 += s.len();
-        Ok(())
+impl Texts {
+    pub fn new(english: bool) -> Self {
+        let words = if english { &ENGLISH } else { &ITALIAN };
+        let mut writer = Writer::cartoon();
+        let w = &mut writer;
+        let small = |w: &mut Writer, s: &str| w.text(22, false, 1, s);
+        Self {
+            title: w.text(64, true, 2, "Rusty-troopers"),
+            start: w.text(32, true, 1, words.start),
+            how: [small(w, words.how[0]), small(w, words.how[1]), small(w, words.how[2])],
+            paused: w.text(56, true, 2, words.paused),
+            resume: small(w, words.resume),
+            over: w.text(56, true, 2, words.over),
+            best: w.text(32, true, 1, words.best),
+            again: small(w, words.again),
+            score: (u32::MAX, Mask::default()),
+            wave: (u32::MAX, Mask::default(), Mask::default()),
+            record: (u32::MAX, Mask::default()),
+            gains: Vec::new(),
+            exit: rusty_fx::Exit::new(words.exit, w),
+            writer,
+            words,
+        }
+    }
+
+    /// Rifà le scritte dei numeri che sono cambiati.
+    pub fn update(&mut self, g: &Game, record: u32) {
+        let w = &mut self.writer;
+        if self.score.0 != g.score {
+            self.score = (g.score, w.text(48, true, 1, &format!("{}", g.score)));
+        }
+        if self.wave.0 != g.wave {
+            let line = format!("{} {}", self.words.wave, g.wave);
+            self.wave = (g.wave, w.text(26, false, 1, &line), w.text(60, true, 2, &line));
+        }
+        if self.record.0 != record {
+            self.record = (record, w.text(26, false, 1, &format!("{} {record}", self.words.record)));
+        }
+        for p in &g.gains {
+            if !self.gains.iter().any(|(n, _)| *n == p.points) {
+                self.gains.push((p.points, w.text(30, true, 1, &format!("+{}", p.points))));
+            }
+        }
+    }
+
+    fn gain(&self, points: u32) -> Option<&Mask> {
+        self.gains.iter().find(|(n, _)| *n == points).map(|(_, m)| m)
     }
 }
 
-impl Line {
-    fn new(args: core::fmt::Arguments) -> Self {
-        let mut l = Self([0; 40], 0);
-        let _ = l.write_fmt(args);
-        l
-    }
-    fn text(&self) -> &str {
-        core::str::from_utf8(&self.0[..self.1]).unwrap_or("")
-    }
+/// Una scritta con la sua ombra scura sotto, che la stacca dal cielo.
+fn put(rows: &mut [u16], width: usize, y0: usize, m: &Mask, (x, y): (i32, i32), ink: u16) {
+    m.paint(rows, width, y0, x + 2, y + 3, |_| hex(0x0C0A16));
+    m.paint(rows, width, y0, x, y, |_| ink);
 }
+
+const TEXT: u16 = 0xFFFF;
+const DIM: u16 = 0xC65C; // #C3C8E6
+const ACCENT: u16 = 0xFD8F; // #FFB27A
 
 /// Un segmento dai capi tondi, coi bordi sfumati.
 #[derive(Clone, Copy)]
@@ -238,22 +292,16 @@ pub struct Frame<'a> {
     scene: Scene<'a>,
     rods: &'a [Rod],
     gains: &'a [(i32, i32, u32)],
-    /// «Ondata 3», nei primi due secondi dell'ondata.
-    banner: Option<Line>,
+    /// «Ondata 3» grande, nei primi due secondi dell'ondata.
+    banner: bool,
     mode: Mode,
-    words: &'static Words,
-    score: Line,
-    wave: Line,
-    record: Line,
+    texts: &'a Texts,
     best: bool,
-    /// Il tasto per uscire, uguale in tutti i giochi.
-    exit: &'a rusty_fx::Exit,
 }
 
 impl<'a> Frame<'a> {
     /// `best`: questa partita ha fatto il record. `drift`: quanto si sono spostate le nuvole, in punti.
-    pub fn new(art: &'a Art, exit: &'a rusty_fx::Exit, stage: &'a Stage, g: &Game, mode: Mode, (record, best): (u32, bool), english: bool, drift: f32, (dx, dy): (i32, i32)) -> Self {
-        let words = if english { &ENGLISH } else { &ITALIAN };
+    pub fn new(art: &'a Art, texts: &'a Texts, stage: &'a Stage, g: &Game, mode: Mode, best: bool, drift: f32, (dx, dy): (i32, i32)) -> Self {
         let mut layers = [None; MAX_LAYERS];
         let mut back = art.layer();
         (back.scroll_x, back.scroll_y) = (-dx, -dy);
@@ -270,14 +318,10 @@ impl<'a> Frame<'a> {
             scene: Scene { palette: &art.palette, backdrop: 0, layers, sprites: &stage.cast.0, sprite_tiles: art.sprites() },
             rods: &stage.rods,
             gains: &stage.gains,
-            banner: (mode == Mode::Play && g.wave_age < BANNER_STEPS).then(|| Line::new(format_args!("{} {}", words.wave, g.wave))),
+            banner: mode == Mode::Play && g.wave_age < BANNER_STEPS,
             mode,
-            words,
-            score: Line::new(format_args!("{}", g.score)),
-            wave: Line::new(format_args!("{} {}", words.wave, g.wave)),
-            record: Line::new(format_args!("{} {record}", words.record)),
+            texts,
             best,
-            exit,
         }
     }
 }
@@ -288,50 +332,50 @@ impl Picture for Frame<'_> {
         for r in self.rods {
             r.paint(rows, width, y);
         }
-        let mut p = Painter::new(rows, width, y as i32, &DARK);
-        let w = self.words;
-        for &(x, y, points) in self.gains {
-            let text = Line::new(format_args!("+{points}"));
-            p.label(&BODY, Rect::new(x - 40, y - 20, 80, 40), Align::Center, text.text().chars(), Color::Text, Color::Screen);
+        let t = self.texts;
+        let wide = width as i32;
+        for &(x, gy, points) in self.gains {
+            if let Some(m) = t.gain(points) {
+                put(rows, width, y, m, (x - m.w as i32 / 2, gy - m.h as i32 / 2), ACCENT);
+            }
         }
-        if let Some(b) = &self.banner {
-            p.label(&TITLE, Rect::new(0, 200, width as i32, 44), Align::Center, b.text().chars(), Color::Text, Color::Screen);
+        let center = |rows: &mut [u16], m: &Mask, at: i32, ink: u16| put(rows, width, y, m, ((wide - m.w as i32) / 2, at), ink);
+        if self.banner {
+            center(rows, &t.wave.2, 190, TEXT);
         }
         if self.mode != Mode::Title {
-            p.label(&TITLE, Rect::new(24, 0, 300, 64), Align::Left, self.score.text().chars(), Color::Text, Color::Screen);
-            p.label(&SMALL, Rect::new(362, 0, 300, 64), Align::Center, self.wave.text().chars(), Color::Dim, Color::Screen);
-            p.label(&SMALL, Rect::new(640, 0, 280, 64), Align::Right, self.record.text().chars(), Color::Dim, Color::Screen);
+            put(rows, width, y, &t.score.1, (24, 6), TEXT);
+            center(rows, &t.wave.1, 18, DIM);
+            put(rows, width, y, &t.record.1, (920 - t.record.1.w as i32, 18), DIM);
         }
         if self.mode != Mode::Play {
-            drop(p);
-            self.exit.paint(rows, width, y);
-            p = Painter::new(rows, width, y as i32, &DARK);
+            t.exit.paint(rows, width, y);
         }
-        let mut line = |font, y, text: &str, ink| p.label(font, Rect::new(0, y, width as i32, 44), Align::Center, text.chars(), ink, Color::Screen);
         match self.mode {
             Mode::Play => {
+                let mut p = Painter::new(rows, width, y as i32, &DARK);
                 for x in [PAUSE.x + 34, PAUSE.x + 48] {
                     p.fill(Rect::new(x, 22, 6, 20), Color::Dim);
                 }
             }
             Mode::Title => {
-                line(&TITLE, 152, "Rusty-troopers", Color::Text);
-                line(&BODY, 202, w.start, Color::AccentPressed);
-                line(&SMALL, 256, w.how[0], Color::Dim);
-                line(&SMALL, 284, w.how[1], Color::Dim);
-                line(&SMALL, 312, w.how[2], Color::Dim);
-                line(&SMALL, 552, self.record.text(), Color::Dim);
+                center(rows, &t.title, 120, TEXT);
+                center(rows, &t.start, 206, ACCENT);
+                for (i, m) in t.how.iter().enumerate() {
+                    center(rows, m, 262 + i as i32 * 32, DIM);
+                }
+                center(rows, &t.record.1, 540, DIM);
             }
             Mode::Pause => {
-                line(&TITLE, 200, w.paused, Color::Text);
-                line(&SMALL, 250, w.resume, Color::Dim);
+                center(rows, &t.paused, 180, TEXT);
+                center(rows, &t.resume, 254, DIM);
             }
             Mode::Over => {
-                line(&TITLE, 200, w.over, Color::Text);
+                center(rows, &t.over, 180, TEXT);
                 if self.best {
-                    line(&BODY, 250, w.best, Color::AccentPressed);
+                    center(rows, &t.best, 252, ACCENT);
                 }
-                line(&SMALL, 300, w.again, Color::Dim);
+                center(rows, &t.again, 304, DIM);
             }
         }
     }

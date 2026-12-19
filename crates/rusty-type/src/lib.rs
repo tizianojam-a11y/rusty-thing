@@ -131,6 +131,13 @@ impl Type {
         Self { faces: files().map(face), sheets: Vec::new(), glyphs: vec![Glyph::default()], bits: Vec::new() }
     }
 
+    /// Con facce date da chi chiama, per esempio un carattere da cartone animato dentro un gioco: `regular` e `bold`, il
+    /// corsivo si scrive dritto. Una faccia sola va bene per tutte e due.
+    pub fn custom(regular: &'static [u8], bold: &'static [u8]) -> Self {
+        let face = |data| ttf_parser::Face::parse(data, 0).expect("un carattere TrueType o OpenType");
+        Self { faces: [regular, bold, regular, bold].map(face), sheets: Vec::new(), glyphs: vec![Glyph::default()], bits: Vec::new() }
+    }
+
     /// Senza corsivo: il corsivo si scrive dritto.
     pub fn upright() -> Self {
         let face = |data| ttf_parser::Face::parse(data, 0).expect("le facce le prepara typegen");

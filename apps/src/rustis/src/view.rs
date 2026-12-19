@@ -301,7 +301,7 @@ pub struct Texts {
 
 impl Texts {
     pub fn new(words: &Words, writer: &mut Writer) -> Self {
-        let line = |w: &mut Writer, s: &str| w.text(19, false, 0, s);
+        let line = |w: &mut Writer, s: &str| w.text(23, false, 1, s);
         let title = [
             writer.text(30, true, 0, words.start),
             line(writer, words.how[0]),

@@ -16,7 +16,7 @@ use alloc::boxed::Box;
 use art::Art;
 use game::{Event, Game, Phase, STEP_US, Wish};
 use rusty_sdk::{App, BAND, Pad, TouchPoint, button, input, keep, kept, log, now, random, wait_until};
-use view::{EXIT, Frame, Mode, PAUSE, Stage};
+use view::{EXIT, Frame, Mode, PAUSE, Stage, Texts};
 
 /// Quanto si aspetta prima di credere a un tocco su una schermata appena comparsa: chi stava sparando ha ancora il dito giù.
 const SETTLE_US: u64 = 700_000;
@@ -66,7 +66,7 @@ struct Meter {
 pub fn main(mut app: App) {
     let start = now();
     let art = Box::new(Art::new());
-    let exit = rusty_fx::Exit::new(view::exit_word(app.english), &mut rusty_fx::Writer::new());
+    let mut texts = Box::new(Texts::new(app.english));
     let mut stage = Stage::new();
     log!("disegni pronti in {} ms, sfondo di {} tile", (now() - start) / 1000, art.count());
 
@@ -154,9 +154,10 @@ pub fn main(mut app: App) {
         // L'ultimo quadro di una scena che si ferma va rifatto senza fuochi.
         stale = alive;
         stage.set(&art, &game, shake);
+        texts.update(&game, record);
         let begun = now();
         let (_, h) = app.screen.size();
-        app.screen.draw(&Frame::new(&art, &exit, &stage, &game, mode, (record, best), app.english, drift as f32 * CLOUD_SPEED, shake), 0..h / BAND);
+        app.screen.draw(&Frame::new(&art, &texts, &stage, &game, mode, best, drift as f32 * CLOUD_SPEED, shake), 0..h / BAND);
         let took = now() - begun;
         if mode == Mode::Play && game.phase != Phase::Over {
             (meter.frames, meter.sum, meter.worst) = (meter.frames + 1, meter.sum + took, meter.worst.max(took));

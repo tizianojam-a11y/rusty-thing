@@ -17,6 +17,14 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: le scritte dei giochi a cartone animato
+- I tre giochi scrivono con **Bangers** (SIL Open Font License, `crates/rusty-fx/assets/`), scelto fra quattro caratteri liberi
+  provati nel gioco vero: Luckiest Guy, Titan One, Lilita One, Bangers. Tutti hanno le lettere accentate.
+- `rusty_type::Type::custom` e `rusty_fx::Writer::with_face` / `Writer::cartoon`: un'app può scrivere con un carattere suo, che sta
+  nel suo programma (circa 90 KB); le altre app continuano con Inter, dal sistema.
+- Rusty-troopers scriveva con le lettere già pronte dell'interfaccia: ora ha le sue scritte in maschere come gli altri due giochi,
+  con l'ombra sotto, rifatte solo quando un numero cambia. Le scritte piccole di Rusty-Cat e Rustis sono un poco più grandi.
+
 ## 2026-12-19: Rusty-Cat a tre livelli
 - **Il problema**: alle velocità alte Rusty-Cat non si seguiva più. Nel simulatore il costo di un quadro non cresce con la velocità
   (circa 0,6 ms sul PC a ogni velocità, con sprite, personaggi e scintille misurati insieme): il difetto non è il disegno, ma la

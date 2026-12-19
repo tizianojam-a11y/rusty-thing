@@ -142,6 +142,17 @@ impl Writer {
         Self { ty: Type::upright() }
     }
 
+    /// Con un carattere tutto suo, lo stesso per il normale e il grassetto: i giochi con la loro faccia.
+    pub fn with_face(face: &'static [u8]) -> Self {
+        Self { ty: Type::custom(face, face) }
+    }
+
+    /// Il carattere da cartone animato dei giochi: Bangers (The Bangers Project Authors), con la SIL Open Font License
+    /// (`assets/OFL-Bangers.txt`). Sta nel programma di chi lo usa, circa 90 KB.
+    pub fn cartoon() -> Self {
+        Self::with_face(include_bytes!("../assets/bangers.ttf"))
+    }
+
     fn sheet(&mut self, size: u16, bold: bool) -> SheetId {
         self.ty.sheet(Look { size, bold, italic: false, even: true })
     }

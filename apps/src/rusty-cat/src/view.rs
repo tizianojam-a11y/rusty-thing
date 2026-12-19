@@ -329,7 +329,7 @@ impl Texts {
     pub fn new(words: &'static Words, writer: &mut Writer) -> Self {
         let logo = writer.text(104, true, 2, "Rusty-Cat");
         let logo_glow = logo.padded(28).blur(10).boost(1.5);
-        let line = |w: &mut Writer, s: &str| w.text(19, false, 0, s);
+        let line = |w: &mut Writer, s: &str| w.text(23, false, 1, s);
         // Dal vetro del lampione (in alto al centro) si allarga verso il basso, e sfuma; sotto lo schermo non serve.
         let cone = Light::new(300, (H as i32 - CONE_TOP + 24) as usize, (255.0, 176.0, 96.0), |x, y| {
             let (cx, t) = (150.0, y / 360.0);

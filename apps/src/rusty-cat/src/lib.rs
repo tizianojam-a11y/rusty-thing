@@ -88,7 +88,7 @@ impl Meter {
 
 pub fn main(mut app: App) {
     let start = now();
-    let mut writer = Writer::new();
+    let mut writer = Writer::cartoon();
     let art = Box::new(Art::new());
     let words = if app.english { &ENGLISH } else { &ITALIAN };
     let mut texts = Box::new(Texts::new(words, &mut writer));
