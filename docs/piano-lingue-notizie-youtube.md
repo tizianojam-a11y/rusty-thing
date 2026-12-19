@@ -1,4 +1,4 @@
-# Piano: sette lingue, joystick ovunque, notizie RSS, YouTube
+# Piano: sette lingue, joystick ovunque, notizie RSS, YouTube, Home Assistant
 
 Scritto il 2026-12-19. Quattro sottopiani, in quest'ordine: prima le fondamenta che servono a tutte le app (J e L), poi le
 due app nuove (N e Y). Ogni passo ha un criterio di chiusura che si prova nel simulatore e poi sulla scheda; i numeri vanno in
@@ -118,14 +118,41 @@ pulita: "guarda su" il telefono o la TV, con un QR o un invio dal tablet.
 | Y6 | **Guardare**: la via scelta in Y0 | misura di quadri al secondo, o invio funzionante |
 | Y7 | **Lingue e controller**: J e L | prove verdi |
 
+## H. Home Assistant: la casa dal tablet
+
+**Da dove si parte (verificato il 2026-12-19 sulla rete di Tiziano):** il server di casa risponde in rete locale, in HTTP
+semplice (senza TLS), con l'accesso "Home Assistant Local" (nome utente e password). Le API senza accesso rispondono 401,
+come devono. La suite `house.suite` esiste e dice "Manca il dialogo col server di casa". L'indirizzo del server non va nel
+repository.
+
+Come parla Home Assistant (API documentate e pubbliche):
+- **Accesso**: il flusso di login (`/auth/login_flow`, poi `/auth/token`) dà un *refresh token* che dura; con quello si
+  chiedono i token brevi. Nome utente e password li scrive Tiziano sulla tastiera del tablet, una volta sola; sulla microSD
+  resta solo il refresh token, mai la password. In alternativa, un token a lunga durata creato da Tiziano nel suo profilo.
+- **Dati e comandi**: la WebSocket `/api/websocket`: `get_states` per lo stato di tutto, `subscribe_events` per i
+  cambiamenti in tempo reale, `call_service` per accendere, spegnere, regolare. La REST `/api/` per le cose semplici.
+- **Trovare il server**: annuncio mDNS `_home-assistant._tcp` nella rete; se non arriva, l'indirizzo scritto a mano.
+- **Immagini delle telecamere**: `/api/camera_proxy/…` dà JPEG, che apre il decodificatore del chip.
+
+| Passo | Che cosa | Chiuso quando |
+| --- | --- | --- |
+| H1 | **WebSocket** sopra `rusty-web` (N1): handshake, cornici, ping, senza TLS in rete locale e con TLS fuori | prove contro un server finto sul PC |
+| H2 | **Trovare il server** con mDNS, o indirizzo a mano nelle impostazioni | la scheda trova il server di casa da sola |
+| H3 | **Accesso**: flusso di login dalla tastiera del tablet, refresh token sulla microSD, rinnovo da solo, "esci" che lo cancella | si entra una volta e alla riaccensione si è ancora dentro |
+| H4 | **Disegno dell'app**, approvato a parole prima del codice: stanze, preferiti, schede per tipo (luci, prese, clima, tapparelle, sensori, telecamere, scene) | Tiziano approva |
+| H5 | **Stato in tempo reale** e **comandi**: tocco o controller, risposta in meno di 300 ms sulla rete di casa | luci e prese vere accese e spente dal tablet |
+| H6 | **Telecamere** in JPEG, **grafici** dei sensori dalla cronologia | un'immagine e un grafico veri |
+| H7 | **Lingue e controller**: J e L | prove verdi |
+
 ## Ordine e dipendenze
 
 1. **J1** (idea del fuoco) e **L1-L3** (modello, tabelle, caratteri latini e cirillici): fondamenta, si fanno insieme.
 2. **J2-J5** e **L5-L8**: fuoco comune, impostazioni, tastiera; traduzioni, tastiere, formati.
-3. **N1** (HTTP), che serve sia a N sia a Y; intanto **Y0-Y1** (decisione e verifiche).
+3. **N1** (HTTP), che serve a N, Y e H; intanto **Y0-Y1** (decisione e verifiche).
 4. **N2-N6**: l'app Notizie.
 5. **L4** (cinese) e **J6-J7** (tutte le app).
-6. **Y2-Y7**: YouTube.
+6. **H1-H7**: Home Assistant, subito dopo N1 se Tiziano lo vuole prima.
+7. **Y2-Y7**: YouTube.
 
 ## Decisioni aperte di Tiziano
 
@@ -133,3 +160,5 @@ pulita: "guarda su" il telefono o la TV, con un QR o un invio dal tablet.
 - [ ] L5: chi rilegge le traduzioni, una persona per lingua.
 - [ ] L4: quanti caratteri cinesi (3.500 o di più).
 - [ ] Y0: API ufficiale o pagine di YouTube; e dove si guarda il video.
+- [ ] H3: accesso con nome utente e password dal tablet, o token a lunga durata creato da Tiziano.
+- [ ] H: prima o dopo Notizie.
