@@ -497,6 +497,19 @@ pub fn yield_now() {
     }
 }
 
+/// Cambia la priorità del task che gira, e restituisce quella di prima. Se adesso un altro pronto è più urgente, gli
+/// lascia subito il core.
+pub fn set_priority(prio: u8) -> u8 {
+    assert_preemptible();
+    switch::forget_vectors();
+    let core = core();
+    let (was, switch) = with(|k| k.sched.set_prio(core, prio));
+    if switch {
+        request(core);
+    }
+    was
+}
+
 /// Aspetta una future fermando il task quando non può avanzare.
 pub fn block_on<F: Future>(f: F) -> F::Output {
     let waker = Task::current().waker();

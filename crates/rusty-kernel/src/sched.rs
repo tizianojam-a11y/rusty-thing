@@ -147,6 +147,17 @@ impl<const N: usize> Scheduler<N> {
         }
     }
 
+    /// Cambia la priorità del task che gira su `core`, e dice quella di prima. Con `true` c'è ora un pronto più urgente:
+    /// va fatto subito un cambio.
+    pub fn set_prio(&mut self, core: usize, prio: u8) -> (u8, bool) {
+        assert!(prio <= MAX_PRIO);
+        let c = &self.cores[core];
+        let t = &mut self.tasks[c.current as usize];
+        debug_assert!(t.state == State::Running);
+        let was = core::mem::replace(&mut t.prio, prio);
+        (was, (c.ready as u64) >> (prio as u32 + 1) != 0)
+    }
+
     /// Il task che gira su `core` lascia il turno ai pari priorità. `true` se serve un cambio.
     pub fn yield_now(&mut self, core: usize) -> bool {
         let c = &mut self.cores[core];
@@ -293,6 +304,28 @@ mod tests {
         assert_eq!(s.pick(0, 700 + SLICE - 500), Some(peer));
         assert_eq!(s.unpark(high), Some(0));
         assert_eq!(s.pick(0, 3_000), Some(high));
+    }
+
+    #[test]
+    fn lowered_task_yields_to_the_radio_and_gets_back_its_place() {
+        let mut s = Scheduler::<4>::new(SLICE);
+        let app = s.adopt(20, 1, 0).unwrap();
+        let radio = s.add(10, 1).unwrap();
+        // A priorità 20 la radio pronta aspetta.
+        assert_eq!(s.pick(1, 100), Some(app));
+        // Scesa a 9, la radio passa avanti; l'app riprende quando la radio si ferma.
+        assert_eq!(s.set_prio(1, 9), (20, true));
+        assert_eq!(s.pick(1, 200), Some(radio));
+        assert!(s.park(1, NEVER));
+        assert_eq!(s.pick(1, 300), Some(app));
+        // Risalire non chiede cambi, neanche con la radio di nuovo pronta.
+        assert_eq!(s.unpark(radio), Some(1));
+        assert_eq!(s.pick(1, 350), Some(radio));
+        assert!(s.park(1, NEVER));
+        assert_eq!(s.pick(1, 400), Some(app));
+        assert_eq!(s.set_prio(1, 20), (9, false));
+        assert_eq!(s.set_prio(1, 31), (20, false));
+        assert_eq!(s.set_prio(1, 0), (31, false));
     }
 
     #[test]

@@ -68,6 +68,15 @@ struct Meter {
     shown: Option<u64>,
     gaps: u64,
     worst_gap: u64,
+    /// I pezzi di un quadro, in us, somma e massimo: passi del gioco, scritte, scena, attesa dello schermo.
+    parts: [(u64, u64); 4],
+}
+
+impl Meter {
+    fn part(&mut self, i: usize, us: u64) {
+        let p = &mut self.parts[i];
+        *p = (p.0 + us, p.1.max(us));
+    }
 }
 
 impl Meter {
@@ -86,6 +95,8 @@ impl Meter {
             self.worst_gap,
             self.late
         );
+        let p = self.parts.map(|(s, w)| (s / n, w));
+        log!("  passi {:?}, scritte {:?}, scena {:?}, attesa dello schermo {:?} (media, massimo in us)", p[0], p[1], p[2], p[3]);
     }
 }
 
@@ -224,7 +235,10 @@ pub fn main(mut app: App) {
             }
             fx.step();
         }
+        let before_text = now();
+        let logic = before_text - t;
         texts.update(&mut writer, game.score, record);
+        let written = now();
         let still = matches!(mode, Mode::Pause | Mode::Clear);
         if steps == 0 && still && steps_in_mode > 24 {
             wait_until(now() + 30_000);
@@ -238,6 +252,7 @@ pub fn main(mut app: App) {
         // Quanto del prossimo passo è già passato: il quadro sta lì in mezzo.
         let alpha = if moving { ((now() - clock) as f32 / STEP_US as f32).clamp(0.0, 1.0) } else { 1.0 };
         stage.set_at(&art, &game, shake, blink, alpha);
+        let staged = now();
         let frame = Frame { art: &art, stage: &stage, game: &game, fx: &fx, texts: &texts, mode, best, since: steps_in_mode, shake };
         let begun = now();
         app.screen.draw(&frame, 0..h / BAND);
@@ -245,9 +260,14 @@ pub fn main(mut app: App) {
         if mode == Mode::Play && !game.over {
             (meter.frames, meter.sum, meter.worst) = (meter.frames + 1, meter.sum + took, meter.worst.max(took));
         }
+        let waited = now();
         app.screen.show();
         if mode == Mode::Play && !game.over {
             let shown = now();
+            meter.part(0, logic);
+            meter.part(1, written - before_text);
+            meter.part(2, staged - written);
+            meter.part(3, shown - waited);
             if let Some(last) = meter.shown.replace(shown) {
                 (meter.gaps, meter.worst_gap) = (meter.gaps + (shown - last), meter.worst_gap.max(shown - last));
             }

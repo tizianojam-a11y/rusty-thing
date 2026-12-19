@@ -89,7 +89,9 @@ const PRIO_TOUCH: u8 = 21;
 const PRIO_CAMERA: u8 = 22;
 /// Sopra a tutti: deve girare anche quando un altro non si ferma più. Le bastano pochi milionesimi al secondo.
 const PRIO_GUARD: u8 = 30;
+/// La radio: poco lavoro, ma con le sue scadenze (il gamepad cade se per qualche secondo non sente risposta).
 const PRIO_NET: u8 = 10;
+const _: () = assert!(app::SECOND_PRIO < PRIO_NET && app::SECOND_PRIO > PRIO_STORE);
 /// Sul core 1, che fuori dai quadri è quasi sempre libero: sull'altro leggerebbe solo quando l'app dorme.
 const PRIO_STORE: u8 = 4;
 const PRIO_MEMORY: u8 = 3;

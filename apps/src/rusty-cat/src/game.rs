@@ -506,8 +506,9 @@ impl Game {
                 self.landed = 0;
             }
         }
-        // Nel tombino: si scende sotto la strada, si perde una vita e si risale con un balzo.
-        if self.y > GROUND + 4.0 && !self.ground {
+        // Nel tombino: si scende sotto la strada, si perde una vita e si risale con un balzo. Solo cadendo, e sopra il
+        // tombino: il balzo parte da sotto la strada, e salendo non deve sembrare un'altra caduta.
+        if self.y > GROUND + 4.0 && !self.ground && self.vy > 0.0 && over_hole {
             self.sinking = true;
         }
         if self.sinking && self.y > GROUND + 90.0 {
@@ -662,6 +663,23 @@ mod tests {
         for w in LEVELS.windows(2) {
             assert!(w[1].top > w[0].top && w[1].start > w[0].start && w[1].hard.0 >= w[0].hard.1 - 0.1 && w[1].room < w[0].room);
         }
+    }
+
+    /// Dal tombino si esce con una vita in meno, e poi la strada regge di nuovo: non si ricade dove il tombino non c'è.
+    #[test]
+    fn dal_tombino_si_esce_con_una_vita_sola_in_meno() {
+        let mut g = Game::new(3);
+        g.things.clear();
+        g.next = 1e9;
+        g.next_lamp = 1e9;
+        g.things.push(Thing::new(Kind::Hole, g.cat_x() - 20.0, GROUND + 6.0));
+        let mut fell = 0;
+        for _ in 0..60 * 6 {
+            g.step(false, false);
+            fell += g.events.iter().filter(|e| matches!(e, Event::Fell)).count();
+        }
+        assert_eq!((fell, g.lives), (1, 2));
+        assert!(g.ground && g.y == GROUND);
     }
 
     #[test]

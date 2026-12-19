@@ -17,6 +17,16 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: il Bluetooth non cade più quando un'app lavora, e il tombino toglie una vita sola
+- Aprendo Rusty-Cat il gamepad si staccava per un attimo (`collegamento chiuso, motivo 0x8`: scaduto). Il secondo filo delle
+  app gira nel compito "aiuto", priorità 20, sul core della radio (10): 1,6 s di personaggi senza lasciarle il core. Ora il
+  sistema lo fa girare a priorità 9 (`app::SECOND_PRIO`, controllata contro `PRIO_NET` quando si compila) e poi riprende la sua.
+  Il nucleo ha `rusty_rt::set_priority`, con la regola in `rusty_kernel::sched::set_prio` provata sul PC.
+- Rusty-Cat: caduti in un tombino si rimbalza da sotto la strada; al passo dopo il gatto era ancora sotto, e il gioco lo
+  credeva di nuovo dentro un tombino anche dove non c'era: ricadeva, e la caduta azzerava pure l'invulnerabilità. Tre vite
+  per un tombino. Ora si affonda solo scendendo, sopra un tombino; prova `dal_tombino_si_esce_con_una_vita_sola_in_meno`.
+- La fine della partita dice anche il costo dei pezzi di un quadro: passi del gioco, scritte, scena, attesa dello schermo.
+
 ## 2026-12-19: Rusty-Cat si apre in 1,7 s invece di 5,9
 - Sul tablet il gatto preparava i disegni in 5,9 s, senza segni sullo schermo. Misurato a pezzi: sfondi 3,2 s, personaggi 2,5 s.
 - `rusty_fx::math`: radice quadrata con `fsqrt.s` del chip (`libm` la faceva in software anche sul RISC-V), parte intera

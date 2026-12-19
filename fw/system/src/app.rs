@@ -627,7 +627,11 @@ impl<E: Mem2MemEngine> System for Door<'_, '_, E> {
 pub fn second<E: Mem2MemEngine>(lane: &mut Lane<E>) -> bool {
     let Some(part) = critical_section::with(|cs| PART.borrow_ref_mut(cs).take()) else { return false };
     let mut door = Door { memory: &part.memory, space: &part.space, blits: lane.blits(), front: None, screen: part.screen, photo: None };
+    // Il secondo filo di un'app sta sul core della radio, e può lavorare quanto vuole (Rusty-Cat ci disegna 1,6 s di
+    // personaggi): gira sotto la radio, che così non resta mai senza tempo. Il sistema riprende la sua priorità dopo.
+    let was = rt::set_priority(SECOND_PRIO);
     let exit = user::run(&part.space, part.entry as usize, part.sp, part.arg as usize, &mut door);
+    rt::set_priority(was);
     drop(door);
     match exit {
         Ok(Exit::Killed) => {}
@@ -681,6 +685,9 @@ pub enum End {
 }
 
 /// Di chi è un pezzo di memoria.
+/// Il secondo filo delle app: appena sotto la radio (`PRIO_NET` in `main.rs`).
+pub(crate) const SECOND_PRIO: u8 = 9;
+
 const APP: rusty_mem::Owner = 1;
 const FILE: rusty_mem::Owner = 2;
 #[cfg(not(feature = "usb-boot"))]
