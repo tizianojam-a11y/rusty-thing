@@ -17,6 +17,16 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: la scintilla, proposta (J1)
+- `rusty_ui::spark::Spark`: il segno del controllo scelto col gamepad. Una pista verde di 2 pixel sotto il controllo, con
+  le piazzole alle estremità; una scintilla con la coda la percorre (0,9 s, poi una pausa). Quando la scelta cambia, la
+  scintilla corre su un filo (lungo la pista vecchia, nel margine a sinistra, lungo la nuova: 170 ms) e la pista nuova si
+  accende da sinistra (110 ms); il controllo scelto si schiarisce di 3 quindicesimi (`Spark::lift`).
+- Efficienza: si ridisegnano solo la pista e il filo (`Spark::area`, poche righe); dopo quattro giri la scintilla si
+  ferma e non si ridisegna più niente finché la scelta non cambia.
+- Prove: ciò che si disegna resta nella zona dichiarata, in ogni istante di un passaggio; dopo i giri si ferma; si
+  accende solo il controllo scelto. Foto: `sim/tests/spark.rs` → `target/sim/scintilla.png`, mandata a Tiziano.
+
 ## 2026-12-19: le parole in un file per lingua (L2)
 - Le 129 voci dell'interfaccia non sono più coppie italiano-inglese: `Text` è solo l'elenco, e le parole stanno in
   `crates/rusty-ui/src/strings/`, un file per lingua. Italiano e inglese hanno ogni voce, e il compilatore controlla che

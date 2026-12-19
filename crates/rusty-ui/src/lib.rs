@@ -51,6 +51,7 @@ mod orbit;
 mod paint;
 pub mod settings;
 pub mod splash;
+pub mod spark;
 pub mod steer;
 pub mod storage;
 pub mod strings;
