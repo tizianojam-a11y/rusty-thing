@@ -7,6 +7,7 @@ repository = "https://github.com/tizianojam-a11y/rusty-thing"
 description = "Scene dimostrative della PPU, uguali sul simulatore e sulla scheda. no_std + alloc."
 
 [dependencies]
+rusty-math = { path = "../rusty-math" }
 rusty-hal = { path = "../rusty-hal" }
 rusty-ppu = { path = "../rusty-ppu" }
 libm = "0.2"

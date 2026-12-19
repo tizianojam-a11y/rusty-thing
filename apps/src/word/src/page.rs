@@ -612,13 +612,13 @@ impl Paper for Page {
             return true;
         }
         let [a, b] = [f.points[0], f.points[1]].map(|p| (p.x as i32, p.y as i32));
-        let apart = libm::hypotf((a.0 - b.0) as f32, (a.1 - b.1) as f32).max(40.0);
+        let apart = rusty_math::hypotf((a.0 - b.0) as f32, (a.1 - b.1) as f32).max(40.0);
         self.slide.stop();
         self.drag = None;
         let (first, zoom) = *self.pinch.get_or_insert((apart, self.lay.zoom));
         // Le grandezze sono poche e fisse: le lettere restano nitide, e quelle già disegnate servono ancora.
         let want = ZOOMS[zoom] as f32 * apart / first;
-        let away = |z: &i32| libm::fabsf(*z as f32 - want);
+        let away = |z: &i32| rusty_math::fabsf(*z as f32 - want);
         let to = (0..ZOOMS.len()).min_by(|i, j| away(&ZOOMS[*i]).total_cmp(&away(&ZOOMS[*j]))).unwrap_or(zoom);
         if to != self.lay.zoom {
             self.set_zoom(d, to, ((a.0 + b.0) / 2, (a.1 + b.1) / 2));

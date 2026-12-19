@@ -958,6 +958,14 @@ impl Hall {
             Trouble::Chip
         })?;
         let exit = critical_section::with(|cs| SECOND.borrow(cs).take()).unwrap_or(exit);
+        // Fin dove sono arrivate le due pile: partono azzerate, e dal fondo si cerca la prima parola scritta. Così ogni app
+        // dice nel registro quanta pila le serve davvero, e chi è vicina al limite si vede prima che cada.
+        let reach = |bottom: usize| {
+            // SAFETY: memoria veloce delle app, mappata per il kernel; i due fili dell'app sono finiti qui sopra.
+            let words = unsafe { core::slice::from_raw_parts(bottom as *const u32, pile / 4) };
+            pile - words.iter().position(|&w| w != 0).unwrap_or(words.len()) * 4
+        };
+        let (main_used, second_used) = (reach(stack), reach(stack_2));
         let end = match exit {
             Exit::Done(0) => End::Well,
             Exit::Killed => End::Closed,
@@ -969,18 +977,29 @@ impl Hall {
                 // Gli indirizzi si contano dall'inizio del programma: così si cercano nel file con `addr2line`.
                 let from = |at: u32| at.wrapping_sub(room.start as u32);
                 warn!("{name}: {} all'indirizzo {:#x}, istruzione {:#x}, chiamata da {:#x}", f.name(), f.value, from(f.pc), from(f.ra));
+                // Sotto una delle due pile c'è memoria vietata: chi la tocca ha finito la pila.
+                let at = f.value as usize;
+                if (stack - GAP..stack).contains(&at) || (stack_2.saturating_sub(GAP)..stack_2).contains(&at) {
+                    warn!("{name}: la pila è finita, ne vuole più di {} KB: va alzata `stack` nella scheda dell'app", pile / 1024);
+                }
                 say(f.name());
                 End::Badly
             }
         };
         info!(
-            "{name}: {end:?}; aperta in {} us, {shown} quadri in {} ms, chiusa in {} us; {} voci della PMP su {}",
+            "{name}: {end:?}; aperta in {} us, {shown} quadri in {} ms, chiusa in {} us; {} voci della PMP su {}; pila usata {} e {} byte su {}",
             ready - begin,
             (over - ready) / 1000,
             rt::now() - over,
             space.used(),
-            user::PMP_ROOM
+            user::PMP_ROOM,
+            main_used,
+            second_used,
+            pile
         );
+        if main_used.max(second_used) > pile / 100 * 85 {
+            warn!("{name}: la pila è quasi piena ({} byte su {}): meglio alzare `stack` nella scheda", main_used.max(second_used), pile);
+        }
         Ok(end)
     }
 

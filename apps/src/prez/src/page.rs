@@ -627,7 +627,7 @@ impl Page {
             return None;
         }
         let p = self.s.to_slide(x, y);
-        let far = |k: &P| libm::hypotf(k[0] - p[0], k[1] - p[1]) * self.s.sheet.scale;
+        let far = |k: &P| rusty_math::hypotf(k[0] - p[0], k[1] - p[1]) * self.s.sheet.scale;
         let knob = self.knobs(node, &f).into_iter().filter(|k| far(&k.1) < 30.0).min_by(|a, b| far(&a.1).total_cmp(&far(&b.1)));
         let scene = self.s.scene.as_ref()?;
         let grab = match knob {
@@ -1237,7 +1237,7 @@ impl Paper for Page {
                 let corner = self.s.corner();
                 let scale = self.s.sheet.scale;
                 let screen = |p: P| ((p[0] * scale) as i32 + corner.0, (p[1] * scale) as i32 + corner.1);
-                let far = |p: P| libm::hypotf((screen(p).0 - x) as f32, (screen(p).1 - y) as f32);
+                let far = |p: P| rusty_math::hypotf((screen(p).0 - x) as f32, (screen(p).1 - y) as f32);
                 let knob = self.handles().into_iter().filter(|h| far(h.0) < 30.0).min_by(|a, b| far(a.0).total_cmp(&far(b.0)));
                 if let (Some((p, last)), Some(e)) = (knob, self.edit) {
                     let k = screen(p);

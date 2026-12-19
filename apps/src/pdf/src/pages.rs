@@ -300,7 +300,7 @@ impl Pages {
             return;
         };
         (self.finger, self.tapped) = (None, None);
-        let apart = libm::hypotf((ax - bx) as f32, (ay - by) as f32).max(40.0);
+        let apart = rusty_math::hypotf((ax - bx) as f32, (ay - by) as f32).max(40.0);
         let middle = ((ax + bx) / 2, (ay + by) / 2);
         let (first, zoom, spot) = *self.pinch.get_or_insert((apart, self.scale / self.full, Spot { page: 0, x: f32::NAN, y: 0.0 }));
         if spot.x.is_nan() {

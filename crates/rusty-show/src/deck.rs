@@ -511,7 +511,7 @@ impl Deck {
         let (scale, high, room) = (f.scale, f.height, spot.rect);
         let Some(props) = raw.get(at..).and_then(Node::first).and_then(|t| t.kid("bodyPr")) else { return };
         let own = props.kid("normAutofit");
-        let wanted = libm::roundf(scale * 1000.0) as i32 * 100;
+        let wanted = rusty_math::roundf(scale * 1000.0) as i32 * 100;
         let said = own.and_then(|a| a.number("fontScale")).unwrap_or(100_000);
         if props.kid("spAutoFit").is_some() && room[0].is_finite() {
             let inset = |name: &str| props.number(name).map_or(3.6, |v| v as f32 / EMU);
@@ -557,11 +557,11 @@ impl Deck {
     pub fn set_frame(&mut self, i: usize, node: usize, f: Frame) {
         let raw = self.slides[i].nodes[node].clone();
         let Some(n) = Node::first(&raw) else { return };
-        let emu = |v: f32| libm::roundf(v * EMU) as i64;
+        let emu = |v: f32| rusty_math::roundf(v * EMU) as i64;
         let place = format!("<a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/>", emu(f.off[0]), emu(f.off[1]), emu(f.size[0]).max(0), emu(f.size[1]).max(0));
         let dress = |x: &str| {
             let x = child(x, &["off", "ext"], &place, &[]);
-            let turn = libm::roundf(f.turn * 60_000.0) as i32;
+            let turn = rusty_math::roundf(f.turn * 60_000.0) as i32;
             let x = attribute(&x, "rot", (turn != 0).then(|| format!("{turn}")).as_deref());
             let x = attribute(&x, "flipH", f.flip[0].then_some("1"));
             attribute(&x, "flipV", f.flip[1].then_some("1"))

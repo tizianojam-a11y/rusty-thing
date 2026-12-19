@@ -1,7 +1,7 @@
 //! Forme in trasparenze: scritte, aloni, contorni. Si preparano fuori dal quadro, e nel quadro si leggono soltanto.
 
 use crate::{clip, color};
-use alloc::{vec, vec::Vec};
+use alloc::{boxed::Box, vec, vec::Vec};
 use rusty_type::{Look, SheetId, Type};
 use rusty_ui::{Painter, theme};
 
@@ -127,8 +127,11 @@ fn box_pass(v: &mut [u16], line: &mut [u16], start: usize, step: usize, n: usize
 }
 
 /// Scrive frasi intere in una [`Mask`], coi caratteri del sistema.
+///
+/// I caratteri (4 KB di tabelle) stanno sul mucchio: chi tiene uno scrittore nel suo ciclo principale non li porta
+/// sulla pila, dove con i conti della PPU del quadro non ci starebbero (Rusty-troopers cadeva all'avvio).
 pub struct Writer {
-    ty: Type,
+    ty: Box<Type>,
 }
 
 impl Default for Writer {
@@ -139,12 +142,12 @@ impl Default for Writer {
 
 impl Writer {
     pub fn new() -> Self {
-        Self { ty: Type::upright() }
+        Self { ty: Box::new(Type::upright()) }
     }
 
     /// Con un carattere tutto suo, lo stesso per il normale e il grassetto: i giochi con la loro faccia.
     pub fn with_face(face: &'static [u8]) -> Self {
-        Self { ty: Type::custom(face, face) }
+        Self { ty: Box::new(Type::custom(face, face)) }
     }
 
     /// Il carattere da cartone animato dei giochi: Bangers (The Bangers Project Authors), con la SIL Open Font License

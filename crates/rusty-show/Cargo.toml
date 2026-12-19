@@ -8,6 +8,7 @@ publish = false
 description = "Rusty-thing: le presentazioni PowerPoint, lette, disegnate, cambiate e riscritte."
 
 [dependencies]
+rusty-math = { path = "../rusty-math" }
 libm = "0.2"
 rusty-pen = { path = "../rusty-pen" }
 rusty-type = { path = "../rusty-type" }

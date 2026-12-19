@@ -16,7 +16,7 @@ use crate::{
 };
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::{future::poll_fn, task::Poll};
-use libm::{sinf, sqrtf};
+use rusty_math::{sinf, sqrtf};
 use rusty_fx::{Mask, Picture as Sprite, Writer, color, dithered};
 use rusty_sdk::{
     aside::{self, Shared},

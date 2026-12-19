@@ -1,7 +1,8 @@
 //! Ciò che le schermate di Foto hanno in comune: misure, forme lisce, icone, tasti di vetro, il fondo e il dito.
 
 use alloc::{vec, vec::Vec};
-use libm::{atan2f, sqrtf};
+use libm::atan2f;
+use rusty_math::sqrtf;
 use rusty_fx::{Picture as Sprite, color, dithered};
 use rusty_sdk::{TouchState, now};
 

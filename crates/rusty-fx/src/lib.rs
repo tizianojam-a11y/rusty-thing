@@ -14,7 +14,8 @@ extern crate std;
 pub mod color;
 mod dirty;
 pub mod exit;
-pub mod math;
+/// I conti in virgola veloci: stanno in `rusty-math`, per tutte le app.
+pub use rusty_math as math;
 mod mask;
 mod spark;
 

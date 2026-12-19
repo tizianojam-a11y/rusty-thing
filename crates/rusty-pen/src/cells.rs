@@ -24,7 +24,7 @@ impl Area {
     pub fn around(x0: f32, y0: f32, x1: f32, y1: f32) -> Self {
         // Le conversioni di Rust si fermano agli estremi: coordinate assurde non traboccano.
         let far = |v: i32| v.clamp(-(1 << 24), 1 << 24);
-        Self::new(far(libm::floorf(x0) as i32), far(libm::floorf(y0) as i32), far(libm::ceilf(x1) as i32), far(libm::ceilf(y1) as i32))
+        Self::new(far(rusty_math::floorf(x0) as i32), far(rusty_math::floorf(y0) as i32), far(rusty_math::ceilf(x1) as i32), far(rusty_math::ceilf(y1) as i32))
     }
 
     pub fn meet(self, o: Self) -> Self {

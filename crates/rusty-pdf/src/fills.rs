@@ -76,7 +76,7 @@ impl Ink {
                 let [a, b, ..] = t.back.parts();
                 let [u, v] = t.back.at([x as f32 + 0.5, y as f32 + 0.5]);
                 let place = |v: f32, size: i32, repeat: bool| {
-                    let v = libm::floorf(v) as i32;
+                    let v = rusty_math::floorf(v) as i32;
                     if repeat { v.rem_euclid(size) } else { v.clamp(0, size - 1) }
                 };
                 to.extend((0..n).map(|k| {
@@ -106,16 +106,16 @@ impl Axis {
         let step = step.abs();
         let seen = (view.1 - view.0).max(0.0) as f32;
         // Un passo è fatto di pixel interi.
-        let scale = libm::roundf(step * scale).max(1.0) / step;
+        let scale = rusty_math::roundf(step * scale).max(1.0) / step;
         let long = (cell.1 - cell.0) as f32;
         if seen >= step {
-            let first = libm::floorf(-long / step) as i32 + 1;
-            Self { start: cell.0, scale, size: libm::roundf(step * scale).max(1.0) as i32, step: step.into(), copies: (first, 0), repeat: true }
+            let first = rusty_math::floorf(-long / step) as i32 + 1;
+            Self { start: cell.0, scale, size: rusty_math::roundf(step * scale).max(1.0) as i32, step: step.into(), copies: (first, 0), repeat: true }
         } else {
             // Se ne vede una sola, o un pezzo: si disegna quello.
-            let start = cell.0 + f64::from(libm::floorf((view.0 - cell.0) as f32 * scale) / scale);
-            let size = libm::ceilf((view.1 - start) as f32 * scale).max(1.0) as i32;
-            let copies = (libm::ceilf((view.0 - cell.1) as f32 / step) as i32, libm::floorf((view.1 - cell.0) as f32 / step) as i32);
+            let start = cell.0 + f64::from(rusty_math::floorf((view.0 - cell.0) as f32 * scale) / scale);
+            let size = rusty_math::ceilf((view.1 - start) as f32 * scale).max(1.0) as i32;
+            let copies = (rusty_math::ceilf((view.0 - cell.1) as f32 / step) as i32, rusty_math::floorf((view.1 - cell.0) as f32 / step) as i32);
             Self { start, scale, size, step: step.into(), copies, repeat: false }
         }
     }

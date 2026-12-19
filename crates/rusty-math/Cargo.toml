@@ -1,0 +1,11 @@
+[package]
+name = "rusty-math"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "I conti in virgola a precisione singola che l'ESP32-P4 fa da sé (fsqrt.s, conversioni), per tutte le app. no_std."
+
+[dependencies]
+libm = "0.2"

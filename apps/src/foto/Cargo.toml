@@ -8,6 +8,7 @@ publish = false
 description = "Foto e Video: la camera del tablet, con galleria e lettore. Foto JPEG e video MJPEG sulla microSD."
 
 [dependencies]
+rusty-math = { path = "../../../crates/rusty-math" }
 rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc", "jpeg"] }
 rusty-fx = { path = "../../../crates/rusty-fx" }
 rusty-time = { path = "../../../crates/rusty-time" }

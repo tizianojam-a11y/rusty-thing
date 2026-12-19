@@ -146,7 +146,7 @@ impl Palette<'_> {
 }
 
 fn wrap(h: f32) -> f32 {
-    h - libm::floorf(h)
+    h - rusty_math::floorf(h)
 }
 
 /// Da com'è scritto a quanta luce fa, e viceversa.

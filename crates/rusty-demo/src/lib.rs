@@ -43,23 +43,13 @@ impl SceneKind {
     }
 }
 
-/// Seno in singola precisione, errore sotto 0,0002. `libm::sinf` calcola in doppia, che il P4
-/// deve emulare: qui il seno serve centinaia di volte a frame.
+/// Seno e coseno di `rusty-math`: in singola precisione, come li fa il P4 (`libm` lavora in doppia, emulata).
 fn sin(x: f32) -> f32 {
-    use core::f32::consts::{FRAC_PI_2, PI, TAU};
-    let turns = x / TAU;
-    let mut a = (turns - (turns + if turns < 0.0 { -0.5 } else { 0.5 }) as i32 as f32) * TAU;
-    if a > FRAC_PI_2 {
-        a = PI - a;
-    } else if a < -FRAC_PI_2 {
-        a = -PI - a;
-    }
-    let a2 = a * a;
-    a * (1.0 - a2 / 6.0 * (1.0 - a2 / 20.0 * (1.0 - a2 / 42.0)))
+    rusty_math::sinf(x)
 }
 
 fn cos(x: f32) -> f32 {
-    sin(x + core::f32::consts::FRAC_PI_2)
+    rusty_math::cosf(x)
 }
 
 /// Un tileset in RGB565, per il percorso veloce della PPU.
@@ -349,7 +339,7 @@ fn build_track() -> Vec<MapEntry> {
     for ty in 0..TRACK {
         for tx in 0..TRACK {
             let (dx, dy) = (tx as f32 + 0.5 - c, ty as f32 + 0.5 - c);
-            let r = libm::sqrtf(dx * dx + dy * dy);
+            let r = rusty_math::sqrtf(dx * dx + dy * dy);
             // Settore angolare: alterna i colori del cordolo e i tratti della mezzeria.
             let sector = ((libm::atan2f(dy, dx) + core::f32::consts::PI) * 24.0 / core::f32::consts::PI) as usize;
             let tile = if (31.0..33.0).contains(&r) || (43.0..45.0).contains(&r) {

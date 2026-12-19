@@ -8,6 +8,7 @@ publish = false
 description = "Rusty-W0rd: scrive documenti."
 
 [dependencies]
+rusty-math = { path = "../../../crates/rusty-math" }
 libm = "0.2"
 rusty-desk = { path = "../../../crates/rusty-desk", features = ["pictures"] }
 rusty-hal = { path = "../../../crates/rusty-hal" }

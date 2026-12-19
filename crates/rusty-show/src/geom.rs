@@ -36,7 +36,7 @@ struct Draw {
 
 /// Un giro, da 0 a 360 gradi.
 fn round(deg: f32) -> f32 {
-    deg - libm::floorf(deg / 360.0) * 360.0
+    deg - rusty_math::floorf(deg / 360.0) * 360.0
 }
 
 const TURN: f32 = core::f32::consts::TAU;
@@ -85,18 +85,18 @@ impl Draw {
             if w == h || w == 0.0 || h == 0.0 {
                 return a;
             }
-            let t = libm::atan2f(w * libm::sinf(a), h * libm::cosf(a));
-            t + libm::roundf((a - t) / TURN) * TURN
+            let t = libm::atan2f(w * rusty_math::sinf(a), h * rusty_math::cosf(a));
+            t + rusty_math::roundf((a - t) / TURN) * TURN
         };
         let by = by.clamp(-360.0, 360.0);
         let (a, b) = if by.abs() >= 360.0 { (real(from), real(from) + by.to_radians()) } else { (real(from), real(from + by)) };
-        let c = [self.at[0] - w * libm::cosf(a), self.at[1] - h * libm::sinf(a)];
-        let n = (libm::ceilf((b - a).abs() / (TURN / 4.0 + 0.001)) as u32).max(1);
+        let c = [self.at[0] - w * rusty_math::cosf(a), self.at[1] - h * rusty_math::sinf(a)];
+        let n = (rusty_math::ceilf((b - a).abs() / (TURN / 4.0 + 0.001)) as u32).max(1);
         let step = (b - a) / n as f32;
         let k = 4.0 / 3.0 * libm::tanf(step / 4.0);
         for i in 0..n {
             let (s, e) = (a + step * i as f32, a + step * (i + 1) as f32);
-            let (sc, ss, ec, es) = (libm::cosf(s), libm::sinf(s), libm::cosf(e), libm::sinf(e));
+            let (sc, ss, ec, es) = (rusty_math::cosf(s), rusty_math::sinf(s), rusty_math::cosf(e), rusty_math::sinf(e));
             let p = |x: f32, y: f32| [c[0] + w * x, c[1] + h * y];
             self.c(p(sc - k * ss, ss + k * sc), p(ec + k * es, es - k * ec), p(ec, es));
         }
@@ -205,8 +205,8 @@ pub fn preset(name: &str, w: f32, h: f32, given: &[(String, f32)]) -> Form {
             let way = libm::atan2f(h, w).to_degrees();
             for side in [way + half, way + 180.0 + half] {
                 let turn = side.to_radians();
-                let t = libm::atan2f(a * libm::sinf(turn), b * libm::cosf(turn));
-                d.m(hc + a * libm::cosf(t), vc + b * libm::sinf(t)).arc(a, b, side, 180.0 - 2.0 * half).z();
+                let t = libm::atan2f(a * rusty_math::sinf(turn), b * rusty_math::cosf(turn));
+                d.m(hc + a * rusty_math::cosf(t), vc + b * rusty_math::sinf(t)).arc(a, b, side, 180.0 - 2.0 * half).z();
             }
             // Le due mezzelune sono buchi: si girano al contrario.
             let all = d.done();
@@ -299,8 +299,8 @@ pub fn preset(name: &str, w: f32, h: f32, given: &[(String, f32)]) -> Form {
         "mathMultiply" => {
             let t = ss * adj(1, 23_520.0, 51_965.0) / 2.0;
             let way = libm::atan2f(h, w);
-            let (s, c) = (libm::sinf(way), libm::cosf(way));
-            let long = libm::sqrtf(w * w + h * h) * 0.255;
+            let (s, c) = (rusty_math::sinf(way), rusty_math::cosf(way));
+            let long = rusty_math::sqrtf(w * w + h * h) * 0.255;
             let p = |x: f32, y: f32| [hc + x * c - y * s, vc + x * s + y * c];
             let q = |x: f32, y: f32| [hc + x * c + y * s, vc - x * s + y * c];
             d.lines(&[p(-long, -t), p(long, -t), p(long, t), p(-long, t)]);
@@ -418,7 +418,7 @@ pub fn preset(name: &str, w: f32, h: f32, given: &[(String, f32)]) -> Form {
                 let (from, to) = (raw(4, 10_800_000.0) / 60_000.0, raw(3, 20_457_681.0) / 60_000.0);
                 let by = round(to - from);
                 let (a, b) = (hc - t, vc - t);
-                let at = |r: f32, s: f32, deg: f32| [hc + r * libm::cosf(deg.to_radians()), vc + s * libm::sinf(deg.to_radians())];
+                let at = |r: f32, s: f32, deg: f32| [hc + r * rusty_math::cosf(deg.to_radians()), vc + s * rusty_math::sinf(deg.to_radians())];
                 let s = at(a + t / 2.0, b + t / 2.0, from);
                 d.m(s[0], s[1]).arc(a + t / 2.0, b + t / 2.0, from, by);
                 let (o, tip, i) = (at(a + t, b + t, from + by), at(a, b, from + by + 18.0), at(a - t, b - t, from + by));
@@ -485,8 +485,8 @@ pub fn preset(name: &str, w: f32, h: f32, given: &[(String, f32)]) -> Form {
             let (from, to) = (raw(1, usual.0) / 60_000.0, raw(2, usual.1) / 60_000.0);
             let by = round(to - from);
             let by = if by == 0.0 { 360.0 } else { by };
-            let t = libm::atan2f(hc * libm::sinf(from.to_radians()), vc * libm::cosf(from.to_radians()));
-            d.m(hc + hc * libm::cosf(t), vc + vc * libm::sinf(t)).arc(hc, vc, from, by);
+            let t = libm::atan2f(hc * rusty_math::sinf(from.to_radians()), vc * rusty_math::cosf(from.to_radians()));
+            d.m(hc + hc * rusty_math::cosf(t), vc + vc * rusty_math::sinf(t)).arc(hc, vc, from, by);
             if name == "arc" {
                 let edge = d.done();
                 let mut inside = edge.clone();
@@ -505,8 +505,8 @@ pub fn preset(name: &str, w: f32, h: f32, given: &[(String, f32)]) -> Form {
             let t = ss * adj(3, 25_000.0, 50_000.0);
             let at = |a: f32, b: f32, deg: f32| {
                 let deg = deg.to_radians();
-                let t = libm::atan2f(a * libm::sinf(deg), b * libm::cosf(deg));
-                [hc + a * libm::cosf(t), vc + b * libm::sinf(t)]
+                let t = libm::atan2f(a * rusty_math::sinf(deg), b * rusty_math::cosf(deg));
+                [hc + a * rusty_math::cosf(t), vc + b * rusty_math::sinf(t)]
             };
             let (a, b) = (at(hc, vc, from), at(hc - t, vc - t, from + by));
             d.m(a[0], a[1]).arc(hc, vc, from, by).l(b[0], b[1]).arc(hc - t, vc - t, from + by, -by).z();
@@ -582,7 +582,7 @@ pub fn preset(name: &str, w: f32, h: f32, given: &[(String, f32)]) -> Form {
             d.oval(hc - rx, vc - ry, hc + rx, vc + ry);
             for i in 0..8 {
                 let way = i as f32 * TURN / 8.0;
-                let at = |r: f32, t: f32| [hc + hc * r * libm::cosf(t), vc + vc * r * libm::sinf(t)];
+                let at = |r: f32, t: f32| [hc + hc * r * rusty_math::cosf(t), vc + vc * r * rusty_math::sinf(t)];
                 let near = 1.0 - 2.0 * a * 0.75;
                 d.lines(&[at(near, way - 0.2), at(1.0, way), at(near, way + 0.2)]);
             }
@@ -593,14 +593,14 @@ pub fn preset(name: &str, w: f32, h: f32, given: &[(String, f32)]) -> Form {
             let n = 11;
             let at = |i: usize| {
                 let t = i as f32 * TURN / n as f32;
-                [hc + hc * 0.84 * libm::cosf(t), vc + vc * 0.78 * libm::sinf(t)]
+                [hc + hc * 0.84 * rusty_math::cosf(t), vc + vc * 0.78 * rusty_math::sinf(t)]
             };
             let s = at(0);
             d.m(s[0], s[1]);
             for i in 0..n {
                 let (a, b) = (at(i), at(i + 1));
                 let t = (i as f32 + 0.5) * TURN / n as f32;
-                let (x, y) = (hc * 0.36 * libm::cosf(t), vc * 0.4 * libm::sinf(t));
+                let (x, y) = (hc * 0.36 * rusty_math::cosf(t), vc * 0.4 * rusty_math::sinf(t));
                 d.c([a[0] + x, a[1] + y], [b[0] + x, b[1] + y], b);
             }
             d.z();
@@ -631,9 +631,9 @@ pub fn preset(name: &str, w: f32, h: f32, given: &[(String, f32)]) -> Form {
             if name == "wedgeEllipseCallout" {
                 let way = libm::atan2f(y * hc, x * vc).to_degrees();
                 let t = (way + 11.0).to_radians();
-                let seen = |t: f32| libm::atan2f(vc * libm::sinf(t), hc * libm::cosf(t)).to_degrees();
+                let seen = |t: f32| libm::atan2f(vc * rusty_math::sinf(t), hc * rusty_math::cosf(t)).to_degrees();
                 let (from, end) = (seen(t), seen((way - 11.0).to_radians()));
-                d.m(hc + hc * libm::cosf(t), vc + vc * libm::sinf(t)).arc(hc, vc, from, round(end - from)).l(tip[0], tip[1]).z();
+                d.m(hc + hc * rusty_math::cosf(t), vc + vc * rusty_math::sinf(t)).arc(hc, vc, from, round(end - from)).l(tip[0], tip[1]).z();
                 text = [w * 0.146, h * 0.146, w * 0.854, h * 0.854];
             } else {
                 let r = if name == "wedgeRectCallout" { 0.0 } else { ss * adj(3, 16_667.0, 50_000.0) };
@@ -770,7 +770,7 @@ fn star(n: usize, hc: f32, vc: f32, rx: f32, ry: f32, deep: f32) -> Vec<P> {
 fn star_from(n: usize, hc: f32, vc: f32, rx: f32, ry: f32, deep: f32, from: f32) -> Vec<P> {
     let at = |k: f32, r: f32| {
         let t = from.to_radians() + k * TURN / n as f32;
-        [hc + rx * r * libm::cosf(t), vc + ry * r * libm::sinf(t)]
+        [hc + rx * r * rusty_math::cosf(t), vc + ry * r * rusty_math::sinf(t)]
     };
     let mut all = Vec::with_capacity(2 * n);
     for i in 0..n {
@@ -862,17 +862,17 @@ pub fn custom(n: &Node, w: f32, h: f32) -> Form {
                 "+/" => if z == 0.0 { 0.0 } else { (x + y) / z },
                 "?:" => if x > 0.0 { y } else { z },
                 "abs" => x.abs(),
-                "sqrt" => libm::sqrtf(x.max(0.0)),
+                "sqrt" => rusty_math::sqrtf(x.max(0.0)),
                 "max" => x.max(y),
                 "min" => x.min(y),
-                "mod" => libm::sqrtf(x * x + y * y + z * z),
+                "mod" => rusty_math::sqrtf(x * x + y * y + z * z),
                 "pin" => if y < x { x } else if y > z { z } else { y },
-                "sin" => x * libm::sinf(angle(y)),
-                "cos" => x * libm::cosf(angle(y)),
+                "sin" => x * rusty_math::sinf(angle(y)),
+                "cos" => x * rusty_math::cosf(angle(y)),
                 "tan" => x * libm::tanf(angle(y)),
                 "at2" => libm::atan2f(y, x).to_degrees() * 60_000.0,
-                "cat2" => x * libm::cosf(libm::atan2f(z, y)),
-                "sat2" => x * libm::sinf(libm::atan2f(z, y)),
+                "cat2" => x * rusty_math::cosf(libm::atan2f(z, y)),
+                "sat2" => x * rusty_math::sinf(libm::atan2f(z, y)),
                 _ => 0.0,
             };
             known.insert(name.into_owned(), v);

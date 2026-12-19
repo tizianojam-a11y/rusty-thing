@@ -921,6 +921,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "rusty-fx",
+ "rusty-math",
  "rusty-sdk",
  "rusty-time",
 ]
@@ -1625,6 +1626,7 @@ dependencies = [
  "libm",
  "rusty-desk",
  "rusty-hal",
+ "rusty-math",
  "rusty-pdf",
  "rusty-sdk",
  "rusty-type",
@@ -1791,6 +1793,7 @@ dependencies = [
  "rusty-desk",
  "rusty-hal",
  "rusty-image",
+ "rusty-math",
  "rusty-pen",
  "rusty-sdk",
  "rusty-show",
@@ -2007,6 +2010,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "rusty-fx",
+ "rusty-math",
  "rusty-sdk",
 ]
 
@@ -2119,6 +2123,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "rusty-fx",
+ "rusty-math",
  "rusty-ppu",
  "rusty-sdk",
 ]
@@ -2141,6 +2146,7 @@ version = "0.0.1"
 dependencies = [
  "libm",
  "rusty-hal",
+ "rusty-math",
  "rusty-ppu",
 ]
 
@@ -2178,6 +2184,7 @@ name = "rusty-fx"
 version = "0.0.1"
 dependencies = [
  "libm",
+ "rusty-math",
  "rusty-type",
  "rusty-ui",
 ]
@@ -2238,6 +2245,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-math"
+version = "0.0.1"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "rusty-mem"
 version = "0.0.1"
 
@@ -2252,6 +2266,7 @@ dependencies = [
  "libm",
  "rustc-hash",
  "rusty-image",
+ "rusty-math",
  "rusty-pen",
  "spin",
 ]
@@ -2262,6 +2277,7 @@ version = "0.0.1"
 dependencies = [
  "kurbo",
  "libm",
+ "rusty-math",
 ]
 
 [[package]]
@@ -2294,6 +2310,7 @@ version = "0.0.1"
 dependencies = [
  "libm",
  "rusty-image",
+ "rusty-math",
  "rusty-pen",
  "rusty-type",
  "rusty-zip",
@@ -2726,6 +2743,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "rusty-fx",
+ "rusty-math",
  "rusty-ppu",
  "rusty-sdk",
  "rusty-ui",
@@ -3086,6 +3104,7 @@ dependencies = [
  "libm",
  "rusty-desk",
  "rusty-hal",
+ "rusty-math",
  "rusty-sdk",
  "rusty-type",
  "rusty-ui",

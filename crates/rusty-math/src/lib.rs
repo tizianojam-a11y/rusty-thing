@@ -1,6 +1,11 @@
-//! I conti in virgola che il chip fa da sé. `libm` li fa tutti in software, anche dove il processore ha l'istruzione: sul
-//! RISC-V dell'ESP32-P4 la radice quadrata è `fsqrt.s`, e la parte intera si trova con le conversioni. Dove il chip non
-//! c'è (il PC delle prove) si torna a `libm`, con gli stessi risultati: `fsqrt.s` è corretta all'ultima cifra come quella.
+//! I conti in virgola che il chip fa da sé, per tutte le app e le librerie. `libm` li fa tutti in software, anche dove
+//! il processore ha l'istruzione: sul RISC-V dell'ESP32-P4 la radice quadrata è `fsqrt.s`, e la parte intera si trova
+//! con le conversioni. Dove il chip non c'è (il PC delle prove) si torna a `libm`, con gli stessi risultati: `fsqrt.s` è
+//! corretta all'ultima cifra come quella.
+//!
+//! Solo precisione singola: il P4 ha la F e non la D, e i conti in doppia (il foglio di calcolo) restano a `libm`.
+
+#![no_std]
 
 // Il Rust stabile non dice se c'è l'unità in virgola (`target_feature = "f"` non si vede): si riconosce da `zicsr`, che
 // la F porta con sé e che fra i nostri bersagli RISC-V ha solo `riscv32imafc`. Su un chip senza, l'istruzione qui sotto
@@ -38,6 +43,10 @@ pub fn floorf(x: f32) -> f32 {
 /// moltiplicazioni e nessun salto. `libm` riduce l'angolo in doppia precisione, che questo chip fa in software.
 #[inline]
 pub fn sinf(x: f32) -> f32 {
+    // Lontano dallo zero (e per infiniti e NaN) la riduzione in quattro pezzi non basta più: lì pensa `libm`.
+    if !(x.abs() < FAR) {
+        return libm::sinf(x);
+    }
     let k = rint(x * core::f32::consts::FRAC_1_PI);
     let p = sin_near(reduce(x, k));
     // sin(kπ + r) = (-1)^k sin r
@@ -47,6 +56,9 @@ pub fn sinf(x: f32) -> f32 {
 /// Il coseno: con x = (m + ½)π + r, cos x = (-1)^(m+1) sin r.
 #[inline]
 pub fn cosf(x: f32) -> f32 {
+    if !(x.abs() < FAR) {
+        return libm::cosf(x);
+    }
     let m = rint(x * core::f32::consts::FRAC_1_PI - 0.5);
     let p = sin_near(reduce(x, m + 0.5));
     if (m as i32) & 1 == 0 { -p } else { p }
@@ -80,6 +92,52 @@ fn rint(x: f32) -> f32 {
     (x + MAGIC) - MAGIC
 }
 
+/// Fin dove [`sinf`] e [`cosf`] fanno da sé, in radianti.
+const FAR: f32 = 4096.0;
+
+/// Seno e coseno insieme.
+#[inline]
+pub fn sincosf(x: f32) -> (f32, f32) {
+    (sinf(x), cosf(x))
+}
+
+/// L'intero più piccolo che non è sotto `x`.
+#[inline(always)]
+pub fn ceilf(x: f32) -> f32 {
+    -floorf(-x)
+}
+
+/// La parte intera, verso lo zero.
+#[inline(always)]
+pub fn truncf(x: f32) -> f32 {
+    if !(x.abs() < 8_388_608.0) {
+        return x;
+    }
+    let t = x as i32 as f32;
+    // Lo zero tiene il segno di `x`, come in `libm`.
+    if t == 0.0 { 0.0f32.copysign(x) } else { t }
+}
+
+/// L'intero più vicino; a metà, quello più lontano dallo zero.
+#[inline(always)]
+pub fn roundf(x: f32) -> f32 {
+    let t = truncf(x);
+    // Sotto 2^23 la differenza è esatta.
+    if (x - t).abs() >= 0.5 { t + 1.0f32.copysign(x) } else { t }
+}
+
+/// Il valore assoluto.
+#[inline(always)]
+pub fn fabsf(x: f32) -> f32 {
+    x.abs()
+}
+
+/// La lunghezza di (x, y). Senza la cura di `libm` per i numeri oltre 10^19, che nei disegni non ci sono.
+#[inline(always)]
+pub fn hypotf(x: f32, y: f32) -> f32 {
+    sqrtf(x * x + y * y)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,5 +165,30 @@ mod tests {
             worst = worst.max((sinf(x) - libm::sinf(x)).abs()).max((cosf(x) - libm::cosf(x)).abs());
         }
         assert!(worst < 2e-6, "{worst}");
+    }
+
+    #[test]
+    fn interi_come_libm() {
+        for i in -40_000..40_000 {
+            let x = i as f32 * 0.25 + 0.001 * (i % 5) as f32;
+            assert_eq!(ceilf(x).to_bits(), libm::ceilf(x).to_bits(), "{x}");
+            assert_eq!(truncf(x).to_bits(), libm::truncf(x).to_bits(), "{x}");
+            assert_eq!(roundf(x).to_bits(), libm::roundf(x).to_bits(), "{x}");
+        }
+        for x in [0.0, -0.0, 0.5, -0.5, 0.49999997, -0.49999997, 2.5, -2.5, 8_388_607.5, -8_388_607.5, 1e30, -1e30, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(ceilf(x).to_bits(), libm::ceilf(x).to_bits(), "{x}");
+            assert_eq!(truncf(x).to_bits(), libm::truncf(x).to_bits(), "{x}");
+            assert_eq!(roundf(x).to_bits(), libm::roundf(x).to_bits(), "{x}");
+        }
+        assert!(roundf(f32::NAN).is_nan() && ceilf(f32::NAN).is_nan());
+    }
+
+    #[test]
+    fn lontano_dallo_zero_pensa_libm() {
+        for x in [1e5f32, -3e7, 1e30, f32::INFINITY] {
+            assert_eq!(sinf(x).to_bits(), libm::sinf(x).to_bits());
+            assert_eq!(cosf(x).to_bits(), libm::cosf(x).to_bits());
+        }
+        assert!(sinf(f32::NAN).is_nan());
     }
 }

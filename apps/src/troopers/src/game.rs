@@ -702,7 +702,7 @@ mod tests {
                     .next();
                 let wish = match mark.filter(|_| skill) {
                     Some((x, y, vx, vy)) => {
-                        let time = libm::hypotf(x - PIVOT.0, y - PIVOT.1) / BULLET;
+                        let time = rusty_math::hypotf(x - PIVOT.0, y - PIVOT.1) / BULLET;
                         Wish { aim: Some((x + vx * time, y + vy * time)), turn: 0.0, fire: true }
                     }
                     None => IDLE,

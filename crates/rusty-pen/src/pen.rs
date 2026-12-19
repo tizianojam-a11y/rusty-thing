@@ -35,7 +35,7 @@ pub enum Join {
 }
 
 fn root(v: f32) -> f32 {
-    libm::sqrtf(v)
+    rusty_math::sqrtf(v)
 }
 
 fn add(a: P, b: P) -> P {

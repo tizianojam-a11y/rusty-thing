@@ -41,7 +41,7 @@ fn one(mode: BlendMode, b: f32, s: f32) -> f32 {
         BlendMode::ColorBurn => if b >= 1.0 { 1.0 } else if s <= 0.0 { 0.0 } else { 1.0 - ((1.0 - b) / s).min(1.0) },
         BlendMode::SoftLight if s <= 0.5 => b - (1.0 - 2.0 * s) * b * (1.0 - b),
         BlendMode::SoftLight => {
-            let d = if b <= 0.25 { ((16.0 * b - 12.0) * b + 4.0) * b } else { libm::sqrtf(b) };
+            let d = if b <= 0.25 { ((16.0 * b - 12.0) * b + 4.0) * b } else { rusty_math::sqrtf(b) };
             b + (2.0 * s - 1.0) * (d - b)
         }
         BlendMode::Difference => (b - s).abs(),

@@ -8,6 +8,7 @@ publish = false
 description = "Rustis: blocchi che cadono e righe che si sciolgono, con regole del genere e disegni, nome e colori nostri."
 
 [dependencies]
+rusty-math = { path = "../../../crates/rusty-math" }
 rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc"] }
 rusty-fx = { path = "../../../crates/rusty-fx" }
 libm = "0.2"

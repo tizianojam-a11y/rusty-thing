@@ -268,7 +268,7 @@ fn split(cells: &mut [Cell], i: usize, from: f32, left: f32, width: f32) -> (usi
             BREAK => return (k + 1, false),
             '\t' => {
                 // Anche il rientro è un posto dove fermarsi.
-                let stop = (libm::floorf(x / TAB + 0.001) + 1.0) * TAB;
+                let stop = (rusty_math::floorf(x / TAB + 0.001) + 1.0) * TAB;
                 cells[k].wide = if x < left - 0.01 { stop.min(left) } else { stop } - x;
                 x += cells[k].wide;
                 good = Some(k + 1);

@@ -8,6 +8,7 @@ publish = false
 description = "Effetti per i giochi: fusioni RGB565, scritte come maschere con bagliore, scintille, fasce da ridisegnare."
 
 [dependencies]
+rusty-math = { path = "../rusty-math" }
 rusty-type = { path = "../rusty-type" }
 rusty-ui = { path = "../rusty-ui" }
 libm = "0.2"

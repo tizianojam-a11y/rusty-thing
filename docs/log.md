@@ -17,6 +17,20 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: Rusty-troopers non cade più all'avvio; pila misurata e conti veloci per tutte le app
+- Rusty-troopers si chiudeva prima del primo quadro: "scrittura vietata" sotto la pila. Dati grezzi: il ciclo principale
+  teneva 12,5 KB di pila (prima delle scritte Bangers 9,9) e il disegno della PPU 13,4: più dei 24 KB della scheda.
+  Lo scrittore di caratteri (`rusty_fx::Writer`, 4,2 KB di tabelle) passava per la pila di chi lo crea: ora le tabelle
+  stanno sul mucchio, e il ciclo di Troopers scende a 7,5 KB (20,9 su 24 col disegno). Scendono anche il gatto e Rustis,
+  e ogni app che scrive.
+- Per tutte le app: alla chiusura il sistema scrive nel registro quanta pila hanno usato i due fili (la pila parte azzerata,
+  si cerca la prima parola scritta dal fondo), avvisa sopra l'85%, e se un'app cade sotto la pila dice che è finita la
+  pila e quanta ne aveva.
+- `rusty-math`: radice (`fsqrt.s` del chip), seno, coseno, floor, ceil, round, trunc, hypot in precisione singola, per
+  tutte le librerie e le app (foto, pdf, prez, word, show, pen, demo, i tre giochi); prima erano `libm`, in software e il
+  seno in doppia emulata. Uguali a `libm` all'ultimo bit dove sono interi, seno e coseno entro 2·10⁻⁶ (oltre 4096 rad
+  pensa `libm`). I conti in doppia del foglio di calcolo restano a `libm`: il P4 ha solo la precisione singola.
+
 ## 2026-12-19: il corvo dei tetti
 - Sui tetti il cane diventa un corvo (`toon::Critter`): cammina impettito verso il gatto gracchiando, schiacciato apre le
   ali, poi vola via sbattendole e si spiaccica contro il comignolo, e resta seduto con gli occhi a spirale. Stesse mosse

@@ -69,7 +69,7 @@ fn written(v: f32, format: &str) -> String {
         None if first.is_empty() || first.eq_ignore_ascii_case("general") => {
             // Quanti servono, e non di più.
             let a = v.abs();
-            (0..4).find(|d| { let k = a * libm::powf(10.0, *d as f32); (k - libm::roundf(k)).abs() < 0.01 * k.max(0.001) / 10.0 }).unwrap_or(2)
+            (0..4).find(|d| { let k = a * libm::powf(10.0, *d as f32); (k - rusty_math::roundf(k)).abs() < 0.01 * k.max(0.001) / 10.0 }).unwrap_or(2)
         }
         None => 0,
     };
@@ -98,7 +98,7 @@ fn written(v: f32, format: &str) -> String {
 /// Un passo tondo perché ci siano da tre a otto tacche.
 fn step(span: f32) -> f32 {
     let raw = (span / 6.0).max(1e-20);
-    let ten = libm::powf(10.0, libm::floorf(libm::log10f(raw)));
+    let ten = libm::powf(10.0, rusty_math::floorf(libm::log10f(raw)));
     let k = raw / ten;
     ten * if k <= 1.0 { 1.0 } else if k <= 2.0 { 2.0 } else if k <= 5.0 { 5.0 } else { 10.0 }
 }
@@ -409,7 +409,7 @@ impl Drawing<'_, '_> {
         let c = [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
         let radius = (r[2] - r[0]).min(r[3] - r[1]) / 2.0 * 0.95;
         let mut a = group.kid("firstSliceAng").and_then(|k| k.val()).unwrap_or(0) as f32 / 360.0;
-        let at = |a: f32, k: f32| [c[0] + libm::sinf(a * TAU) * radius * k, c[1] - libm::cosf(a * TAU) * radius * k];
+        let at = |a: f32, k: f32| [c[0] + rusty_math::sinf(a * TAU) * radius * k, c[1] - rusty_math::cosf(a * TAU) * radius * k];
         let mut names = Vec::new();
         for (i, v) in s.values.iter().enumerate() {
             let part = v.unwrap_or(0.0).abs() / total;
@@ -477,9 +477,9 @@ impl Drawing<'_, '_> {
         let said = |a: Option<&Node>, name: &str| a.and_then(|a| a.deep(&["scaling", name])).and_then(|n| n.tag.get("val")?.parse::<f32>().ok());
         let tick = value_axis.and_then(|a| a.kid("majorUnit")).and_then(|n| n.tag.get("val")?.parse::<f32>().ok()).filter(|t| *t > 0.0);
         let tick = tick.filter(|t| (high - low) / t < 100.0).unwrap_or_else(|| step(high - low));
-        let top = libm::ceilf(high / tick) * tick;
+        let top = rusty_math::ceilf(high / tick) * tick;
         let high = said(value_axis, "max").unwrap_or(if whole { 1.0 } else if top - high < tick * 0.05 { top + tick } else { top });
-        let low = said(value_axis, "min").unwrap_or(libm::floorf(low / tick) * tick).min(high - 1e-6);
+        let low = said(value_axis, "min").unwrap_or(rusty_math::floorf(low / tick) * tick).min(high - 1e-6);
 
         let shown = |a: Option<&Node>| a.is_some_and(|a| !a.kid("delete").is_some_and(|d| d.val() == Some(1)) && !a.kid("tickLblPos").is_some_and(|t| t.is("val", "none")));
         let format = value_axis.and_then(|a| a.kid("numFmt")).and_then(|f| f.tag.get("formatCode")).filter(|f| f != "General").map(|f| f.into_owned());
@@ -595,7 +595,7 @@ impl Drawing<'_, '_> {
                             let xs: Vec<f32> = all.iter().flat_map(|g| &g.2).flat_map(|s| s.along.iter().flatten().copied()).collect();
                             let (a, b) = (xs.iter().copied().fold(0.0, f32::min), xs.iter().copied().fold(f32::MIN, f32::max));
                             let t = step(b - a);
-                            let b = libm::ceilf(b / t) * t;
+                            let b = rusty_math::ceilf(b / t) * t;
                             let x = s.along.get(i).copied().flatten().unwrap_or(i as f32 + 1.0);
                             let p = [r[0] + (x - a) / (b - a).max(1e-6) * (r[2] - r[0]), up(to)];
                             way.push(Some(p));
@@ -662,7 +662,7 @@ impl Drawing<'_, '_> {
         }
         let half = marker.and_then(|m| m.kid("size")).and_then(|k| k.val()).unwrap_or(5) as f32 / 2.0;
         for [x, y] in way.iter().flatten().copied() {
-            let shape: Vec<P> = (0..12).map(|i| i as f32 * TAU / 12.0).map(|a| [x + half * libm::cosf(a), y + half * libm::sinf(a)]).collect();
+            let shape: Vec<P> = (0..12).map(|i| i as f32 * TAU / 12.0).map(|a| [x + half * rusty_math::cosf(a), y + half * rusty_math::sinf(a)]).collect();
             self.area(polygon(&shape), Ink::Flat(color));
         }
     }

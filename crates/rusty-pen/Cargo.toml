@@ -8,6 +8,7 @@ publish = false
 description = "Rusty-thing: da contorni e linee a pixel RGB565. La usano il lettore PDF e le presentazioni."
 
 [dependencies]
+rusty-math = { path = "../rusty-math" }
 libm = "0.2"
 
 [dev-dependencies]

@@ -8,6 +8,7 @@ publish = false
 description = "Rusty-thing: le pagine dei PDF disegnate in RGB565, a pezzi. Chi legge il formato è hayro, in `vendor/`."
 
 [dependencies]
+rusty-math = { path = "../rusty-math" }
 hayro-ccitt = { version = "0.6", default-features = false }
 hayro-interpret = { path = "../../vendor/hayro-interpret", default-features = false, features = ["embed-fonts"] }
 hashbrown = { version = "0.16", default-features = false }

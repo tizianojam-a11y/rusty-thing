@@ -354,9 +354,9 @@ impl<'p> Sheet<'p> {
         if wide < 2.5 && pen.dash.is_empty() && !text && !self.in_pattern
             && let Some([x0, y0, x1, y1]) = straight(path, t)
         {
-            let w = libm::roundf(wide).max(1.0);
+            let w = rusty_math::roundf(wide).max(1.0);
             let long = if props.line_cap == kurbo::Cap::Butt { 0.0 } else { wide * 0.5 };
-            let near = |v: f32| libm::roundf(v.clamp(-1e6, 1e6)) as i32;
+            let near = |v: f32| rusty_math::roundf(v.clamp(-1e6, 1e6)) as i32;
             let start = |v: f32| near(v - w * 0.5);
             let line = if y0 == y1 {
                 Area::new(near(x0 - long), start(y0), near(x1 + long), start(y0) + w as i32)
@@ -432,9 +432,9 @@ impl<'p> Sheet<'p> {
             return self.fill_path(glyph.outline().elements(), t, false, paint, brush);
         };
         // Un quarto di pixel in orizzontale, e le righe di testo su pixel interi.
-        let quarters = libm::roundf(x * 4.0) as i32;
+        let quarters = rusty_math::roundf(x * 4.0) as i32;
         let stamp = self.stamp(glyph, [a, b, c, d], quarters.rem_euclid(4) as u8);
-        let (x, y) = (quarters.div_euclid(4), libm::roundf(y) as i32);
+        let (x, y) = (quarters.div_euclid(4), rusty_math::roundf(y) as i32);
         let s = stamp.area;
         let area = Area::new(s.x0 + x, s.y0 + y, s.x1 + x, s.y1 + y);
         let seen = area.meet(clip);
@@ -556,9 +556,9 @@ fn upright(r: &Rect, t: Move) -> Option<Area> {
         let (a, b) = (a.min(b).clamp(-1e6, 1e6), a.max(b).clamp(-1e6, 1e6));
         // Le righe delle tabelle spesso sono rettangoli: devono venire tutte dello stesso spessore.
         match b - a {
-            n if n < 1.0 => (libm::floorf((a + b) * 0.5) as i32, libm::floorf((a + b) * 0.5) as i32 + 1),
-            n if n < 5.0 => (libm::roundf(a) as i32, libm::roundf(a) as i32 + libm::roundf(n) as i32),
-            _ => (libm::roundf(a) as i32, libm::roundf(b) as i32),
+            n if n < 1.0 => (rusty_math::floorf((a + b) * 0.5) as i32, rusty_math::floorf((a + b) * 0.5) as i32 + 1),
+            n if n < 5.0 => (rusty_math::roundf(a) as i32, rusty_math::roundf(a) as i32 + rusty_math::roundf(n) as i32),
+            _ => (rusty_math::roundf(a) as i32, rusty_math::roundf(b) as i32),
         }
     };
     let ((x0, x1), (y0, y1)) = (snap(p[0], q[0]), snap(p[1], q[1]));

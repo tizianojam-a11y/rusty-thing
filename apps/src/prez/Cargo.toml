@@ -8,6 +8,7 @@ publish = false
 description = "Rusty-Pr3z: le presentazioni."
 
 [dependencies]
+rusty-math = { path = "../../../crates/rusty-math" }
 libm = "0.2"
 rusty-desk = { path = "../../../crates/rusty-desk" }
 rusty-hal = { path = "../../../crates/rusty-hal" }

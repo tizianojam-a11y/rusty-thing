@@ -19,7 +19,7 @@ pub enum Grab {
 const LEAST: f32 = 8.0;
 
 fn rotate([x, y]: P, degrees: f32) -> P {
-    let (s, c) = libm::sincosf(degrees.to_radians());
+    let (s, c) = rusty_math::sincosf(degrees.to_radians());
     [x * c - y * s, x * s + y * c]
 }
 
@@ -122,9 +122,9 @@ pub fn pull(grab: Grab, f: &Frame, from: P, to: P, keep: bool, page: P, near: f3
             let c = middle(f);
             let angle = |p: P| libm::atan2f(p[1] - c[1], p[0] - c[0]).to_degrees();
             let turn = f.turn + angle(to) - angle(from);
-            let turn = turn - libm::floorf(turn / 360.0) * 360.0;
-            let round = libm::roundf(turn / 15.0) * 15.0;
-            new.turn = if (turn - round).abs() < 4.0 { round } else { libm::roundf(turn) } % 360.0;
+            let turn = turn - rusty_math::floorf(turn / 360.0) * 360.0;
+            let round = rusty_math::roundf(turn / 15.0) * 15.0;
+            new.turn = if (turn - round).abs() < 4.0 { round } else { rusty_math::roundf(turn) } % 360.0;
         }
     }
     new

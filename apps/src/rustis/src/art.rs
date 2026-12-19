@@ -146,9 +146,9 @@ fn backdrop(words: &Labels, writer: &mut Writer) -> Vec<u16> {
                 // Colonne ogni 64 punti vicino, righe ogni quarto di profondità; lo spessore è sempre di un punto.
                 let focal = 64.0;
                 let wx = (fx - W as f32 / 2.0) * z / focal;
-                let line_x = 1.0 - ((wx - libm::roundf(wx)).abs() * focal / z).min(1.0);
+                let line_x = 1.0 - ((wx - rusty_math::roundf(wx)).abs() * focal / z).min(1.0);
                 let wz = z * 4.0;
-                let line_z = 1.0 - ((wz - libm::roundf(wz)).abs() / (4.0 * z * z / rows)).min(1.0);
+                let line_z = 1.0 - ((wz - rusty_math::roundf(wz)).abs() / (4.0 * z * z / rows)).min(1.0);
                 let k = (line_x + line_z).min(1.0) * depth * depth * 0.9;
                 (r, g, b) = (r + 255.0 * k * 0.55, g + 110.0 * k * 0.55, b + 60.0 * k * 0.55);
             }

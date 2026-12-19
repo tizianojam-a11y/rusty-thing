@@ -70,10 +70,10 @@ const MOST: usize = 1_500_000;
 impl Album {
     /// L'immagine `key`, di `full` punti, da vedere grande `seen` pixel. `None`: non si legge, o non ci sta.
     fn get(&mut self, key: u128, full: (u32, u32), seen: (f32, f32), make: impl FnOnce(usize, usize) -> Option<Bitmap>) -> Option<Rc<Bitmap>> {
-        let fit = |seen: f32, full: u32| (libm::ceilf(seen) as usize).clamp(1, full.max(1) as usize);
+        let fit = |seen: f32, full: u32| (rusty_math::ceilf(seen) as usize).clamp(1, full.max(1) as usize);
         let (mut w, mut h) = (fit(seen.0, full.0), fit(seen.1, full.1));
         if w * h > MOST {
-            let k = libm::sqrtf(MOST as f32 / (w as f32 * h as f32));
+            let k = rusty_math::sqrtf(MOST as f32 / (w as f32 * h as f32));
             (w, h) = (((w as f32 * k) as usize).max(1), ((h as f32 * k) as usize).max(1));
         }
         let key = (key, w, h);

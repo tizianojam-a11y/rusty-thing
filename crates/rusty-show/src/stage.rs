@@ -114,7 +114,7 @@ fn turned(deg: f32) -> Move {
     if deg == 0.0 {
         return Move::STILL;
     }
-    let (s, c) = (libm::sinf(deg.to_radians()), libm::cosf(deg.to_radians()));
+    let (s, c) = (rusty_math::sinf(deg.to_radians()), rusty_math::cosf(deg.to_radians()));
     Move::from_parts([c, s, -s, c, 0.0, 0.0])
 }
 
@@ -362,7 +362,7 @@ impl<'a> Stage<'a> {
         let x = if side.ends_with('l') { 0.0 } else if side.ends_with('r') && side != "ctr" { w } else { w / 2.0 };
         let y = if side.starts_with('t') { 0.0 } else if side.starts_with('b') { h } else { h / 2.0 };
         let to = Move::from_parts([sx, 0.0, 0.0, sy, x - x * sx, y - y * sy]).then(to);
-        let to = to.then(shift(far * libm::cosf(way.to_radians()), far * libm::sinf(way.to_radians())));
+        let to = to.then(shift(far * rusty_math::cosf(way.to_radians()), far * rusty_math::sinf(way.to_radians())));
         let Some(o) = form.outlines.iter().find(|o| o.fill.is_some()) else { return };
         // Tante copie leggere, da più piccola a più grande: insieme sono piene in mezzo e svaniscono ai bordi.
         let n = if blur < 1.0 { 1 } else { ((blur * 0.8) as usize).clamp(3, 9) };
@@ -785,7 +785,7 @@ fn arrow(els: &mut [El], width: f32, end: End, head: bool) -> Option<Vec<El>> {
         (last(els.last()?)?, near)
     };
     let way = [tip[0] - near[0], tip[1] - near[1]];
-    let far = libm::sqrtf(way[0] * way[0] + way[1] * way[1]);
+    let far = rusty_math::sqrtf(way[0] * way[0] + way[1] * way[1]);
     if far < 0.01 {
         return None;
     }
@@ -796,7 +796,7 @@ fn arrow(els: &mut [El], width: f32, end: End, head: bool) -> Option<Vec<El>> {
         Tip::Triangle => vec![tip, at(long, half), at(long, -half)],
         Tip::Stealth | Tip::Arrow => vec![tip, at(long, half), at(long * 0.65, 0.0), at(long, -half)],
         Tip::Diamond => vec![at(-long / 2.0, 0.0), at(0.0, half), at(long / 2.0, 0.0), at(0.0, -half)],
-        Tip::Oval => (0..16).map(|i| i as f32 * core::f32::consts::TAU / 16.0).map(|a| at(long / 2.0 * libm::cosf(a), half * libm::sinf(a))).collect(),
+        Tip::Oval => (0..16).map(|i| i as f32 * core::f32::consts::TAU / 16.0).map(|a| at(long / 2.0 * rusty_math::cosf(a), half * rusty_math::sinf(a))).collect(),
     };
     if matches!(end.kind, Tip::Triangle | Tip::Stealth | Tip::Arrow) {
         let p = at((long * 0.6).min(far), 0.0);
@@ -859,9 +859,9 @@ fn ramp(n: &Node, pal: &Palette, [w, h]: [f32; 2]) -> Option<Ink> {
             let mut a = (lin.and_then(|l| l.number("ang")).unwrap_or(0) as f32 / 60_000.0).to_radians();
             if lin.and_then(|l| l.flag("scaled")).unwrap_or(false) {
                 // L'angolo si stira con la forma.
-                a = libm::atan2f(libm::sinf(a) * h, libm::cosf(a) * w);
+                a = libm::atan2f(rusty_math::sinf(a) * h, rusty_math::cosf(a) * w);
             }
-            let (s, c) = (libm::sinf(a), libm::cosf(a));
+            let (s, c) = (rusty_math::sinf(a), rusty_math::cosf(a));
             let long = (w * c).abs() + (h * s).abs();
             Way::Line([c / long, s / long, 0.5 - (w * c + h * s) / (2.0 * long)])
         }

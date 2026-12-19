@@ -552,7 +552,7 @@ impl Viewer {
             for y in (ky - 14).max(band.0)..(ky + 14).min(band.1) {
                 for x in kx - 14..kx + 14 {
                     let (fx, fy) = (x as f32 + 0.5 - kx as f32, y as f32 + 0.5 - ky as f32);
-                    let d = libm::sqrtf(fx * fx + fy * fy) - r;
+                    let d = rusty_math::sqrtf(fx * fx + fy * fy) - r;
                     if (0..W as i32).contains(&x) {
                         ui::ink(rows, (y - band.0) as usize * W + x as usize, d, ui::WHITE, 1.0);
                     }

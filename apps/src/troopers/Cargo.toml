@@ -8,6 +8,7 @@ publish = false
 description = "Rusty-troopers: un cannone contro elicotteri e paracadutisti, con regole, disegni e nome nostri."
 
 [dependencies]
+rusty-math = { path = "../../../crates/rusty-math" }
 rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc"] }
 rusty-ppu = { path = "../../../crates/rusty-ppu" }
 rusty-ui = { path = "../../../crates/rusty-ui" }

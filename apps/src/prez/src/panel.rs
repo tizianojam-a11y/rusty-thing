@@ -176,7 +176,7 @@ impl Panel {
         }
         d.dirty.mark(AREA);
         if let Some(l) = now.letters {
-            let tenths = libm::roundf(l.size * 10.0) as i32;
+            let tenths = rusty_math::roundf(l.size * 10.0) as i32;
             let part = if tenths % 10 == 0 { String::new() } else { format!("{}{}", if d.lang == Lang::It { ',' } else { '.' }, tenths % 10) };
             self.size = line(&mut d.t, &format!("{}{part}", tenths / 10), Look::new(24), Ink::TEXT, W);
         }

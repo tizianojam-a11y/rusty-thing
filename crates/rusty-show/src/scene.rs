@@ -248,7 +248,7 @@ impl Scene {
         for (ink, to) in [(self.back.as_ref().unwrap_or(&self.under.back), still)].into_iter().chain(inks) {
             let Ink::Photo(p) = ink else { continue };
             let (w, h) = p.to.then(to).sides();
-            let px = |v: f32| libm::ceilf(v * scale).clamp(1.0, 4000.0) as u32;
+            let px = |v: f32| rusty_math::ceilf(v * scale).clamp(1.0, 4000.0) as u32;
             let (w, h) = (px(w), px(h));
             match all.iter_mut().find(|a| a.0 == p.photo) {
                 Some(a) => (a.1, a.2) = (a.1.max(w), a.2.max(h)),
@@ -464,7 +464,7 @@ impl Way {
             Self::Line([a, b, c]) => a * x + b * y + c,
             Self::Center([cx, cy], [w, h], round) => {
                 let (u, v) = ((x - cx) / w, (y - cy) / h);
-                if round { libm::sqrtf(u * u + v * v) } else { u.abs().max(v.abs()) }
+                if round { rusty_math::sqrtf(u * u + v * v) } else { u.abs().max(v.abs()) }
             }
         }
     }

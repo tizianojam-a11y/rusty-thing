@@ -144,7 +144,7 @@ impl BoomArt {
                 let (u, v) = ((x - w as f32 / 2.0) / (w as f32 / 2.0), (y - h as f32 / 2.0) / (h as f32 / 2.0));
                 let a = libm::atan2f(v, u);
                 // Dodici punte, non tutte uguali, come disegnate a mano.
-                let spike = libm::fabsf(rusty_fx::math::sinf(a * 6.0)).powf_lite(0.7);
+                let spike = rusty_math::fabsf(rusty_fx::math::sinf(a * 6.0)).powf_lite(0.7);
                 let r = 0.7 + 0.3 * (1.0 - spike) + 0.05 * rusty_fx::math::sinf(a * 17.0);
                 let d = (r - rusty_fx::math::sqrtf(u * u + v * v)) * (w.min(h) as f32 / 2.0) + grow;
                 d.clamp(0.0, 1.0)
