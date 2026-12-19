@@ -4,5 +4,7 @@ version = 0.1.0
 main = bin/rustis
 # Le scritte si disegnano coi caratteri veri: un po' di pila per il loro rasterizzatore.
 stack = 24
+# Il secondo filo scende fino a 1,2 KB (tools/stacks.py, 2026-12-19).
+stack.helper = 4
 # Memoria in KB: picco misurato 1,8 MB (sim/tests/rustis_memoria.rs): lo sfondo intero è 1,2 MB. Il doppio, perché la memoria si divide in pezzi.
 memory = 4096

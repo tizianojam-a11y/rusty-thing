@@ -87,7 +87,7 @@ pub fn send(frame: &[u8], micros: u64) {
             critical_section::with(|cs| OFFER.borrow(cs).set(None));
             return;
         }
-        rt::sleep(200);
+        rt::sleep(1_000);
     }
 }
 

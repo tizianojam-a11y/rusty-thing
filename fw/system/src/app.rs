@@ -809,10 +809,10 @@ impl Hall {
             return Err(Trouble::Module);
         }
         let size = elf.size() as usize;
-        let pile = quota.stack as usize * 1024;
+        let (pile, pile_2) = (quota.stack as usize * 1024, quota.helper as usize * 1024);
         // Almeno un po' di memoria veloce deve restare: `Start` la promette.
-        if 2 * pile + GAP + GRAIN > self.fast.len as usize {
-            log::error!("{name}: vuole {} KB di pila", quota.stack);
+        if pile + pile_2 + GAP + GRAIN > self.fast.len as usize {
+            log::error!("{name}: vuole {} e {} KB di pila, la RAM interna libera è {} KB", quota.stack, quota.helper, self.fast.len / 1024);
             return Err(Trouble::Memory);
         }
         // Chi chiede quasi tutta la memoria si accontenta di quella che c'è, se non manca più di un quarto: quanta ne resta
@@ -845,13 +845,13 @@ impl Hall {
     fn host<'s, E: Mem2MemEngine>(&mut self, begin: u64, name: &'s str, image: Image, quota: Quota, stage: Stage<'s>, note: &Note, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
         let Image { room, size, entry, parts } = image;
         let heap = room.start + size;
-        let pile = quota.stack as usize * 1024;
+        let (pile, pile_2) = (quota.stack as usize * 1024, quota.helper as usize * 1024);
         // SAFETY: la memoria veloce è delle app, e adesso non ce n'è nessuna.
         unsafe { core::slice::from_raw_parts_mut(self.fast.start as *mut u8, self.fast.len as usize) }.fill(0);
 
         // Dal basso: pila 2, vuoto, pila 1, memoria veloce.
         let stack_2 = self.fast.start as usize;
-        let stack = stack_2 + pile + GAP;
+        let stack = stack_2 + pile_2 + GAP;
         let fast = stack + pile;
         let fast_end = (self.fast.start + self.fast.len) as usize;
         let back = stage.panel.back_index();
@@ -906,7 +906,7 @@ impl Hall {
         for r in self.rooms {
             add(r as usize, r as usize + abi::ROOM, Rights::ReadWrite)?;
         }
-        add(stack_2, stack_2 + pile, Rights::ReadWrite)?;
+        add(stack_2, stack_2 + pile_2, Rights::ReadWrite)?;
         add(stack, fast_end, Rights::ReadWrite)?;
         add(self.fonts.start as usize, (self.fonts.start + self.fonts.len) as usize, Rights::Read)?;
         map.sort_unstable_by_key(|r| r.start);
@@ -926,7 +926,7 @@ impl Hall {
             memory: &memory,
             space: &space,
             blits: lane.blits(),
-            front: Some(Front { stage, helper, sp: stack_2 + pile, card: quota.card, net: quota.net, id: name, held, frames: 0, camera: quota.camera, eye: None }),
+            front: Some(Front { stage, helper, sp: stack_2 + pile_2, card: quota.card, net: quota.net, id: name, held, frames: 0, camera: quota.camera, eye: None }),
             screen: Task::current(),
             photo: None,
         };
@@ -966,12 +966,12 @@ impl Hall {
         let exit = critical_section::with(|cs| SECOND.borrow(cs).take()).unwrap_or(exit);
         // Fin dove sono arrivate le due pile: partono azzerate, e dal fondo si cerca la prima parola scritta. Così ogni app
         // dice nel registro quanta pila le serve davvero, e chi è vicina al limite si vede prima che cada.
-        let reach = |bottom: usize| {
+        let reach = |bottom: usize, pile: usize| {
             // SAFETY: memoria veloce delle app, mappata per il kernel; i due fili dell'app sono finiti qui sopra.
             let words = unsafe { core::slice::from_raw_parts(bottom as *const u32, pile / 4) };
             pile - words.iter().position(|&w| w != 0).unwrap_or(words.len()) * 4
         };
-        let (main_used, second_used) = (reach(stack), reach(stack_2));
+        let (main_used, second_used) = (reach(stack, pile), reach(stack_2, pile_2));
         let end = match exit {
             Exit::Done(0) => End::Well,
             Exit::Killed => End::Closed,
@@ -986,25 +986,26 @@ impl Hall {
                 // Sotto una delle due pile c'è memoria vietata: chi la tocca ha finito la pila.
                 let at = f.value as usize;
                 if (stack - GAP..stack).contains(&at) || (stack_2.saturating_sub(GAP)..stack_2).contains(&at) {
-                    warn!("{name}: la pila è finita, ne vuole più di {} KB: va alzata `stack` nella scheda dell'app", pile / 1024);
+                    warn!("{name}: la pila è finita: va alzata `stack` ({} KB) o `stack.helper` ({} KB) nella scheda dell'app", pile / 1024, pile_2 / 1024);
                 }
                 say(f.name());
                 End::Badly
             }
         };
         info!(
-            "{name}: {end:?}; aperta in {} us, {shown} quadri in {} ms, chiusa in {} us; {} voci della PMP su {}; pila usata {} e {} byte su {}",
+            "{name}: {end:?}; aperta in {} us, {shown} quadri in {} ms, chiusa in {} us; {} voci della PMP su {}; pila usata {} byte su {} e {} su {}",
             ready - begin,
             (over - ready) / 1000,
             rt::now() - over,
             space.used(),
             user::PMP_ROOM,
             main_used,
+            pile,
             second_used,
-            pile
+            pile_2
         );
-        if main_used.max(second_used) > pile / 100 * 85 {
-            warn!("{name}: la pila è quasi piena ({} byte su {}): meglio alzare `stack` nella scheda", main_used.max(second_used), pile);
+        if main_used > pile / 100 * 85 || second_used > pile_2 / 100 * 85 {
+            warn!("{name}: una pila è quasi piena ({main_used} su {pile}, {second_used} su {pile_2}): meglio alzare `stack` o `stack.helper` nella scheda");
         }
         Ok(end)
     }

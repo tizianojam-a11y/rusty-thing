@@ -149,7 +149,8 @@ if {"_stack_start_cpu0", "_stack_end_cpu0"} <= symbols.keys() and "main" in wher
         size = int(m[1]) * 1024
     bad += n + RESERVE > size
     print(f"       main: {n:6} su {size:6}  ne avanzano {size - RESERVE - n}")
-# Un'app (`python tools/stacks.py <programma con i nomi> <scheda app.toml>`): i due fili hanno la pila `stack` della scheda.
+# Un'app (`python tools/stacks.py <programma con i nomi> <scheda app.toml>`): i due fili hanno la pila `stack` della scheda,
+# il secondo `stack.helper` se c'e'.
 # Il quadro si dipinge attraverso `&dyn Picture`, che qui non si segue: alla strada di ogni filo si somma il `paint` piu' profondo.
 if "_start" in where and len(sys.argv) > 2:
     card = open(sys.argv[2], encoding="utf-8").read()
@@ -158,7 +159,9 @@ if "_start" in where and len(sys.argv) > 2:
     paint = max((deepest(f) for f in paints), default=(0, (), False), key=lambda d: d[0])
     print(f"\nL'app, con pile da {size} byte e {RESERVE} lasciati alle interruzioni:")
     helper = next((f for f in frames if re.search(r"rusty_sdk::helper$", names.get(f, ""))), None)
-    for label, f in (("filo 1", where["_start"]), ("filo 2", helper)):
+    # Il secondo filo ha `stack.helper`, se la scheda lo dice.
+    size_2 = int(m[1]) * 1024 if (m := re.search(r"^stack\.helper = (\d+)", card, re.M)) else size
+    for label, f, size in (("filo 1", where["_start"], size), ("filo 2", helper, size_2)):
         if f is None:
             continue
         n = deepest(f)[0] + paint[0]

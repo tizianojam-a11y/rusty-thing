@@ -4,3 +4,5 @@ version = 0.1.0
 main = bin/troopers
 # La PPU tiene 13 KB di conti sulla pila; misurati 21.916 byte usati il 2026-12-19, sopra la soglia d'avviso.
 stack = 32
+# Il secondo filo scende fino a 13,8 KB (tools/stacks.py, 2026-12-19).
+stack.helper = 20

@@ -224,10 +224,12 @@ impl Encoder {
 
     fn wait(what: impl Fn(&esp32p4::h264::int_raw::R) -> bool, stuck: Stuck, since: Instant, rest: impl Fn()) -> Result<(), Stuck> {
         while !what(&h264().int_raw().read()) {
-            rest();
+            // Prima il registro, poi l'orologio: chi aspetta può essere rimasto fuori dal core a lungo, e il chip intanto
+            // ha finito (misurato: 14 quadri buttati in 90 s con un gioco aperto).
             if since.elapsed().as_millis() > 200 {
-                return Err(stuck);
+                return if what(&h264().int_raw().read()) { Ok(()) } else { Err(stuck) };
             }
+            rest();
         }
         Ok(())
     }

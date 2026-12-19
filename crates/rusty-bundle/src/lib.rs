@@ -113,6 +113,7 @@ struct Fields<'a> {
     needs: Option<&'a str>,
     needs_en: Option<&'a str>,
     stack: Option<&'a str>,
+    stack_helper: Option<&'a str>,
     memory: Option<&'a str>,
     card: Option<&'a str>,
     camera: Option<&'a str>,
@@ -151,6 +152,7 @@ impl<'a> Fields<'a> {
                 "version" => f.version = value,
                 "main" => f.main = value,
                 "stack" => f.stack = value,
+                "stack.helper" => f.stack_helper = value,
                 "memory" => f.memory = value,
                 "card" => f.card = value,
                 "camera" => f.camera = value,
@@ -176,12 +178,16 @@ impl<'a> Manifest<'a> {
             version: f.version.ok_or(Error::Missing("version"))?,
             main,
             opens: Opens(f.opens.unwrap_or_default()),
-            quota: Quota {
-                stack: kilobytes("stack", f.stack, Quota::USUAL.stack)?,
-                memory: kilobytes("memory", f.memory, Quota::USUAL.memory)?,
-                card: permit("card", f.card)?,
-                camera: permit("camera", f.camera)?,
-                net: permit("net", f.net)?,
+            quota: {
+                let stack = kilobytes("stack", f.stack, Quota::USUAL.stack)?;
+                Quota {
+                    stack,
+                    helper: kilobytes("stack.helper", f.stack_helper, stack)?,
+                    memory: kilobytes("memory", f.memory, Quota::USUAL.memory)?,
+                    card: permit("card", f.card)?,
+                    camera: permit("camera", f.camera)?,
+                    net: permit("net", f.net)?,
+                }
             },
         })
     }
@@ -192,6 +198,9 @@ impl<'a> Manifest<'a> {
 pub struct Quota {
     /// `stack`, in KB: la pila di ognuno dei due fili, nella RAM interna, che è poca: lì ogni funzione tiene i suoi conti.
     pub stack: u32,
+    /// `stack.helper`, in KB: la pila del secondo filo, l'aiutante, se gliene basta meno; senza, è `stack`. La RAM interna
+    /// risparmiata resta memoria veloce dell'app.
+    pub helper: u32,
     /// `memory`, in KB: memoria libera in PSRAM. Si azzera a ogni apertura, 5 ms ogni MB: chiedere ciò che serve.
     pub memory: u32,
     /// `card = yes`: leggere e cambiare tutti i file della microSD.
@@ -203,7 +212,7 @@ pub struct Quota {
 }
 
 impl Quota {
-    pub const USUAL: Self = Self { stack: 16, memory: 2 << 10, card: false, camera: false, net: false };
+    pub const USUAL: Self = Self { stack: 16, helper: 16, memory: 2 << 10, card: false, camera: false, net: false };
 }
 
 /// La scheda di una suite.
@@ -307,7 +316,8 @@ mod tests {
     #[test]
     fn an_app_says_how_much_memory_it_wants() {
         let quota = |more: &str| Manifest::parse(&["id = a\nname = b\nversion = 1\nmain = x\n", more].concat()).map(|m| m.quota);
-        assert_eq!(quota("stack = 48"), Ok(Quota { stack: 48, ..Quota::USUAL }));
+        assert_eq!(quota("stack = 48"), Ok(Quota { stack: 48, helper: 48, ..Quota::USUAL }));
+        assert_eq!(quota("stack = 48\nstack.helper = 8"), Ok(Quota { stack: 48, helper: 8, ..Quota::USUAL }));
         assert_eq!(quota("memory = 8192"), Ok(Quota { memory: 8192, ..Quota::USUAL }));
         for bad in ["stack = 0", "stack = -1", "stack = tanta", "stack = 99999999999"] {
             assert_eq!(quota(bad), Err(Error::Number("stack")), "{bad}");

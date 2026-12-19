@@ -92,6 +92,10 @@ const PRIO_SCREEN: u8 = 20;
 const PRIO_TOUCH: u8 = 21;
 /// Da un quadro all'altro ha 12 ms per ridare un buffer al sensore, e ne usa pochi milionesimi.
 const PRIO_CAMERA: u8 = 22;
+/// La trasmissione: per ogni quadro prepara i registri del codificatore e poi dorme, pochi milionesimi. Sotto lo schermo
+/// la teneva fuori un gioco per più di 200 ms (misurato), e il quadro si perdeva.
+#[cfg(feature = "cast")]
+const PRIO_CAST: u8 = 23;
 /// Sopra a tutti: deve girare anche quando un altro non si ferma più. Le bastano pochi milionesimi al secondo.
 const PRIO_GUARD: u8 = 30;
 /// La radio: poco lavoro, ma con le sue scadenze (il gamepad cade se per qualche secondo non sente risposta).
@@ -108,13 +112,15 @@ static MEM0: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new(
 static MEM1: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new());
 // Quanto serve a ognuna lo calcola `tools/stacks.py` dal programma compilato: da rilanciare a ogni aggiunta.
 static BOOT1: ConstStaticCell<esp_hal::system::Stack<4096>> = ConstStaticCell::new(esp_hal::system::Stack::new());
-static HELPER: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new());
+// Pile misurate con tools/stacks.py (2026-12-19), più 1 KB per le interruzioni e un margine: la RAM interna che avanza
+// è delle app, che ne vogliono due pile ciascuna.
+static HELPER: ConstStaticCell<Stack<5120>> = ConstStaticCell::new(Stack::new());
 static TOUCH: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static CAMERA: ConstStaticCell<Stack<{ 6 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static NET: ConstStaticCell<Stack<{ 12 * 1024 }>> = ConstStaticCell::new(Stack::new());
-static MEMORY: ConstStaticCell<Stack<{ 6 * 1024 }>> = ConstStaticCell::new(Stack::new());
+static MEMORY: ConstStaticCell<Stack<{ 4 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static STORE: ConstStaticCell<Stack<{ 16 * 1024 }>> = ConstStaticCell::new(Stack::new());
-static GUARD: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
+static GUARD: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::new(Lang::It, 80));
@@ -1031,8 +1037,9 @@ fn main() -> ! {
 
     #[cfg(feature = "cast")]
     {
-        static CAST: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new());
-        rt::spawn("trasmissione", PRIO_LOG, Cpu::ProCpu, CAST.take(), move || cast::run(encoder_memory));
+        // Ne usa 0,9 KB (tools/stacks.py): il resto è RAM interna per le app.
+        static CAST: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
+        rt::spawn("trasmissione", PRIO_CAST, Cpu::ProCpu, CAST.take(), move || cast::run(encoder_memory));
     }
 
     #[cfg(feature = "h264-test")]
@@ -1130,7 +1137,7 @@ fn main() -> ! {
     let mut idle = Idle::new(None, rt::now());
     #[cfg(feature = "carico")]
     {
-        let quota = rusty_bundle::Quota { stack: 24, memory: 2 << 10, card: true, camera: false, net: false };
+        let quota = rusty_bundle::Quota { stack: 24, helper: 24, memory: 2 << 10, card: true, camera: false, net: false };
         trip.start(rusty_bundle::Launch { id: "rusty.carico", quota, place: "", file: "" });
         let (_, note, baton) = trip.now();
         let stage = app::Stage {
@@ -1151,7 +1158,7 @@ fn main() -> ! {
         // Un'app installata copiandone la cartella: la si trova, apre un file per conto di un'altra, e si torna indietro.
         {
             let relay = [("relay", program!("relay"))];
-            let launch = Launch { id: relay[0].0, quota: rusty_bundle::Quota { stack: 24, memory: 4 << 10, card: true, camera: false, net: false }, place: "", file: "" };
+            let launch = Launch { id: relay[0].0, quota: rusty_bundle::Quota { stack: 24, helper: 24, memory: 4 << 10, card: true, camera: false, net: false }, place: "", file: "" };
             let mut hosts = Hosts { hall: &mut hall, trip: &mut *trip, panel: &mut panel, light: &mut light, idle: &mut idle, lane: &mut lane, helper, preview: &mut preview };
             info!("prova: prepara, {:?}", hosts.travel(launch, &relay, screen));
             // Grande come un'app vera, per misurare quanto ci mette ad aprirsi.
@@ -1162,7 +1169,8 @@ fn main() -> ! {
             until(screen, false);
         }
         let mut open = |(name, program): (&'static str, Program), card: bool, memory: u32| {
-            let quota = rusty_bundle::Quota { stack: match name { "wires" => 40, "letters" => 48, "pages" | "words" | "sheets" | "slides" => 64, _ => 24 }, memory, card, camera: false, net: name == "wires" || card };
+            let stack = match name { "wires" => 40, "letters" => 48, "pages" | "words" | "sheets" | "slides" => 64, _ => 24 };
+            let quota = rusty_bundle::Quota { stack, helper: stack, memory, card, camera: false, net: name == "wires" || card };
             trip.start(rusty_bundle::Launch { id: name, quota, place: "", file: "" });
             let (_, note, baton) = trip.now();
             let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, language: 0, opener: &|_| None, baton, preview: None, look: Default::default() };

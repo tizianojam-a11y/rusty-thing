@@ -6,6 +6,15 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-19: la trasmissione coi giochi aperti; due pile su misura per le app
+
+- **Provata in movimento** dal robot del lampo (`--features cast,lampo-test`): apre tre volte Rusty-Cat, poi Rustis e Rusty-troopers, mentre il PC riceve e registra. Prima i giochi non partivano: "Si è chiusa per un errore", perché con il riferimento del codificatore (72 KB) alle app restavano 44 KB di RAM interna, e Rusty-Cat ne chiedeva 2 × 36.
+- **Pile su misura.** Ogni app ha due fili, e il secondo, l'aiutante, scende molto meno: nuova chiave `stack.helper` nella scheda (`rusty-bundle`), usata dal sistema per disporre le pile e da `tools/stacks.py` per verificarle. Misure statiche: Rusty-Cat 27,9 e 15,3 KB (ora 32 e 20), Rusty-troopers 26,3 e 13,8 (32 e 20), Rustis 13,2 e 1,2 (24 e 4). Pile dei task, misurate allo stesso modo: aiuto 8 → 5 KB, trasmissione 8 → 3, memoria 6 → 4, guardia 4 → 3. Con la trasmissione restano 55 KB per le app, senza 138.
+- **Quadri buttati per niente.** Con un gioco aperto il codificatore "si fermava" 14 volte in 90 s: era il task, alla priorità più bassa, tenuto fuori dal core più di 200 ms; l'attesa guardava l'orologio prima del registro. Ora il registro si riguarda dopo la scadenza, e il task sta sopra lo schermo (`PRIO_CAST`, 23): ogni quadro gli costa pochi milionesimi. Il controllo dell'invio ogni 1 ms invece che 200 us. Dopo: 0 fermate.
+- **Misure coi giochi**: 30 quadri/s fissi; con Rusty-Cat e il lampo 1,5–3,6 Mbit/s, quadro P 12–13,5 ms, raccolta sul PC 7–8,5 ms (mediana), 18–44 ms al 95%; 0–1 pacchetti persi ogni 5 s, recuperati col quadro chiave. Registrazione decodificata senza errori, gioco e lampo nitidi.
+- **Il costo per il gioco**: Rusty-Cat fa 293–305 quadri in 8,9 s senza trasmissione, 244–248 con: −18%. Probabile causa la banda della PSRAM (lo schermo letto 30 volte al secondo, il riferimento in PSRAM). Da studiare.
+
+
 ## 2026-12-19: quadri P, la trasmissione scende da 13 a 0,12 Mbit/s
 
 - **Quadri P nel codificatore** (`fw/bsp/src/h264.rs`, `encode`): sequenza del §37.7.1 passo 3 e di Espressif (esp-h264-component, letto e non copiato). Il GOP non finisce mai (`gop_num` 0); un quadro chiave rifà tutto e dà l'impulso `sys_rst_pulse`; un quadro P fa ripartire solo l'ingresso, il flusso, i dati del deblocking e l'intermedio; il riferimento continua da solo, ad anello.
