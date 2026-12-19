@@ -1,6 +1,9 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-19 | dopo 10a0189 | `rusty-tube`: ricerca YouTube dal PC (richiesta interna `search`, cliente WEB, solo video) | 20 video a pagina in 0,42–0,53 s; 19–20 su 20 con titolo, canale e visualizzazioni; pagina dopo col gettone | PC i5-12400F, release, TLS di `rusty-tls`; risposta 70 KB in gzip, 590–650 KB aperta |
+| 2026-12-19 | dopo 10a0189 | `rusty-tube`: lettura di una pagina di ricerca (JSON senza copie, un passaggio) | 0,65–0,77 ms per 590–650 KB | PC i5-12400F, release, media di 100 letture |
+| 2026-12-19 | dopo 10a0189 | `rusty-tube`: canale dal feed dei soli video lunghi (UULF) | 15 video in 0,50 s | come sopra |
 | 2026-12-19 | dopo aed3dd0 | `rusty-web` sul web vero dal PC: feed di un canale YouTube (gzip, 19 KB aperti) | 73–122 ms dalla richiesta al corpo aperto | PC i5-12400F, Windows 11, TLS di `rusty-tls`, presa bloccante, debug; feed `channel_id`, `playlist_id` UULF, oEmbed e miniatura JPEG tutti 200; con l'ETag della miniatura la seconda volta 304 |
 | 2026-12-19 | dopo aed3dd0 | `rusty-feed`: lettura di feed veri | YouTube 15 voci in 0,24 ms (release), ANSA 39 voci 0,61 ms, BBC 31 voci 0,70 ms, The Verge 10 voci (130 KB) 0,52 ms (debug) | PC i5-12400F; tutte le voci con data; immagini: YouTube 15/15, BBC 31/31, The Verge 10/10, ANSA 0 (il feed non le ha) |
 | 2026-12-19 | dopo f12c76d | ES8311, prova ad anello (`cassa-test`): mix mono rimandato dal codec su ASDOUT (0x44) e confrontato | 15.360 campioni giusti su 15.360, in due giri | ESP32-P4 v3.2, I2S0 a 48 kHz, ricevitore su `I2S_SIG_LOOPBACK`, 64 blocchi da 5 ms registrati in PSRAM |

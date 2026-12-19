@@ -74,11 +74,13 @@ pub struct Options<'a> {
     pub etag: Option<&'a str>,
     /// Il `Last-Modified` della copia che si ha, per i server senza `ETag`.
     pub modified: Option<&'a str>,
+    /// Altre intestazioni, nome e valore.
+    pub headers: &'a [(&'a str, &'a str)],
 }
 
 impl Default for Options<'_> {
     fn default() -> Self {
-        Self { most: 4 << 20, hops: 5, patience: 20_000_000, accept: "*/*", etag: None, modified: None }
+        Self { most: 4 << 20, hops: 5, patience: 20_000_000, accept: "*/*", etag: None, modified: None, headers: &[] }
     }
 }
 
@@ -109,15 +111,31 @@ const BITE: usize = 4096;
 /// Chi siamo, per i server. Generico: niente che dica chi usa il tablet.
 const AGENT: &str = "rusty-thing/0.1";
 
+/// Un corpo da spedire: tipo e byte.
+pub type Sent<'a> = Option<(&'a str, &'a [u8])>;
+
 /// Scarica un indirizzo seguendo i rinvii.
 pub async fn get(c: &mut impl Connect, url: &str, o: &Options<'_>) -> Result<Response, Error> {
+    fetch(c, url, None, o).await
+}
+
+/// Spedisce un corpo (`POST`) e legge la risposta. Dopo un rinvio 301, 302 o 303 si continua con un `GET` senza corpo,
+/// come i browser (RFC 9110, 15.4); dopo 307 e 308 il corpo si rispedisce.
+pub async fn post(c: &mut impl Connect, url: &str, kind: &str, body: &[u8], o: &Options<'_>) -> Result<Response, Error> {
+    fetch(c, url, Some((kind, body)), o).await
+}
+
+async fn fetch(c: &mut impl Connect, url: &str, mut sent: Sent<'_>, o: &Options<'_>) -> Result<Response, Error> {
     let deadline = c.now().saturating_add(o.patience);
     let mut url = Url::parse(url).ok_or(Error::Url)?;
     for _ in 0..=o.hops {
-        let r = once(c, &url, o, deadline).await?;
+        let r = once(c, &url, sent, o, deadline).await?;
         if matches!(r.head.status, 301 | 302 | 303 | 307 | 308) {
             let to = r.head.get("location").ok_or(Error::Strange)?;
             url = url.join(to).ok_or(Error::Url)?;
+            if r.head.status < 307 {
+                sent = None;
+            }
             continue;
         }
         return Ok(r);
@@ -125,14 +143,21 @@ pub async fn get(c: &mut impl Connect, url: &str, o: &Options<'_>) -> Result<Res
     Err(Error::Hops)
 }
 
-/// Il testo della richiesta.
-pub fn request(url: &Url, o: &Options<'_>) -> String {
+/// La testa della richiesta.
+pub fn request(url: &Url, sent: Sent<'_>, o: &Options<'_>) -> String {
     let host = if url.host.contains(':') { format!("[{}]", url.host) } else { url.host.clone() };
     let host = if url.default_port() { host } else { format!("{host}:{}", url.port) };
+    let method = if sent.is_some() { "POST" } else { "GET" };
     let mut r = format!(
-        "GET {} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {AGENT}\r\nAccept: {}\r\nAccept-Encoding: gzip\r\nConnection: close\r\n",
+        "{method} {} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {AGENT}\r\nAccept: {}\r\nAccept-Encoding: gzip\r\nConnection: close\r\n",
         url.path, o.accept
     );
+    if let Some((kind, body)) = sent {
+        r.push_str(&format!("Content-Type: {kind}\r\nContent-Length: {}\r\n", body.len()));
+    }
+    for (name, value) in o.headers {
+        r.push_str(&format!("{name}: {value}\r\n"));
+    }
     if let Some(e) = o.etag {
         r.push_str(&format!("If-None-Match: {e}\r\n"));
     }
@@ -143,9 +168,13 @@ pub fn request(url: &Url, o: &Options<'_>) -> String {
     r
 }
 
-async fn once(c: &mut impl Connect, url: &Url, o: &Options<'_>, deadline: u64) -> Result<Response, Error> {
+async fn once(c: &mut impl Connect, url: &Url, sent: Sent<'_>, o: &Options<'_>, deadline: u64) -> Result<Response, Error> {
     let mut wire = c.open(url).await?;
-    wire.write(request(url, o).as_bytes()).await?;
+    let mut out = request(url, sent, o).into_bytes();
+    if let Some((_, body)) = sent {
+        out.extend_from_slice(body);
+    }
+    wire.write(&out).await?;
     let mut bite = vec![0; BITE];
     let mut all = Vec::new();
     // La testa; le risposte 1xx (100 Continue, 103 Early Hints) si saltano.

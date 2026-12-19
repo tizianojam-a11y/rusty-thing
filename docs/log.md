@@ -6,6 +6,21 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-19: YouTube senza account, la ricerca (Y0 deciso, Y1a avviato)
+
+- **Y0, decisione di Tiziano**: YouTube si legge dalle richieste interne del sito, come fanno NewPipe e Invidious, sapendo
+  che è contro le condizioni d'uso. Niente account Google, niente chiavi.
+- **Studio prima del codice**, dalle fonti aperte (yt-dlp `_base.py`, `_search.py`, `_tab.py`; NewPipeExtractor
+  `YoutubeParsingHelper`, `ClientsConstants`, `YoutubeSearchExtractor`), poi una risposta vera guardata coi dati grezzi:
+  oggi le voci sono `videoRenderer`, 20 a pagina, e la pagina dopo arriva con un gettone.
+- **`rusty-web`** sa spedire un corpo (`POST`, intestazioni in più; dopo 301-303 si continua con `GET`, dopo 307 e 308 si
+  rispedisce il corpo).
+- **`rusty-tube`**: ricerca (anche nella forma nuova `lockupViewModel`), canali dai feed pubblici (anche solo video
+  lunghi), miniature JPEG 320×180. Il JSON si legge senza copie e in un passaggio: 0,7 ms per una pagina da 650 KB sul
+  PC. Dal PC: 20 video a pagina in mezzo secondo, con titolo, canale, durata e visualizzazioni.
+- Nelle prove solo risposte scritte a mano: le risposte vere sono testi di altri e portano l'IP di chi chiede.
+- Da fare per chiudere Y1a: gruppi di canali, playlist mista, preferiti e "dopo" sulla microSD, prova dalla scheda.
+
 ## 2026-12-19: il client HTTP e il lettore dei feed (N1 e N2, verso YouTube)
 
 Primo passo di YouTube senza account (Y1a): le iscrizioni ai canali sono feed Atom, e servono un client HTTP e un

@@ -108,8 +108,8 @@ pulita: "guarda su" il telefono o la TV, con un QR o un invio dal tablet.
 
 | Passo | Che cosa | Chiuso quando |
 | --- | --- | --- |
-| Y0 | **Scelta della via**, e di come si guarda il video (sul tablet a bassa risoluzione, o mandato a un altro schermo) | Tiziano decide |
-| Y1a | **Senza account**: iscrizioni dai feed dei canali (N2), gruppi, playlist mista, oEmbed, miniature, preferiti e "dopo" sulla microSD | si seguono 20 canali veri sulla scheda, senza chiavi |
+| ✅ Y0 | **Scelta della via** (2026-12-19, Tiziano: si leggono le pagine e i dati interni di YouTube, come fanno NewPipe e Invidious, sapendo che è contro le condizioni d'uso; niente account Google né chiavi). Come si guarda il video resta da misurare (Y6) | Tiziano decide |
+| 🔶 Y1a | **Senza account** (2026-12-19: `rusty-tube` cerca dalle richieste interne e legge i canali dai feed, provato dal PC; mancano gruppi, playlist mista, preferiti e "dopo" sulla microSD, e la prova dalla scheda): iscrizioni dai feed dei canali (N2), gruppi, playlist mista, oEmbed, miniature, preferiti e "dopo" sulla microSD | si seguono 20 canali veri sulla scheda, senza chiavi |
 | Y1 | **Verifiche prima del codice**: condizioni d'uso dell'API, scope permessi col codice da telefono, costi della quota (oggi 10.000 unità al giorno, una ricerca ne costa 100: da ricontrollare sulla documentazione) | pagina di verifica con le fonti |
 | Y2 | **Accesso**: codice e QR, gettoni salvati cifrati, rinnovo automatico, uscita | si entra e si esce dalla scheda |
 | Y3 | **Client dell'API** su `rusty-web` (N1): ricerca, video, canali, playlist, iscrizioni; risposte JSON lette a flusso; cache sulla microSD per risparmiare quota | prove con risposte salvate |

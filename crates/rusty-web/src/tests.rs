@@ -161,3 +161,21 @@ fn tempo_scaduto() {
     f.tick = 0;
     assert_eq!(run(get(&mut f, "https://a.b/slow", &o)).unwrap().body.len(), 50);
 }
+
+#[test]
+fn spedire_un_corpo() {
+    let mut f = fake(&[
+        ("https://a.b/api", b"HTTP/1.1 307 Temporary\r\nLocation: /api2\r\n\r\n"),
+        ("https://a.b/api2", b"HTTP/1.1 303 See Other\r\nLocation: /done\r\n\r\n"),
+        ("https://a.b/done", b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"),
+    ]);
+    let o = Options { headers: &[("X-Prova", "1")], ..Options::default() };
+    let r = run(post(&mut f, "https://a.b/api", "application/json", b"{\"q\":1}", &o)).unwrap();
+    assert_eq!(r.body, b"{}");
+    let tail = "Content-Type: application/json\r\nContent-Length: 7\r\nX-Prova: 1\r\n\r\n{\"q\":1}";
+    assert!(f.asked[0].starts_with("POST /api HTTP/1.1\r\n") && f.asked[0].ends_with(tail));
+    // 307: stesso metodo e stesso corpo.
+    assert!(f.asked[1].starts_with("POST /api2 ") && f.asked[1].ends_with(tail));
+    // 303: si continua con GET, senza corpo.
+    assert!(f.asked[2].starts_with("GET /done ") && !f.asked[2].contains("Content-Length"));
+}

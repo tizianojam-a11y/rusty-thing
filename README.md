@@ -30,7 +30,7 @@ Target board: **Guition JC1060P470C** (ESP32-P4 + ESP32-C6, 1024×600 MIPI-DSI d
   - [`rusty-pdf`](crates/rusty-pdf): PDF rendering.
   - [`rusty-word`](crates/rusty-word) and [`rusty-calc`](crates/rusty-calc): DOCX and XLSX, with a formula engine.
   - [`rusty-zip`](crates/rusty-zip), and [`rusty-type`](crates/rusty-type) for anti-aliased text with the Inter typeface.
-  - [`rusty-web`](crates/rusty-web): the apps' HTTP/1.1 client (redirects, chunked, gzip, ETag), and [`rusty-feed`](crates/rusty-feed): RSS 2.0, Atom and RSS 1.0, YouTube channel fields included.
+  - [`rusty-web`](crates/rusty-web): the apps' HTTP/1.1 client (redirects, chunked, gzip, ETag), and [`rusty-feed`](crates/rusty-feed): RSS 2.0, Atom and RSS 1.0, YouTube channel fields included; [`rusty-tube`](crates/rusty-tube): YouTube search and channels without an account.
 - **Runs on your PC.** The same apps and UI run in a desktop simulator (`sim/`). It is used by more than 20 automated UI tests that tap the screen with a scripted finger and save screenshots.
 
 ## Apps
