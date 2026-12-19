@@ -116,6 +116,10 @@ I passi si scrivono quando la tappa si avvicina, sui numeri di quel momento.
     Mancano suono, joystick vero e costo per quadro sul tablet.
   - 🔶 **Rustis** (`apps/src/rustis`) e **Rusty-Cat** (`apps/src/rusty-cat`, sette piani di parallasse sulla PPU): provati nel
     simulatore e installati sul tablet. Da provare a mano tasti, gesti e costo per quadro.
+  - 🔶 **Rusty-Cat a tre livelli** (2026-12-19): ogni livello sale fino alla sua velocità massima (7,0, 7,6, 8,2 punti a passo,
+    prima arrivava a 10), poi il traguardo e il cartello del livello dopo; dopo il terzo il gatto è a casa. Il quadro si disegna
+    fra due passi del gioco, secondo l'ora. Mancano gli scenari nuovi dei livelli 2 e 3 (da approvare a parole) e le misure sul tablet.
+  - ⬜ **Un quarto gioco pensato per il gamepad**, non per il tocco, dopo i tre di oggi.
   - ⬜ video 480p; H.264; **webcam USB**, un'app che fa vedere la camera al PC (usa il driver USB di B5 e il JPEG del chip; parte solo
     se la si apre, e si vede che è accesa). Moduli: `apps/*`, `rusty-media`.
 - **G** ⬜: firme, orologio a batteria, consumi e batteria, core a basso consumo, una settimana senza riavvii. **Nessun eFuse** sulla

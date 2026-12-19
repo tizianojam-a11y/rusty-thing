@@ -17,6 +17,10 @@ pub enum Mode {
     Play,
     Pause,
     Over,
+    /// Il cartello fra un livello e l'altro: il livello nuovo è già pronto, fermo, dietro.
+    Clear,
+    /// Il gatto è a casa: finiti i tre livelli.
+    Won,
 }
 
 pub struct Words {
@@ -32,6 +36,12 @@ pub struct Words {
     pub life: &'static str,
     /// Il cane che sbatte.
     pub crash: &'static str,
+    /// Il traguardo di un livello, e il cartello del livello dopo.
+    pub cleared: &'static str,
+    pub level: &'static str,
+    pub names: [&'static str; 3],
+    pub go_on: &'static str,
+    pub won: &'static str,
 }
 
 pub const ITALIAN: Words = Words {
@@ -50,6 +60,11 @@ pub const ITALIAN: Words = Words {
     record: "Record",
     life: "+1 vita",
     crash: "SBAM!",
+    cleared: "Livello superato!",
+    level: "Livello",
+    names: ["Il vicolo", "I tetti", "Il porto"],
+    go_on: "Tocca per continuare",
+    won: "Il gatto è a casa!",
 };
 
 pub const ENGLISH: Words = Words {
@@ -68,6 +83,11 @@ pub const ENGLISH: Words = Words {
     record: "Best",
     life: "+1 life",
     crash: "CRASH!",
+    cleared: "Level cleared!",
+    level: "Level",
+    names: ["The alley", "The rooftops", "The harbour"],
+    go_on: "Touch to continue",
+    won: "The cat is home!",
 };
 
 pub struct Rect {
@@ -239,6 +259,12 @@ impl Fx {
                     self.pop(writer, words.life, 34, (feet.0 + 40.0, feet.1 - 80.0), color::hex(0xFFD24A));
                 }
                 Event::Over => self.quake = 16.0,
+                Event::Cleared { bonus } => {
+                    let c = color::hex(0xFFD24A);
+                    self.burst(W as f32 / 2.0, 200.0, c, 60, 6.0, 1.0);
+                    self.pop(writer, words.cleared, 48, (W as f32 / 2.0, 220.0), c);
+                    self.pop(writer, &format!("+{bonus}"), 34, (W as f32 / 2.0, 290.0), color::hex(0xFFB27A));
+                }
             }
         }
     }
@@ -283,6 +309,12 @@ pub struct Texts {
     pub over: Mask,
     pub best: Mask,
     pub again: Mask,
+    pub go_on: Mask,
+    pub won: Mask,
+    /// Il cartello del livello: "Livello 2", il suo nome, e la riga piccola in alto durante la corsa.
+    pub heading: Mask,
+    pub name: Mask,
+    pub tag: Mask,
     /// Il tasto per uscire, uguale in tutti i giochi.
     pub exit: rusty_fx::Exit,
     score: (u32, Mask, Mask),
@@ -315,6 +347,11 @@ impl Texts {
             over: writer.text(52, true, 1, words.over),
             best: writer.text(30, true, 0, words.best),
             again: writer.text(24, false, 0, words.again),
+            go_on: writer.text(24, false, 0, words.go_on),
+            won: writer.text(52, true, 1, words.won),
+            heading: Mask::default(),
+            name: Mask::default(),
+            tag: Mask::default(),
             exit: rusty_fx::Exit::new(words.exit, writer),
             score: (u32::MAX, Mask::default(), Mask::default()),
             record: (u32::MAX, Mask::default()),
@@ -322,6 +359,14 @@ impl Texts {
             cone,
             words,
         }
+    }
+
+    /// Le scritte del livello `level` (da 0).
+    pub fn level(&mut self, writer: &mut Writer, level: u8) {
+        let (n, name) = (level as usize + 1, self.words.names[(level as usize).min(2)]);
+        self.heading = writer.text(64, true, 1, &format!("{} {n}", self.words.level));
+        self.name = writer.text(40, true, 0, name);
+        self.tag = writer.text(18, false, 0, &format!("{} {n} · {name}", self.words.level));
     }
 
     pub fn update(&mut self, writer: &mut Writer, score: u32, record: u32) {
@@ -457,6 +502,8 @@ pub struct Stage {
     /// I personaggi, nell'ordine in cui si dipingono, e le loro ombre.
     pub actors: Vec<Actor>,
     pub shades: Vec<Shade>,
+    /// Dove guarda la telecamera in questo quadro: fra il passo prima e l'ultimo.
+    pub cam: f32,
 }
 
 impl Default for Stage {
@@ -473,16 +520,27 @@ impl Stage {
             lamps: Vec::with_capacity(4),
             actors: Vec::with_capacity(24),
             shades: Vec::with_capacity(8),
+            cam: 0.0,
         }
     }
 
+    /// Il quadro all'ultimo passo.
     pub fn set(&mut self, art: &Art, g: &Game, shake: (i32, i32), blink: bool) {
+        self.set_at(art, g, shake, blink, 1.0);
+    }
+
+    /// Il quadro a `alpha` (da 0 a 1) fra il passo prima e l'ultimo. Il gioco va a passi fissi e lo schermo no: senza,
+    /// quando un quadro arriva tardi la strada salta avanti di due passi, e alle velocità alte si vede.
+    pub fn set_at(&mut self, art: &Art, g: &Game, shake: (i32, i32), blink: bool, alpha: f32) {
+        let late = 1.0 - alpha.clamp(0.0, 1.0);
+        let cam = g.dist - (g.dist - g.before) * late;
+        let cat_y = g.y - (g.y - g.y_before) * late;
+        self.cam = cam;
         let cast = &mut self.cast;
         cast.0.clear();
         self.lamps.clear();
         self.actors.clear();
         self.shades.clear();
-        let cam = g.dist;
         let (dx, dy) = shake;
         let ground = GROUND as i32 + dy;
         // I premi davanti, poi gli ostacoli; i lampioni in fondo.
@@ -497,7 +555,7 @@ impl Stage {
                     continue;
                 }
                 let Some(piece) = art.thing(t.kind, t.age) else { continue };
-                let x = (t.x - cam) as i32 + dx;
+                let x = (t.x - t.vx * late - cam) as i32 + dx;
                 if x < -200 || x > W as i32 + 40 {
                     continue;
                 }
@@ -520,7 +578,7 @@ impl Stage {
         let toons = &art.toons;
         for t in g.things.iter().filter(|t| t.kind == Kind::Dog) {
             let w = Kind::Dog.size().0 as i32;
-            let left = (t.x - cam) as i32 + dx;
+            let left = (t.x - t.vx * late - cam) as i32 + dx;
             if left < -260 || left > W as i32 + 200 {
                 continue;
             }
@@ -562,7 +620,7 @@ impl Stage {
 
         // Davanti a tutti il gatto, con l'ombra sul pavimento che ha sotto: più piccola e chiara quanto più è in alto.
         if let Some(floor) = g.floor() {
-            let high = (floor - g.y).max(0.0);
+            let high = (floor - cat_y).max(0.0);
             let size = ((high / 34.0) as u8).min(3);
             let depth = (15.0 - high / 14.0).max(4.0) as u32;
             self.shades.push(Shade { mask: size, x: CAT_X as i32 + 2 + dx, y: floor as i32 + dy, depth });
@@ -572,12 +630,12 @@ impl Stage {
                 Pose::Hurt => Who::Hurt,
                 _ if !g.ground && g.flip < 3 * SPIN_FRAMES as u32 => Who::Spin((g.flip / 3) as u8),
                 Pose::Run if g.landed < 6 => Who::Land,
-                Pose::Run => Who::Run(((g.dist / 10.0) as usize % RUN_FRAMES) as u8),
+                Pose::Run => Who::Run(((cam / 10.0) as usize % RUN_FRAMES) as u8),
                 Pose::Rise => Who::Rise,
                 Pose::Fall => Who::Fall,
             };
             // Nel tombino il gatto sparisce sotto il bordo del marciapiede.
-            self.actors.push(Actor { who, x: CAT_X as i32 + dx, y: g.y as i32 + dy, clip: GROUND as i32 + 3 + dy });
+            self.actors.push(Actor { who, x: CAT_X as i32 + dx, y: cat_y as i32 + dy, clip: GROUND as i32 + 3 + dy });
         }
     }
 }
@@ -643,7 +701,7 @@ impl rusty_sdk::Picture for Frame<'_> {
         let scene = Scene {
             palette: &art.palette,
             backdrop: 0,
-            layers: art.layers(self.game.dist, self.shake, &self.stage.road),
+            layers: art.layers(self.stage.cam, self.shake, &self.stage.road),
             sprites: &self.stage.cast.0,
             sprite_tiles: art.sprites(),
         };
@@ -687,7 +745,7 @@ impl rusty_sdk::Picture for Frame<'_> {
             for boom in &fx.booms {
                 let fade = (boom.left as u32 * 32 / 12).min(32);
                 let jolt = if boom.left > 34 { (boom.left as i32 % 2) * 4 - 2 } else { 0 };
-                let (x, y) = ((boom.x - self.game.dist) as i32 + self.shake.0 + jolt, boom.y as i32 + self.shake.1 - (42 - boom.left as i32) / 3);
+                let (x, y) = ((boom.x - self.stage.cam) as i32 + self.shake.0 + jolt, boom.y as i32 + self.shake.1 - (42 - boom.left as i32) / 3);
                 let (bx, by) = (x - b.rim.w as i32 / 2, y - b.rim.h as i32 / 2);
                 if band.1 <= by || band.0 >= by + b.rim.h as i32 {
                     continue;
@@ -713,6 +771,7 @@ impl rusty_sdk::Picture for Frame<'_> {
                 toons.head.pic.paint(rows, W, y0, 22 + i * 34, 58);
             }
             t.record.1.paint(rows, W, y0, (W as i32 - t.record.1.w as i32) / 2, 18, |_| color::hex(0xC3C8E6));
+            t.tag.paint(rows, W, y0, (W as i32 - t.tag.w as i32) / 2, 46, |_| color::hex(0x9AA0C0));
             if self.mode == Mode::Play {
                 for x in [PAUSE.x + 38, PAUSE.x + 52] {
                     for y in 24.max(band.0)..44.min(band.1) {
@@ -747,6 +806,24 @@ impl rusty_sdk::Picture for Frame<'_> {
                 }
                 Mode::Over => {
                     Self::center(rows, y0, &t.over, 110, color::mix(0, WHITE, enter));
+                    let (_, m, g) = &t.big;
+                    g.glow(rows, W, y0, (W as i32 - m.w as i32) / 2 - 18, 190 - 18, 20, |_| color::hex(0xFF6A1A));
+                    Self::center(rows, y0, m, 190, color::hex(0xFFE3A3));
+                    if self.best {
+                        Self::center(rows, y0, &t.best, 300, color::hex(0x8FF0FF));
+                    }
+                    Self::center(rows, y0, &t.again, 360, color::hex(0xC3C8E6));
+                }
+                Mode::Clear => {
+                    let (_, m, _) = &t.score;
+                    Self::center(rows, y0, &t.heading, 130, color::mix(0, color::hex(0xFFE3A3), enter));
+                    Self::center(rows, y0, &t.name, 220, color::mix(0, color::hex(0xFFB27A), enter));
+                    Self::center(rows, y0, m, 290, WHITE);
+                    // Il cartello è fermo: dopo l'entrata non si ridisegna più, come la pausa.
+                    Self::center(rows, y0, &t.go_on, 380, color::mix(0, color::hex(0xC3C8E6), enter));
+                }
+                Mode::Won => {
+                    Self::center(rows, y0, &t.won, 110, color::mix(0, WHITE, enter));
                     let (_, m, g) = &t.big;
                     g.glow(rows, W, y0, (W as i32 - m.w as i32) / 2 - 18, 190 - 18, 20, |_| color::hex(0xFF6A1A));
                     Self::center(rows, y0, m, 190, color::hex(0xFFE3A3));

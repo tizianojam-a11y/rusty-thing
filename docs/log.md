@@ -17,6 +17,21 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: Rusty-Cat a tre livelli
+- **Il problema**: alle velocità alte Rusty-Cat non si seguiva più. Nel simulatore il costo di un quadro non cresce con la velocità
+  (circa 0,6 ms sul PC a ogni velocità, con sprite, personaggi e scintille misurati insieme): il difetto non è il disegno, ma la
+  strada che salta avanti quando un quadro arriva tardi, sempre più lunga quanto più si corre (fino a 10 punti a passo, 15,5 le
+  sagome davanti).
+- **Tre livelli** (`apps/src/rusty-cat/src/game.rs`, `LEVELS`): velocità da 5,2 a 7,0, da 5,6 a 7,6, da 6,0 a 8,2. La massima arriva
+  all'80 % del livello; prima del traguardo 900 punti di strada libera. La difficoltà sale con gruppi di ostacoli peggiori e più fitti
+  (spazi al 100, 90, 80 %). Al traguardo 250 punti per il numero del livello, poi il cartello del livello dopo con vite e punti;
+  dopo il terzo "Il gatto è a casa!" e il record. Con il giocatore automatico delle prove i livelli durano 80, 89 e 96 s.
+- **Il quadro fra due passi**: il gioco va a passi fissi di 1/60 s, lo schermo no. Ora telecamera, piedi del gatto, cani e topi si
+  disegnano dove sarebbero all'ora del quadro (`Stage::set_at`), quindi un quadro in ritardo non fa più saltare la strada.
+- **Il registro** dice per ogni livello finito o partita persa: quadri, costo medio e massimo del disegno, ogni quanto si mostra un
+  quadro e il più lento, passi recuperati. Da leggere sul tablet.
+- Gli scenari dei livelli 2 e 3 sono ancora quelli del vicolo: i nuovi si disegnano dopo il sì all'idea.
+
 ## 2026-12-18: i giochi con nomi nostri anche dentro
 - Le cartelle, i crate e gli id dei due giochi portavano ancora i nomi di giochi che esistono: ora sono `apps/src/rusty-cat`
   (`rusty.games.cat`) e `apps/src/troopers` (`rusty.games.troopers`), con `games.suite/rusty-cat.app` e `troopers.app` e le prove

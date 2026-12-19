@@ -84,10 +84,14 @@ mod scene {
         }
 
         fn shot(&mut self, name: &str) {
+            self.shot_in(name, Mode::Play);
+        }
+
+        fn shot_in(&mut self, name: &str, mode: Mode) {
             self.texts.update(&mut self.writer, self.game.score, 1234);
             let shake = self.fx.shake();
             self.stage.set(&self.art, &self.game, shake, false);
-            let frame = Frame { art: &self.art, stage: &self.stage, game: &self.game, fx: &self.fx, texts: &self.texts, mode: Mode::Play, best: false, since: 0, shake };
+            let frame = Frame { art: &self.art, stage: &self.stage, game: &self.game, fx: &self.fx, texts: &self.texts, mode, best: false, since: 30, shake };
             let mut fb = vec![0u16; 1024 * 600];
             for (b, rows) in fb.chunks_mut(1024 * 8).enumerate() {
                 frame.paint(rows, 1024, b * 8);
@@ -181,6 +185,29 @@ mod scene {
     }
 
     /// Quanto costa un quadro sul PC, la PPU da sola e tutto: il tablet è più lento, ma le proporzioni restano.
+    /// Il traguardo del primo livello, il cartello del secondo e la fine del terzo.
+    #[test]
+    fn i_livelli() {
+        let mut p = Play::new(&[(Kind::Lamp, 300.0)]);
+        p.texts.level(&mut p.writer, 0);
+        let end = p.game.rules().length;
+        p.game.dist = end - rusty_cat::game::CAT_X - 3.0;
+        p.game.before = p.game.dist;
+        p.step(false, false);
+        assert!(p.game.cleared);
+        for _ in 0..20 {
+            p.step(false, false);
+        }
+        p.shot("cat-cleared");
+        p.game = Game::start(5, 1, p.game.lives, p.game.score);
+        p.fx.clear();
+        p.texts.level(&mut p.writer, 1);
+        p.shot_in("cat-level2", Mode::Clear);
+        p.shot("cat-level2-run");
+        p.game = Game::start(5, 2, 2, 9876);
+        p.shot_in("cat-won", Mode::Won);
+    }
+
     #[test]
     fn quanto_costa_un_quadro() {
         let mut p = Play::new(&[]);

@@ -3,6 +3,9 @@
 //! steccati si scavalcano o ci si sale sopra; i balconi si prendono da sotto; i cani fanno male, ma saltandoci in testa
 //! scappano in avanti a gambe levate e vanno a sbattere contro il primo ostacolo; nei tombini aperti si cade. Pesci e topi danno punti, il pesce d'oro una vita.
 //!
+//! Tre livelli, ognuno più difficile: la velocità sale fino al massimo del livello e lì resta, poi c'è un tratto vuoto e il
+//! traguardo. Dopo il terzo il gatto è a casa.
+//!
 //! Le coordinate sono quelle del vicolo: x cresce verso destra senza fine, y verso il basso come sullo schermo.
 
 use alloc::vec::Vec;
@@ -32,6 +35,31 @@ const STOMP: f32 = 24.0;
 pub const FLAT_STEPS: u32 = 10;
 /// Quanto il cane che scappa va più veloce del vicolo.
 const DASH: f32 = 7.0;
+
+/// Un livello: quanto è lungo, la velocità all'inizio e quella massima, quanto è difficile all'inizio e alla fine (da 0 a
+/// 1), e quanto spazio resta fra un gruppo di ostacoli e l'altro (1 come nel primo).
+#[derive(Clone, Copy, Debug)]
+pub struct Level {
+    pub length: f32,
+    pub start: f32,
+    pub top: f32,
+    pub hard: (f32, f32),
+    pub room: f32,
+}
+
+/// La velocità non passa mai 8,2 punti a passo: oltre, lo scorrimento diventa troppo da seguire con gli occhi. La
+/// difficoltà sale con ostacoli più fitti e più cattivi.
+pub const LEVELS: [Level; 3] = [
+    Level { length: 30_000.0, start: 5.2, top: 7.0, hard: (0.0, 0.5), room: 1.0 },
+    Level { length: 36_000.0, start: 5.6, top: 7.6, hard: (0.4, 0.8), room: 0.9 },
+    Level { length: 42_000.0, start: 6.0, top: 8.2, hard: (0.7, 1.0), room: 0.8 },
+];
+/// La velocità massima arriva qui, in frazione del livello; il resto si corre a tutta.
+const RAMP: f32 = 0.8;
+/// Prima del traguardo la strada resta libera per tanto: si arriva in pace.
+const CLEAR_RUN: f32 = 900.0;
+/// Punti per livello superato, per il numero del livello.
+const BONUS: u32 = 250;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -133,11 +161,20 @@ pub enum Event {
     Life(u8),
     Fell,
     Over,
+    /// Il gatto ha passato il traguardo del livello: i punti in più.
+    Cleared { bonus: u32 },
 }
 
 pub struct Game {
+    /// Il livello, da 0.
+    pub level: u8,
     /// Quanta strada ha fatto il gatto: è anche dove guarda la telecamera.
     pub dist: f32,
+    /// La strada e i piedi al passo prima: il quadro sta fra i due, secondo l'ora in cui si disegna.
+    pub before: f32,
+    pub y_before: f32,
+    /// Ha passato il traguardo.
+    pub cleared: bool,
     pub speed: f32,
     /// I piedi del gatto.
     pub y: f32,
@@ -166,17 +203,27 @@ pub struct Game {
 
 impl Game {
     pub fn new(seed: u32) -> Self {
+        Self::start(seed, 0, 3, 0)
+    }
+
+    /// Una partita che comincia dal livello `level`, con le vite e i punti portati dal livello prima.
+    pub fn start(seed: u32, level: u8, lives: u8, score: u32) -> Self {
+        let level = level.min(LEVELS.len() as u8 - 1);
         let mut g = Self {
+            level,
             dist: 0.0,
-            speed: 5.2,
+            before: 0.0,
+            y_before: GROUND,
+            cleared: false,
+            speed: LEVELS[level as usize].start,
             y: GROUND,
             vy: 0.0,
             ground: true,
             jumps: 0,
             float: 0,
-            lives: 3,
+            lives,
             safe: 0,
-            score: 0,
+            score,
             things: Vec::with_capacity(64),
             next: 900.0,
             next_lamp: 520.0,
@@ -191,6 +238,16 @@ impl Game {
         };
         g.fill();
         g
+    }
+
+    /// Le regole del livello in corso.
+    pub fn rules(&self) -> Level {
+        LEVELS[self.level as usize]
+    }
+
+    /// Quanta parte del livello è fatta, da 0 a 1.
+    pub fn progress(&self) -> f32 {
+        (self.dist / self.rules().length).clamp(0.0, 1.0)
     }
 
     /// Dove sta il gatto nel vicolo.
@@ -228,11 +285,13 @@ impl Game {
             self.things.push(Thing::new(Kind::Lamp, self.next_lamp, GROUND));
             self.next_lamp += 640.0 + self.dice.range(0.0, 260.0);
         }
-        while self.next < horizon {
+        let rules = self.rules();
+        let end = rules.length - CLEAR_RUN;
+        while self.next < horizon && self.next < end {
             let x = self.next;
-            let hard = (self.dist / 24000.0).min(1.0);
+            let hard = rules.hard.0 + (rules.hard.1 - rules.hard.0) * (x / rules.length).clamp(0.0, 1.0);
             let width = self.pattern(x, hard);
-            let gap = self.dice.range(240.0, 440.0) * (0.8 + self.speed / 18.0);
+            let gap = self.dice.range(240.0, 440.0) * (0.8 + self.speed / 18.0) * rules.room;
             self.next = x + width + gap;
         }
     }
@@ -253,7 +312,8 @@ impl Game {
 
     /// Un gruppo di cose a partire da `x`: quanto è largo.
     fn pattern(&mut self, x: f32, hard: f32) -> f32 {
-        let pick = self.dice.below(if hard > 0.35 { 11 } else { 9 });
+        // Più è difficile, più spesso escono i gruppi peggiori: tombino e cane, cassa e steccato sotto il balcone.
+        let pick = if hard > 0.75 && self.dice.below(3) == 0 { 9 + self.dice.below(2) } else { self.dice.below(if hard > 0.35 { 11 } else { 9 }) };
         match pick {
             0 => {
                 self.put(Kind::Bin, x, GROUND);
@@ -378,6 +438,7 @@ impl Game {
     /// Un passo. `jump`: il tasto è giù adesso; `press`: è appena stato premuto.
     pub fn step(&mut self, jump: bool, press: bool) {
         self.events.clear();
+        (self.before, self.y_before) = (self.dist, self.y);
         self.age = self.age.wrapping_add(1);
         if self.over {
             // Il gatto finisce di cadere, poi è fermo.
@@ -388,7 +449,8 @@ impl Game {
             }
             return;
         }
-        self.speed = (5.2 + self.dist / 5200.0).min(10.0);
+        let rules = self.rules();
+        self.speed = rules.start + (rules.top - rules.start) * (self.progress() / RAMP).min(1.0);
         let before = self.dist;
         self.dist += self.speed;
         self.safe = self.safe.saturating_sub(1);
@@ -519,6 +581,11 @@ impl Game {
                 self.events.push(Event::Life(self.lives));
             }
         }
+        if !self.cleared && self.cat_x() >= rules.length {
+            let bonus = BONUS * (self.level as u32 + 1);
+            (self.cleared, self.score) = (true, self.score + bonus);
+            self.events.push(Event::Cleared { bonus });
+        }
         // La strada fatta vale un punto ogni 50.
         if (self.dist / 50.0) as u32 > (before / 50.0) as u32 {
             self.score += 1;
@@ -563,6 +630,38 @@ mod tests {
         }
         assert!(g.score > 60, "{}", g.score);
         assert!(g.dist > 10_000.0);
+    }
+
+    /// Un giocatore semplice, con vite senza fine: il livello finisce, e la velocità non passa mai il massimo.
+    #[test]
+    fn ogni_livello_finisce_senza_superare_la_sua_velocita() {
+        for level in 0..LEVELS.len() as u8 {
+            let mut g = Game::start(21 + level as u32, level, 3, 0);
+            let mut press = false;
+            let mut steps = 0;
+            while !g.cleared {
+                g.lives = 3;
+                let x = g.cat_x();
+                let danger = g.things.iter().any(|t| matches!(t.kind, Kind::Bin | Kind::Crate | Kind::Stack | Kind::Fence | Kind::Dog | Kind::Hole) && !t.done && t.x - x > 10.0 && t.x - x < 30.0 + g.speed * 6.0);
+                let jump = danger && g.ground && !press;
+                g.step(danger, jump);
+                press = jump;
+                assert!(g.speed <= LEVELS[level as usize].top + 1e-3, "livello {level}: {}", g.speed);
+                steps += 1;
+                assert!(steps < 60 * 300, "livello {level}: il traguardo non arriva");
+            }
+            assert!(g.events.iter().any(|e| matches!(e, Event::Cleared { .. })));
+            // Dopo il traguardo niente più ostacoli davanti.
+            assert!(!g.things.iter().any(|t| t.kind.solid() && t.x > g.cat_x()));
+            std::println!("livello {}: {:.0} s, {} punti", level + 1, steps as f32 / 60.0, g.score);
+        }
+    }
+
+    #[test]
+    fn i_livelli_dopo_sono_piu_difficili() {
+        for w in LEVELS.windows(2) {
+            assert!(w[1].top > w[0].top && w[1].start > w[0].start && w[1].hard.0 >= w[0].hard.1 - 0.1 && w[1].room < w[0].room);
+        }
     }
 
     #[test]

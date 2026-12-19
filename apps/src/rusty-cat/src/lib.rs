@@ -1,7 +1,10 @@
 //! Rusty-Cat: un gatto rosso corre di notte per i vicoli, disegnato come un cartone animato. Gioco, disegni e nome nostri.
 //!
 //! [`game`] sono le regole, [`art`] i disegni fatti all'avvio, [`view`] il quadro; qui si leggono dito e gamepad e si tiene il
-//! tempo a passi fissi. Sul titolo corre da solo, guidato dal programma, e il vicolo scorre dietro le scritte.
+//! tempo a passi fissi. Sul titolo corre da solo, guidato dal programma, e il vicolo scorre dietro le scritte. Ogni quadro
+//! si disegna fra gli ultimi due passi, secondo l'ora: lo scorrimento resta liscio anche quando un quadro arriva tardi.
+//!
+//! Tre livelli: passato il traguardo, il cartello del livello dopo; dopo il terzo, il gatto è a casa.
 #![no_std]
 
 extern crate alloc;
@@ -15,7 +18,7 @@ pub mod view;
 
 use alloc::boxed::Box;
 use art::Art;
-use game::{Event, Game, Kind, STEP_US};
+use game::{Event, Game, Kind, LEVELS, STEP_US};
 use rusty_fx::Writer;
 use rusty_sdk::{App, BAND, button, input, keep, kept, log, now, random, wait_until};
 use view::{ENGLISH, EXIT, Frame, Fx, ITALIAN, Mode, PAUSE, Stage, Texts};
@@ -23,6 +26,8 @@ use view::{ENGLISH, EXIT, Frame, Fx, ITALIAN, Mode, PAUSE, Stage, Texts};
 const SETTLE_US: u64 = 600_000;
 const MOST_STEPS: u64 = 4;
 const MARK: [u8; 2] = *b"C1";
+/// Passi di corsa dopo il traguardo, con la scritta, prima del cartello.
+const CHEER_STEPS: u32 = 100;
 
 fn best_so_far() -> u32 {
     let mut b = [0; 6];
@@ -49,12 +54,36 @@ fn pilot(g: &Game, was: bool) -> (bool, bool) {
     (danger, press)
 }
 
+/// Le misure di un livello, per il registro: quanto costa disegnare un quadro, ogni quanto se ne mostra uno, quanti passi
+/// si sono dovuti recuperare perché un quadro era in ritardo.
 #[derive(Default)]
 struct Meter {
     frames: u32,
     sum: u64,
     worst: u64,
     late: u64,
+    shown: Option<u64>,
+    gaps: u64,
+    worst_gap: u64,
+}
+
+impl Meter {
+    fn report(&self, what: &str, g: &Game) {
+        let n = self.frames.max(1) as u64;
+        log!(
+            "{what}, livello {} a {} m, velocità {:.1}: {} punti; {} quadri, disegno {} us in media e {} al massimo; un quadro ogni {} us, il più lento dopo {}; {} passi recuperati",
+            g.level + 1,
+            g.dist as u32 / 50,
+            g.speed,
+            g.score,
+            self.frames,
+            self.sum / n,
+            self.worst,
+            self.gaps / n,
+            self.worst_gap,
+            self.late
+        );
+    }
 }
 
 pub fn main(mut app: App) {
@@ -63,6 +92,7 @@ pub fn main(mut app: App) {
     let art = Box::new(Art::new());
     let words = if app.english { &ENGLISH } else { &ITALIAN };
     let mut texts = Box::new(Texts::new(words, &mut writer));
+    texts.level(&mut writer, 0);
     log!("disegni pronti in {} ms, tile per piano {:?}", (now() - start) / 1000, art.counts());
 
     let mut seed = [0; 4];
@@ -76,6 +106,8 @@ pub fn main(mut app: App) {
     // Il tasto del salto: giù adesso, e giù al passo prima.
     let (mut held, mut auto) = (false, false);
     let mut armed = false;
+    // Passi corsi dopo il traguardo.
+    let mut cheer = 0u32;
     let (_, h) = app.screen.size();
     loop {
         let (touch, pad) = input();
@@ -93,11 +125,13 @@ pub fn main(mut app: App) {
         match mode {
             Mode::Play if tap && (on(&PAUSE) || keys & button::MENU != 0) => mode = Mode::Pause,
             Mode::Pause if tap && t - since > SETTLE_US / 2 => mode = Mode::Play,
-            Mode::Title | Mode::Over if tap && t - since > SETTLE_US => {
+            Mode::Clear if tap && t - since > SETTLE_US => (mode, meter, armed) = (Mode::Play, Meter::default(), false),
+            Mode::Title | Mode::Over | Mode::Won if tap && t - since > SETTLE_US => {
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 *game = Game::new(seed);
                 fx.clear();
-                (mode, best, meter, armed) = (Mode::Play, false, Meter::default(), false);
+                texts.level(&mut writer, 0);
+                (mode, best, meter, armed, cheer) = (Mode::Play, false, Meter::default(), false, 0);
             }
             _ => {}
         }
@@ -111,7 +145,7 @@ pub fn main(mut app: App) {
         armed |= !down;
         let jump_now = mode == Mode::Play && armed && (finger.is_some_and(|f| !PAUSE.contains(f.x as i32, f.y as i32)) || pad.buttons & button::A != 0);
 
-        let moving = mode != Mode::Pause;
+        let moving = !matches!(mode, Mode::Pause | Mode::Clear);
         let due = (t - clock) / STEP_US;
         let steps = if moving { due.min(MOST_STEPS) } else { 0 };
         clock = if due > MOST_STEPS || !moving { t } else { clock + steps * STEP_US };
@@ -123,18 +157,44 @@ pub fn main(mut app: App) {
                     let (j, p) = pilot(&game, auto);
                     auto = p;
                     game.step(j, p);
-                    if game.over {
+                    if game.over || game.cleared {
                         *game = Game::new(seed ^ steps_in_mode);
                     }
                 }
-                Mode::Play | Mode::Over => {
+                Mode::Play | Mode::Over | Mode::Won => {
                     let press = jump_now && !held;
                     held = jump_now;
                     game.step(jump_now, press);
                     fx.react(&game, words, &mut writer);
                     if game.events.contains(&Event::Over) {
-                        let mean = meter.sum / meter.frames.max(1) as u64;
-                        log!("partita finita a {} m: {} punti, {} quadri, {mean} us in media, {} al massimo, {} passi recuperati", game.dist as u32 / 50, game.score, meter.frames, meter.worst, meter.late);
+                        meter.report("partita finita", &game);
+                    }
+                    if game.events.iter().any(|e| matches!(e, Event::Cleared { .. })) {
+                        meter.report("traguardo", &game);
+                    }
+                    if game.cleared && mode == Mode::Play {
+                        cheer += 1;
+                        if cheer > CHEER_STEPS {
+                            cheer = 0;
+                            let next = game.level + 1;
+                            if (next as usize) < LEVELS.len() {
+                                // Il livello dopo, con le vite e i punti di questo.
+                                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                                *game = Game::start(seed, next, game.lives, game.score);
+                                fx.clear();
+                                texts.level(&mut writer, next);
+                                mode = Mode::Clear;
+                            } else {
+                                mode = Mode::Won;
+                                best = game.score > record;
+                                if best {
+                                    record = game.score;
+                                    remember(record);
+                                }
+                            }
+                            (since, steps_in_mode) = (t, 0);
+                            break;
+                        }
                     }
                     if game.over && mode == Mode::Play && game.ground && fx.quake == 0.0 {
                         mode = Mode::Over;
@@ -146,21 +206,24 @@ pub fn main(mut app: App) {
                         }
                     }
                 }
-                Mode::Pause => {}
+                Mode::Pause | Mode::Clear => {}
             }
             fx.step();
         }
         texts.update(&mut writer, game.score, record);
-        if steps == 0 && mode == Mode::Pause && steps_in_mode > 24 {
+        let still = matches!(mode, Mode::Pause | Mode::Clear);
+        if steps == 0 && still && steps_in_mode > 24 {
             wait_until(now() + 30_000);
             continue;
         }
-        if mode == Mode::Pause {
+        if still {
             steps_in_mode = steps_in_mode.saturating_add(1);
         }
         let shake = fx.shake();
         let blink = game.safe > 0 && !game.over && (game.safe / 4) % 2 == 1;
-        stage.set(&art, &game, shake, blink);
+        // Quanto del prossimo passo è già passato: il quadro sta lì in mezzo.
+        let alpha = if moving { ((now() - clock) as f32 / STEP_US as f32).clamp(0.0, 1.0) } else { 1.0 };
+        stage.set_at(&art, &game, shake, blink, alpha);
         let frame = Frame { art: &art, stage: &stage, game: &game, fx: &fx, texts: &texts, mode, best, since: steps_in_mode, shake };
         let begun = now();
         app.screen.draw(&frame, 0..h / BAND);
@@ -169,5 +232,13 @@ pub fn main(mut app: App) {
             (meter.frames, meter.sum, meter.worst) = (meter.frames + 1, meter.sum + took, meter.worst.max(took));
         }
         app.screen.show();
+        if mode == Mode::Play && !game.over {
+            let shown = now();
+            if let Some(last) = meter.shown.replace(shown) {
+                (meter.gaps, meter.worst_gap) = (meter.gaps + (shown - last), meter.worst_gap.max(shown - last));
+            }
+        } else {
+            meter.shown = None;
+        }
     }
 }
