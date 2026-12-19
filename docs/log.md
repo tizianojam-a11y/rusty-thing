@@ -6,6 +6,13 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-19: la trasmissione, il protocollo (piano T, parte di T2)
+- **Piano T** ([piano-trasmissione.md](piano-trasmissione.md)): il tablet trasmesso su Fire TV e PC, audio e video, con app di ricezione nostre (schermo intero, registrazione). Strada scelta: H.264 dal codificatore del chip, suono senza compressione, UDP cifrato, latenza sotto i 40 ms. Prima a 1024×600; il disegno in scala (1536×900 trasmesso, la PPA che rimpicciolisce per lo schermo del tablet) viene dopo.
+- **Verifica iniziale di T0**: il manuale del chip (revisione 1.3) ha il capitolo 37 sul codificatore H.264, coi registri; il driver si può scrivere senza la libreria di Espressif. Secondo le note di `esp_h264`, sul P4 non si forza un quadro chiave: la ripresa dopo le perdite va cercata nei registri. Il manuale non è ancora scaricato: serve il permesso.
+- **`rusty-cast`**, nuovo: intestazione RTP (RFC 3550), H.264 a pezzi FU-A (RFC 6184), suono L16 (RFC 3551), sigillo ChaCha20-Poly1305 su ogni pacchetto (l'intestazione resta leggibile ma entra nel sigillo), anello degli ultimi 128 pacchetti per rimandarli, richieste dei persi col NACK di RTCP (RFC 4585), ricevitore che riordina e smette di aspettare dopo `patience`, ricomposizione delle unità NAL. Chi trasmette non usa memoria dinamica e si compila per la scheda.
+- **Prove** (11): 240 quadri su una rete finta col 3% perso, l'1% raddoppiato e l'ordine scambiato, passando il giro del contatore a 16 bit. Con le richieste arriva tutto identico e in ordine (84 chiesti, 57 recuperati, 0 persi). Senza richieste, 50 pacchetti persi e 587 unità su 632, ma nessuna rovinata. Pacchetti toccati o con un'altra chiave: rifiutati.
+- **Resta**: abbinamento col codice di 4 cifre (serve uno scambio di chiavi che resista a chi si mette in mezzo: SPAKE2 o CPace, da scegliere), il NACK sigillato, la rete sulla scheda, e la misura del costo del sigillo sul P4.
+
 ## 2026-12-18: lancio pubblico e piano dei driver
 - **Repository pubblico** su GitHub, release `v0.1.0`; README in inglese e in italiano, licenza MIT oppure Apache-2.0, documentazione curata.
 - **Piano dei driver** ([driver.md](driver.md)): staccare i driver del P4 in crate indipendenti.

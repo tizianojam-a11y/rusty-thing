@@ -2024,6 +2024,13 @@ name = "rusty-camera"
 version = "0.0.1"
 
 [[package]]
+name = "rusty-cast"
+version = "0.0.1"
+dependencies = [
+ "chacha20poly1305",
+]
+
+[[package]]
 name = "rusty-cat"
 version = "0.1.0"
 dependencies = [

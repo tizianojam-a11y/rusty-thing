@@ -1,0 +1,16 @@
+[package]
+name = "rusty-cast"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "La trasmissione dello schermo e del suono: pacchetti RTP cifrati, pezzi persi chiesti di nuovo, riordino."
+
+[features]
+default = ["receive"]
+# Il ricevitore (riordino, ricomposizione) usa la memoria dinamica; chi trasmette no.
+receive = []
+
+[dependencies]
+chacha20poly1305 = { version = "0.11", default-features = false }
