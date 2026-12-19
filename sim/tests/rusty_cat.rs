@@ -232,7 +232,7 @@ mod scene {
                 let t = std::time::Instant::now();
                 for (k, rows) in fb.chunks_mut(1024 * 8).enumerate() {
                     let layers = p.art.layers(p.game.dist, shake, &p.stage.road);
-                    let scene = rusty_ppu::Scene { palette: &p.art.palette, backdrop: 0, layers, sprites: &p.stage.cast.0, sprite_tiles: p.art.sprites() };
+                    let scene = rusty_ppu::Scene { palette: p.art.palette(), backdrop: 0, layers, sprites: &p.stage.cast.0, sprite_tiles: p.art.sprites() };
                     rusty_ppu::render_band(&scene, rows, 1024, k * 8);
                 }
                 b = b.min(t.elapsed().as_micros());

@@ -363,7 +363,8 @@ impl Texts {
 
     /// Le scritte del livello `level` (da 0).
     pub fn level(&mut self, writer: &mut Writer, level: u8) {
-        let (n, name) = (level as usize + 1, self.words.names[(level as usize).min(2)]);
+        let world = crate::game::LEVELS[(level as usize).min(crate::game::LEVELS.len() - 1)].world;
+        let (n, name) = (level as usize + 1, self.words.names[world as usize]);
         self.heading = writer.text(64, true, 1, &format!("{} {n}", self.words.level));
         self.name = writer.text(40, true, 0, name);
         self.tag = writer.text(18, false, 0, &format!("{} {n} · {name}", self.words.level));
@@ -699,7 +700,7 @@ impl rusty_sdk::Picture for Frame<'_> {
     fn paint(&self, rows: &mut [u16], width: usize, y0: usize) {
         let (art, fx, t) = (self.art, self.fx, self.texts);
         let scene = Scene {
-            palette: &art.palette,
+            palette: art.palette(),
             backdrop: 0,
             layers: art.layers(self.stage.cam, self.shake, &self.stage.road),
             sprites: &self.stage.cast.0,

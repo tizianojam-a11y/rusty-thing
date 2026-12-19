@@ -45,15 +45,23 @@ pub struct Level {
     pub top: f32,
     pub hard: (f32, f32),
     pub room: f32,
+    /// Lo scenario: 0 il vicolo, 1 i tetti, 2 il porto.
+    pub world: u8,
+}
+
+/// Gli scenari, che si alternano a ogni livello.
+pub const WORLDS: usize = 3;
+
+/// Il livello `i` (da 0): ogni livello è un poco più difficile di quello prima, e cambia scenario.
+const fn level(i: usize) -> Level {
+    let k = i as f32;
+    Level { length: 24_000.0 + 1_500.0 * k, start: 5.2 + 0.15 * k, top: 6.8 + 0.175 * k, hard: (0.1 * k, 0.3 + 0.0875 * k), room: 1.0 - 0.025 * k, world: (i % WORLDS) as u8 }
 }
 
 /// La velocità non passa mai 8,2 punti a passo: oltre, lo scorrimento diventa troppo da seguire con gli occhi. La
 /// difficoltà sale con ostacoli più fitti e più cattivi.
-pub const LEVELS: [Level; 3] = [
-    Level { length: 30_000.0, start: 5.2, top: 7.0, hard: (0.0, 0.5), room: 1.0 },
-    Level { length: 36_000.0, start: 5.6, top: 7.6, hard: (0.4, 0.8), room: 0.9 },
-    Level { length: 42_000.0, start: 6.0, top: 8.2, hard: (0.7, 1.0), room: 0.8 },
-];
+/// Nove livelli, tre giri dei tre scenari: vicolo, tetti, porto, poi di nuovo, più in fretta.
+pub const LEVELS: [Level; 9] = [level(0), level(1), level(2), level(3), level(4), level(5), level(6), level(7), level(8)];
 /// La velocità massima arriva qui, in frazione del livello; il resto si corre a tutta.
 const RAMP: f32 = 0.8;
 /// Prima del traguardo la strada resta libera per tanto: si arriva in pace.
@@ -661,8 +669,11 @@ mod tests {
     #[test]
     fn i_livelli_dopo_sono_piu_difficili() {
         for w in LEVELS.windows(2) {
-            assert!(w[1].top > w[0].top && w[1].start > w[0].start && w[1].hard.0 >= w[0].hard.1 - 0.1 && w[1].room < w[0].room);
+            assert!(w[1].top > w[0].top && w[1].start > w[0].start && w[1].hard.0 > w[0].hard.0 && w[1].hard.1 > w[0].hard.1 && w[1].room < w[0].room);
+            assert_eq!(w[1].world, (w[0].world + 1) % WORLDS as u8, "lo scenario cambia a ogni livello");
         }
+        let last = LEVELS[LEVELS.len() - 1];
+        assert!(last.top <= 8.2 + 1e-4 && last.hard.1 <= 1.0 + 1e-4, "{last:?}");
     }
 
     /// Dal tombino si esce con una vita in meno, e poi la strada regge di nuovo: non si ricade dove il tombino non c'è.

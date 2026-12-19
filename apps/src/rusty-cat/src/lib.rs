@@ -15,9 +15,10 @@ pub mod art;
 pub mod game;
 pub mod toon;
 pub mod view;
+pub mod world;
 
 use alloc::boxed::Box;
-use art::Art;
+use art::{Art, Scene};
 use game::{Event, Game, Kind, LEVELS, STEP_US};
 use rusty_fx::Writer;
 use rusty_sdk::{App, BAND, aside, button, input, keep, kept, log, now, random, wait_until};
@@ -27,6 +28,8 @@ use view::{ENGLISH, EXIT, Frame, Fx, ITALIAN, Mode, PAUSE, Stage, Texts};
 const SETTLE_US: u64 = 600_000;
 /// I personaggi, quando l'altro core li ha finiti.
 static DRAWN: aside::Shared<Option<Box<Toons>>> = aside::Shared::new(None);
+/// Lo scenario del livello dopo, disegnato dall'altro core mentre si guarda il cartello.
+static NEXT: aside::Shared<Option<Box<Scene>>> = aside::Shared::new(None);
 const MOST_STEPS: u64 = 4;
 const MARK: [u8; 2] = *b"C1";
 /// Passi di corsa dopo il traguardo, con la scritta, prima del cartello.
@@ -112,7 +115,7 @@ pub fn main(mut app: App) {
     let words = if app.english { &ENGLISH } else { &ITALIAN };
     let mut texts = Box::new(Texts::new(words, &mut writer));
     texts.level(&mut writer, 0);
-    let art = Box::new(Art::with(|| loop {
+    let mut art = Box::new(Art::with(0, || loop {
         if let Some(t) = DRAWN.with(Option::take) {
             break *t;
         }
@@ -133,6 +136,10 @@ pub fn main(mut app: App) {
     let mut armed = false;
     // Passi corsi dopo il traguardo.
     let mut cheer = 0u32;
+    // Il mondo dello scenario che c'è, e quello che l'altro core sta disegnando.
+    let (mut world, mut building) = (0u8, None::<u8>);
+    // Lo scenario è appena cambiato: a gioco fermo va ridisegnato una volta.
+    let mut fresh = false;
     let (_, h) = app.screen.size();
     loop {
         let (touch, pad) = input();
@@ -150,8 +157,8 @@ pub fn main(mut app: App) {
         match mode {
             Mode::Play if tap && (on(&PAUSE) || keys & button::MENU != 0) => mode = Mode::Pause,
             Mode::Pause if tap && t - since > SETTLE_US / 2 => mode = Mode::Play,
-            Mode::Clear if tap && t - since > SETTLE_US => (mode, meter, armed) = (Mode::Play, Meter::default(), false),
-            Mode::Title | Mode::Over | Mode::Won if tap && t - since > SETTLE_US => {
+            Mode::Clear if tap && t - since > SETTLE_US && building.is_none() => (mode, meter, armed) = (Mode::Play, Meter::default(), false),
+            Mode::Title | Mode::Over | Mode::Won if tap && t - since > SETTLE_US && building.is_none() => {
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                 *game = Game::new(seed);
                 fx.clear();
@@ -159,6 +166,21 @@ pub fn main(mut app: App) {
                 (mode, best, meter, armed, cheer) = (Mode::Play, false, Meter::default(), false, 0);
             }
             _ => {}
+        }
+        // Lo scenario nuovo, quando è pronto; e quello che serve, se non c'è.
+        if let Some(scene) = building.and_then(|_| NEXT.with(Option::take)) {
+            art.scene = *scene;
+            world = building.take().unwrap_or(0);
+            fresh = true;
+        }
+        let want = if matches!(mode, Mode::Over | Mode::Won) { 0 } else { LEVELS[game.level as usize].world };
+        if want != world && building.is_none() {
+            building = Some(want);
+            aside::start(move |side| {
+                let scene = side.work(|| Box::new(world::scene(want)));
+                NEXT.with(|n| *n = Some(scene));
+                side.ring();
+            });
         }
         if mode != was {
             (since, steps_in_mode) = (t, 0);
@@ -240,7 +262,7 @@ pub fn main(mut app: App) {
         texts.update(&mut writer, game.score, record);
         let written = now();
         let still = matches!(mode, Mode::Pause | Mode::Clear);
-        if steps == 0 && still && steps_in_mode > 24 {
+        if steps == 0 && still && steps_in_mode > 24 && !core::mem::take(&mut fresh) {
             wait_until(now() + 30_000);
             continue;
         }

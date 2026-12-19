@@ -17,6 +17,16 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: Rusty-Cat a nove livelli, coi mondi a giro
+- Nove livelli: vicolo, tetti, porto, poi di nuovo, più in fretta (scelto dalla persona: "mondi a giro"). Ogni livello è un
+  poco più difficile del precedente (`game::level`): velocità da 5,2-6,8 a 6,4-8,2, ostacoli più fitti e più cattivi; con
+  l'autista delle prove ognuno dura da 65 a 80 s.
+- I disegni divisi: `art` ha gli attrezzi e ciò che è uguale ovunque (piani, sprite, tavolozza comune, pesci e topi), ogni mondo
+  in `world/` il suo scenario (`Looks` → `Scene`). Il vicolo spostato è identico punto per punto: stessa impronta di tile,
+  mappe e tavolozza prima e dopo.
+- Il cambio di scenario lo fa l'altro core mentre è a schermo il cartello del livello; si continua quando è pronto.
+  Tetti e porto per ora sono ancora il vicolo.
+
 ## 2026-12-19: il Bluetooth non cade più quando un'app lavora, e il tombino toglie una vita sola
 - Aprendo Rusty-Cat il gamepad si staccava per un attimo (`collegamento chiuso, motivo 0x8`: scaduto). Il secondo filo delle
   app gira nel compito "aiuto", priorità 20, sul core della radio (10): 1,6 s di personaggi senza lasciarle il core. Ora il
