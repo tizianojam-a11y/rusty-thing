@@ -143,7 +143,7 @@ impl Fx {
             let life = self.dice.range(28.0, 60.0) as u16;
             let size = self.dice.below(4) as u8;
             let c = if self.dice.below(3) == 0 { 0xFFFF } else { color };
-            self.sparks.add(Spark { x, y, vx: libm::cosf(a) * v, vy: libm::sinf(a) * v - power * 0.5, left: life, life, color: c, size });
+            self.sparks.add(Spark { x, y, vx: rusty_fx::math::cosf(a) * v, vy: rusty_fx::math::sinf(a) * v - power * 0.5, left: life, life, color: c, size });
         }
     }
 
@@ -262,7 +262,7 @@ impl Fx {
             return (0, 0);
         }
         let k = self.age as f32;
-        ((libm::sinf(k * 2.3) * self.quake) as i32, (libm::sinf(k * 1.7 + 1.0) * self.quake * 0.7) as i32)
+        ((rusty_fx::math::sinf(k * 2.3) * self.quake) as i32, (rusty_fx::math::sinf(k * 1.7 + 1.0) * self.quake * 0.7) as i32)
     }
 
     /// Le righe che gli effetti toccano, per rifare solo quelle fasce.
@@ -557,14 +557,14 @@ impl rusty_sdk::Picture for Frame<'_> {
             match self.mode {
                 Mode::Title => {
                     let (lx, ly) = ((W as i32 - art.logo.w as i32) / 2, 70);
-                    let pulse = 22 + (libm::sinf(fx.age as f32 * 0.05) * 8.0) as u32;
+                    let pulse = 22 + (rusty_fx::math::sinf(fx.age as f32 * 0.05) * 8.0) as u32;
                     art.logo_glow.glow(rows, W, y0, lx - 28, ly - 28, pulse, |_| color::hex(ACCENT_GLOW));
                     let h = art.logo.h.max(1);
                     // Il logo è di metallo caldo: chiaro in alto, ruggine in basso, e un lampo che lo attraversa.
                     let shine = (fx.age % 240) as i32 * 6 - 300;
                     art.logo.paint(rows, W, y0, lx, ly, |my| color::mix(color::hex(0xFFE3A3), color::hex(0xD9481A), my as u32 * 32 / h as u32));
                     shine_band(rows, y0, &art.logo, lx, ly, shine);
-                    let blink = 20 + (libm::sinf(fx.age as f32 * 0.08) * 12.0) as u32;
+                    let blink = 20 + (rusty_fx::math::sinf(fx.age as f32 * 0.08) * 12.0) as u32;
                     t.title[0].paint(rows, W, y0, (W as i32 - t.title[0].w as i32) / 2, 250, |_| color::mix(0, color::hex(0xFFB27A), blink.min(32)));
                     for i in 1..4 {
                         self.center(rows, y0, &t.title[i], 300 + (i as i32 - 1) * 34, color::hex(0xC3C8E6));

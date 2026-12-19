@@ -144,9 +144,9 @@ impl BoomArt {
                 let (u, v) = ((x - w as f32 / 2.0) / (w as f32 / 2.0), (y - h as f32 / 2.0) / (h as f32 / 2.0));
                 let a = libm::atan2f(v, u);
                 // Dodici punte, non tutte uguali, come disegnate a mano.
-                let spike = libm::fabsf(libm::sinf(a * 6.0)).powf_lite(0.7);
-                let r = 0.7 + 0.3 * (1.0 - spike) + 0.05 * libm::sinf(a * 17.0);
-                let d = (r - libm::sqrtf(u * u + v * v)) * (w.min(h) as f32 / 2.0) + grow;
+                let spike = libm::fabsf(rusty_fx::math::sinf(a * 6.0)).powf_lite(0.7);
+                let r = 0.7 + 0.3 * (1.0 - spike) + 0.05 * rusty_fx::math::sinf(a * 17.0);
+                let d = (r - rusty_fx::math::sqrtf(u * u + v * v)) * (w.min(h) as f32 / 2.0) + grow;
                 d.clamp(0.0, 1.0)
             })
         };
@@ -194,7 +194,7 @@ impl Fx {
             let (a, v) = (self.dice.range(0.0, core::f32::consts::TAU), self.dice.range(0.3, 1.0) * power);
             let life = self.dice.range(20.0, 46.0) as u16;
             let c = if self.dice.below(3) == 0 { 0xFFFF } else { color };
-            self.sparks.add(Spark { x, y, vx: libm::cosf(a) * v, vy: libm::sinf(a) * v - up, left: life, life, color: c, size: self.dice.below(3) as u8 });
+            self.sparks.add(Spark { x, y, vx: rusty_fx::math::cosf(a) * v, vy: rusty_fx::math::sinf(a) * v - up, left: life, life, color: c, size: self.dice.below(3) as u8 });
         }
     }
 
@@ -294,7 +294,7 @@ impl Fx {
             return (0, 0);
         }
         let k = self.age as f32;
-        ((libm::sinf(k * 2.1) * self.quake) as i32, (libm::sinf(k * 1.3 + 1.0) * self.quake * 0.6) as i32)
+        ((rusty_fx::math::sinf(k * 2.1) * self.quake) as i32, (rusty_fx::math::sinf(k * 1.3 + 1.0) * self.quake * 0.6) as i32)
     }
 }
 
@@ -563,7 +563,7 @@ impl Stage {
                 let y = match t.kind {
                     Kind::Ledge => t.top() as i32,
                     Kind::Hole => GROUND as i32 - 2,
-                    Kind::Fish | Kind::Gold => t.y as i32 - 16 + (libm::sinf(t.age as f32 * 0.08 + t.x) * 3.0) as i32,
+                    Kind::Fish | Kind::Gold => t.y as i32 - 16 + (rusty_fx::math::sinf(t.age as f32 * 0.08 + t.x) * 3.0) as i32,
                     _ => t.y as i32 - tall,
                 } + dy;
                 cast.put(piece, x, y, false, false);
@@ -602,7 +602,7 @@ impl Stage {
                 let head = (x + 14, ground - 84);
                 for k in 0..3 {
                     let a = t.crash as f32 * 0.13 + k as f32 * core::f32::consts::TAU / 3.0;
-                    let (c, s) = (libm::cosf(a), libm::sinf(a));
+                    let (c, s) = (rusty_fx::math::cosf(a), rusty_fx::math::sinf(a));
                     put(if s > 0.0 { Who::Star } else { Who::SmallStar }, head.0 + (c * 28.0) as i32, head.1 + (s * 8.0) as i32);
                 }
             } else if t.flee > 0 && t.flee < FLAT_STEPS {
@@ -789,11 +789,11 @@ impl rusty_sdk::Picture for Frame<'_> {
             match self.mode {
                 Mode::Title => {
                     let (lx, ly) = ((W as i32 - t.logo.w as i32) / 2, 60);
-                    let pulse = 22 + (libm::sinf(fx.age as f32 * 0.05) * 8.0) as u32;
+                    let pulse = 22 + (rusty_fx::math::sinf(fx.age as f32 * 0.05) * 8.0) as u32;
                     t.logo_glow.glow(rows, W, y0, lx - 28, ly - 28, pulse, |_| color::hex(0xFF6A1A));
                     let h = t.logo.h.max(1) as u32;
                     t.logo.paint(rows, W, y0, lx, ly, |my| color::mix(color::hex(0xFFE3A3), color::hex(0xD9481A), my as u32 * 32 / h));
-                    let blink = 20 + (libm::sinf(fx.age as f32 * 0.08) * 12.0) as u32;
+                    let blink = 20 + (rusty_fx::math::sinf(fx.age as f32 * 0.08) * 12.0) as u32;
                     t.start.paint(rows, W, y0, (W as i32 - t.start.w as i32) / 2, 230, |_| color::mix(0, color::hex(0xFFB27A), blink.min(32)));
                     for (i, m) in t.how.iter().enumerate() {
                         Self::center(rows, y0, m, 290 + i as i32 * 34, color::hex(0xD3D8F0));

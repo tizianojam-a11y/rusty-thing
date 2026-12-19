@@ -30,7 +30,7 @@ impl Sparks {
             let side = (2.0 * r + 3.0) as usize;
             let c = side as f32 / 2.0;
             Mask::shape(side, side, |x, y| {
-                let d = libm::sqrtf((x - c) * (x - c) + (y - c) * (y - c));
+                let d = crate::math::sqrtf((x - c) * (x - c) + (y - c) * (y - c));
                 // Un nocciolo pieno e un alone che sfuma.
                 (1.0 - (d - r * 0.35) / (r + 1.0)).clamp(0.0, 1.0)
             })

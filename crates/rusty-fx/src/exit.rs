@@ -4,7 +4,7 @@
 //! con la porta e la freccia, e la scritta. Si disegna una volta all'apertura; a ogni quadro è solo una copia.
 
 use crate::{Mask, Picture, Writer, color, dithered};
-use libm::sqrtf;
+use crate::math::sqrtf;
 
 /// Il tasto, alone compreso, nello schermo da 1024 × 600: in basso al centro, sopra il bordo.
 pub const AREA: Area = Area { x: 512 - 128, y: 456, w: 256, h: 96 };

@@ -7,7 +7,8 @@
 
 use alloc::{vec, vec::Vec};
 use core::f32::consts::{PI, TAU};
-use libm::{atan2f, cosf, sinf, sqrtf};
+use libm::atan2f;
+use rusty_fx::math::{cosf, floorf, sinf, sqrtf};
 use rusty_fx::{Mask, Picture};
 
 type V = (f32, f32);
@@ -187,7 +188,7 @@ fn wobble(q: V) -> f32 {
 /// Un'onda come il seno, da -1 a 1 con periodo 2π, ma a parabole: costa poco.
 fn wave(x: f32) -> f32 {
     let t = x * (0.5 / PI);
-    let f = t - libm::floorf(t) - 0.5;
+    let f = t - floorf(t) - 0.5;
     -16.0 * f * (0.5 - f.abs())
 }
 
@@ -706,7 +707,7 @@ fn cat(c: &Cat, only_head: bool) -> Toon {
 
 /// Dove poggia un piede che corre: `phase` da 0 a 1, metà a terra (scorre indietro) e metà per aria (torna avanti).
 fn stride(base: f32, phase: f32, reach: f32, lift: f32) -> V {
-    let t = (phase - libm::floorf(phase)) * TAU;
+    let t = (phase - floorf(phase)) * TAU;
     let x = base + reach * cosf(t);
     let y = if t < PI { 0.0 } else { lift * sinf(t) };
     (x, y)

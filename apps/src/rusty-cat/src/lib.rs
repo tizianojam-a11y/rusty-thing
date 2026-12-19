@@ -20,10 +20,13 @@ use alloc::boxed::Box;
 use art::Art;
 use game::{Event, Game, Kind, LEVELS, STEP_US};
 use rusty_fx::Writer;
-use rusty_sdk::{App, BAND, button, input, keep, kept, log, now, random, wait_until};
+use rusty_sdk::{App, BAND, aside, button, input, keep, kept, log, now, random, wait_until};
+use toon::Toons;
 use view::{ENGLISH, EXIT, Frame, Fx, ITALIAN, Mode, PAUSE, Stage, Texts};
 
 const SETTLE_US: u64 = 600_000;
+/// I personaggi, quando l'altro core li ha finiti.
+static DRAWN: aside::Shared<Option<Box<Toons>>> = aside::Shared::new(None);
 const MOST_STEPS: u64 = 4;
 const MARK: [u8; 2] = *b"C1";
 /// Passi di corsa dopo il traguardo, con la scritta, prima del cartello.
@@ -88,11 +91,22 @@ impl Meter {
 
 pub fn main(mut app: App) {
     let start = now();
+    // I personaggi li disegna l'altro core, mentre questo fa sfondi e scritte: sono le due metà lunghe dell'avvio.
+    aside::start(|side| {
+        let toons = side.work(|| Box::new(Toons::new()));
+        DRAWN.with(|d| *d = Some(toons));
+        side.ring();
+    });
     let mut writer = Writer::cartoon();
-    let art = Box::new(Art::new());
     let words = if app.english { &ENGLISH } else { &ITALIAN };
     let mut texts = Box::new(Texts::new(words, &mut writer));
     texts.level(&mut writer, 0);
+    let art = Box::new(Art::with(|| loop {
+        if let Some(t) = DRAWN.with(Option::take) {
+            break *t;
+        }
+        wait_until(now() + 1_000);
+    }));
     log!("disegni pronti in {} ms, tile per piano {:?}", (now() - start) / 1000, art.counts());
 
     let mut seed = [0; 4];

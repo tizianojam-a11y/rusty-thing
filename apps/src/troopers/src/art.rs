@@ -386,7 +386,7 @@ fn chute() -> Canvas {
     c.each(|x, y| {
         let (u, v) = ((x - 16.0) / 15.5, (y - 18.0) / 17.0);
         // Cinque spicchi, stretti ai lati come su una cupola, e l'orlo ad archetti.
-        let wide = libm::sqrtf((1.0 - v * v).max(0.01));
+        let wide = rusty_fx::math::sqrtf((1.0 - v * v).max(0.01));
         let slice = (libm::asinf((u / wide).clamp(-1.0, 1.0)) / core::f32::consts::PI + 0.5) * 5.0;
         let part = slice - slice as i32 as f32 - 0.5;
         (u * u + v * v <= 1.0 && y < 17.5 + 12.0 * part * part).then(|| {

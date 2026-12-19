@@ -14,6 +14,7 @@ extern crate std;
 pub mod color;
 mod dirty;
 pub mod exit;
+pub mod math;
 mod mask;
 mod spark;
 

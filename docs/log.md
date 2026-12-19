@@ -17,6 +17,14 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: Rusty-Cat si apre in 1,7 s invece di 5,9
+- Sul tablet il gatto preparava i disegni in 5,9 s, senza segni sullo schermo. Misurato a pezzi: sfondi 3,2 s, personaggi 2,5 s.
+- `rusty_fx::math`: radice quadrata con `fsqrt.s` del chip (`libm` la faceva in software anche sul RISC-V), parte intera
+  senza `libm`, seno e coseno a polinomio con riduzione di Cody e Waite (scarto sotto 2·10⁻⁶ da `libm` fino a 5000 radianti).
+  Li usano i tre giochi e `rusty-fx`. Il Rust stabile non mostra `target_feature = "f"`: l'unità in virgola si riconosce da `zicsr`.
+- Rusty-Cat disegna i personaggi sull'altro core (`aside`) mentre questo fa sfondi e scritte: 1482 e 1630 ms in parallelo.
+- I due core ora sono pari: per scendere ancora bisogna fare meno lavoro sul tablet (disegni preparati quando si compila).
+
 ## 2026-12-19: le scritte dei giochi a cartone animato
 - I tre giochi scrivono con **Bangers** (SIL Open Font License, `crates/rusty-fx/assets/`), scelto fra quattro caratteri liberi
   provati nel gioco vero: Luckiest Guy, Titan One, Lilita One, Bangers. Tutti hanno le lettere accentate.

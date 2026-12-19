@@ -3,7 +3,8 @@
 
 use crate::game::{COLS, HIDDEN, ROWS};
 use alloc::{vec, vec::Vec};
-use libm::{expf, sqrtf};
+use libm::expf;
+use rusty_fx::math::{floorf, sqrtf};
 use rusty_fx::{Mask, Picture, Writer, color::hex, dithered, hash};
 
 pub const W: usize = 1024;
@@ -284,14 +285,14 @@ fn icon(key: Key, x: f32, y: f32) -> f32 {
             let gap = -2.36;
             let (pi, tau) = (core::f32::consts::PI, core::f32::consts::TAU);
             let v = ang - gap + pi;
-            let off = v - tau * libm::floorf(v / tau) - pi;
+            let off = v - tau * floorf(v / tau) - pi;
             let ring = if off.abs() > 0.6 { (r - 13.0).abs() } else { f32::MAX };
             let end = gap + 0.6;
-            let (c, s) = (libm::cosf(end), libm::sinf(end));
+            let (c, s) = (rusty_fx::math::cosf(end), rusty_fx::math::sinf(end));
             let tangent = (s, -c);
             let tip = (13.0 * c + 4.0 * tangent.0, 13.0 * s + 4.0 * tangent.1);
             let barb = |turn: f32| {
-                let (bc, bs) = (libm::cosf(turn), libm::sinf(turn));
+                let (bc, bs) = (rusty_fx::math::cosf(turn), rusty_fx::math::sinf(turn));
                 let back = (-tangent.0 * bc + tangent.1 * bs, -tangent.0 * bs - tangent.1 * bc);
                 segment((x, y), tip, (tip.0 + 10.0 * back.0, tip.1 + 10.0 * back.1))
             };

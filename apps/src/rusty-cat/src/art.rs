@@ -7,7 +7,7 @@
 
 use crate::game::Kind;
 use alloc::{collections::BTreeMap, vec, vec::Vec};
-use libm::{sinf, sqrtf};
+use rusty_fx::math::{sinf, sqrtf};
 use crate::toon::Toons;
 use rusty_fx::hash;
 use rusty_ppu::{Affine, AffineLine, DirectTile, DirectTiles, FP_ONE, Layer, MAX_LAYERS, MapEntry, PlaneInfo, PlaneTiles, Rgb565, Sprite, TILE, TILE_BYTES, TileInfo, Tileset, rgb};
@@ -712,7 +712,13 @@ pub struct Art {
 pub const ROAD_LINES: usize = (H as i32 - ROAD_TOP) as usize;
 
 impl Art {
+    /// Tutto, su un filo solo.
     pub fn new() -> Self {
+        Self::with(Toons::new)
+    }
+
+    /// Gli sfondi e gli oggetti; poi i personaggi, da `toons`: l'app li fa disegnare intanto all'altro core, e qui li aspetta.
+    pub fn with(toons: impl FnOnce() -> Toons) -> Self {
         let pal = palette();
         let tones: Vec<f32> = (0..H).map(|y| (y as f32 / 470.0).powf_lite(1.3) * (SKY.1 - 1) as f32).collect();
         let sky = Plane::new(W / TILE, H / TILE, 0, &pal, |x, y| sky(&tones, x, y));
@@ -735,8 +741,9 @@ impl Art {
         let gold = [cut(swimmer(true, false)), cut(swimmer(true, true))];
         let mouse = [cut(mouse(false)), cut(mouse(true))];
         let lamp = cut(lamp());
+        let toons = toons();
         Self {
-            toons: Toons::new(),
+            toons,
             cast: Tiles::new(t, &pal),
             palette: pal,
             sky,
