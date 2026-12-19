@@ -10,6 +10,8 @@ pub enum Step {
     Left(i8),
     /// Levetta destra: `-1` su, `1` giù.
     Right(i8),
+    /// Levetta sinistra di lato, o frecce destra e sinistra: `-1` a sinistra, `1` a destra.
+    Across(i8),
     /// Un tasto appena premuto: uno dei bit di [`button`].
     Press(u32),
 }
@@ -21,7 +23,7 @@ const LET_GO: i16 = 9_000;
 const FIRST: u64 = 400_000;
 const AGAIN: u64 = 130_000;
 
-/// Le direzioni tenute: una per levetta.
+/// Le direzioni tenute: le due levette in verticale, e la sinistra di lato.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 struct Held {
     dir: i8,
@@ -32,12 +34,12 @@ struct Held {
 #[derive(Default)]
 pub struct Steer {
     buttons: u32,
-    sides: [Held; 2],
+    sides: [Held; 3],
 }
 
 impl Steer {
     pub const fn new() -> Self {
-        Self { buttons: 0, sides: [Held { dir: 0, next: 0 }; 2] }
+        Self { buttons: 0, sides: [Held { dir: 0, next: 0 }; 3] }
     }
 
     /// Una direzione è tenuta: va chiamata [`Steer::update`] a ogni quadro anche se il gamepad tace.
@@ -45,10 +47,17 @@ impl Steer {
         self.sides.iter().any(|s| s.dir != 0)
     }
 
+    /// Come [`Steer::holding`], ma solo su e giù: per le schermate in cui di lato non si va, e dove una levetta spinta di
+    /// lato non deve far ridisegnare niente.
+    pub fn holding_up_down(&self) -> bool {
+        self.sides[..2].iter().any(|s| s.dir != 0)
+    }
+
     /// Ciò che il gamepad chiede in questo istante, al più un passo per levetta e i tasti appena premuti.
     pub fn update(&mut self, pad: &Pad, now: u64, mut out: impl FnMut(Step)) {
         let arrows = (pad.buttons & button::DOWN != 0) as i8 - (pad.buttons & button::UP != 0) as i8;
-        for (i, (y, arrows)) in [(pad.left.1, arrows), (pad.right.1, 0)].into_iter().enumerate() {
+        let sideways = (pad.buttons & button::RIGHT != 0) as i8 - (pad.buttons & button::LEFT != 0) as i8;
+        for (i, (y, arrows)) in [(pad.left.1, arrows), (pad.right.1, 0), (pad.left.0, sideways)].into_iter().enumerate() {
             let held = &mut self.sides[i];
             let stick = match y {
                 y if y >= PUSH => 1,
@@ -70,7 +79,7 @@ impl Steer {
             };
             held.dir = dir;
             if step {
-                out(if i == 0 { Step::Left(dir) } else { Step::Right(dir) });
+                out([Step::Left, Step::Right, Step::Across][i](dir));
             }
         }
         let pressed = pad.buttons & !self.buttons & !(button::UP | button::DOWN | button::LEFT | button::RIGHT);
@@ -115,6 +124,15 @@ mod tests {
         assert!(!s.holding());
         // Su, con l'altra levetta.
         assert_eq!(steps(&mut s, Pad { right: (0, -20_000), ..Pad::IDLE }, 10_000_000), [Step::Right(-1)]);
+        // Di lato, con la levetta sinistra o con le frecce; e anche questo si ripete.
+        let left = Pad { left: (-30_000, 0), ..Pad::IDLE };
+        assert_eq!(steps(&mut s, left, 20_000_000), [Step::Across(-1)]);
+        assert_eq!(steps(&mut s, left, 20_000_000 + FIRST), [Step::Across(-1)]);
+        assert_eq!(steps(&mut s, Pad { buttons: button::RIGHT, ..Pad::IDLE }, 30_000_000), [Step::Across(1)]);
+        // In diagonale: un passo per asse.
+        let both = Pad { left: (30_000, 30_000), ..Pad::IDLE };
+        assert_eq!(steps(&mut s, Pad::IDLE, 40_000_000), []);
+        assert_eq!(steps(&mut s, both, 40_000_001), [Step::Left(1), Step::Across(1)]);
     }
 
     #[test]

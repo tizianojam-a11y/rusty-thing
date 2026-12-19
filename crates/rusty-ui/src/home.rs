@@ -442,7 +442,7 @@ impl HomeScreen {
     /// Qualcosa cambia da solo: `handle` va chiamata a ogni quadro anche se il touch tace.
     pub fn animating(&self) -> bool {
         match self.view {
-            View::Space => self.power < 256 || self.thumb.is_some() || self.left.moving() || self.right.moving() || self.steer.holding(),
+            View::Space => self.power < 256 || self.thumb.is_some() || self.left.moving() || self.right.moving() || self.steer.holding_up_down(),
             View::Folder(_) => false,
             View::Running(_) => self.settings.animating(),
         }

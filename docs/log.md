@@ -17,6 +17,19 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: il fuoco comune (J2)
+- `rusty_ui::focus`: ogni schermata dà i rettangoli dei suoi controlli; `nearest` sceglie il più vicino nella direzione
+  chiesta. Conta chi sta davanti (centro e bordo lontano oltre quelli di partenza); vince la distanza in avanti più il
+  doppio di quella di fianco, e a parità il centro più allineato, così in una colonna si resta nella colonna.
+  `Focus` tiene la scelta e la sua scintilla (`set`, `step`, `drop` quando si torna al dito, `follow` quando i controlli
+  si spostano).
+- `Steer` dà anche `Step::Across`: frecce destra e sinistra, e la levetta sinistra di lato, con la stessa ripetizione
+  (400/130 ms). Prima le frecce di lato erano scartate. La home, che di lato non va, guarda solo su e giù
+  (`holding_up_down`): una levetta spinta di lato lì non ridisegna niente (la prova `stick_movements_cost_nothing_here`
+  se n'è accorta).
+- Prove: da ogni controllo si arriva a ogni altro nel menu delle impostazioni, in una riga sotto un cursore largo e in una
+  griglia sfalsata; i rettangoli vuoti non si scelgono.
+
 ## 2026-12-19: la scintilla, proposta (J1)
 - `rusty_ui::spark::Spark`: il segno del controllo scelto col gamepad. Una pista verde di 2 pixel sotto il controllo, con
   le piazzole alle estremità; una scintilla con la coda la percorre (0,9 s, poi una pausa). Quando la scelta cambia, la
