@@ -506,7 +506,11 @@ impl Art {
     /// aspetta.
     pub fn with(world: u8, toons: impl FnOnce() -> Toons) -> Self {
         let scene = crate::world::scene(world);
-        Self { scene, toons: toons() }
+        let mut toons = toons();
+        if world == 1 {
+            toons.foe = crate::toon::Critter::crow();
+        }
+        Self { scene, toons }
     }
 
     pub fn palette(&self) -> &[Rgb565; 256] {

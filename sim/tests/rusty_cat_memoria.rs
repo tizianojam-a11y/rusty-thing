@@ -28,10 +28,18 @@ fn la_memoria_sta_nella_scheda() {
     let base = NOW.load(Relaxed);
     TOP.store(base, Relaxed);
     let mut writer = rusty_fx::Writer::cartoon();
-    let art = Art::new();
+    let mut art = Art::new();
     let mut texts = Texts::new(&ITALIAN, &mut writer);
     let (mut game, mut fx, mut stage) = (Game::new(7), Fx::new(7), Stage::new());
     for i in 0..20000u32 {
+        // Due volte si cambia mondo, come al cartello del livello: per un momento ci sono due scenari e due inseguitori.
+        if i == 7000 || i == 14000 {
+            let world = (i / 7000) as u8;
+            let next = Box::new((rusty_cat::world::scene(world), Some(rusty_cat::toon::Critter::of(world))));
+            let (scene, foe) = *next;
+            art.scene = scene;
+            art.toons.foe = foe.unwrap();
+        }
         game.step(i % 40 < 10, i % 40 == 0);
         fx.react(&game, &ITALIAN, &mut writer);
         fx.step();

@@ -244,8 +244,18 @@ mod scene {
 
     #[test]
     fn i_disegni() {
+        disegni(Art::new(), "cat-toons");
+    }
+
+    #[test]
+    fn il_corvo() {
+        let mut art = Art::new();
+        art.toons.foe = rusty_cat::toon::Critter::crow();
+        disegni(art, "cat-crow");
+    }
+
+    fn disegni(art: Art, name: &str) {
         // Tutti i disegni, ingranditi due volte, su uno sfondo di notte.
-        let art = Art::new();
         let mut who: Vec<Who> = (0..8).map(Who::Run).collect();
         who.extend([Who::Rise, Who::Fall, Who::Land, Who::Hurt]);
         who.extend((0..6).map(Who::Spin));
@@ -270,6 +280,6 @@ mod scene {
                 big[y * w * 2 + x] = fb[y / 2 * w + x / 2];
             }
         }
-        save("cat-toons", &big, w * 2, h * 2);
+        save(name, &big, w * 2, h * 2);
     }
 }

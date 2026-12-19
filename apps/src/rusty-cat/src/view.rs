@@ -461,11 +461,11 @@ impl Who {
             Who::Land => &t.land,
             Who::Hurt => &t.hurt,
             Who::Spin(i) => &t.spin[i as usize],
-            Who::Chase(i) => &t.chase[i as usize],
-            Who::Flee(i) => &t.flee[i as usize],
-            Who::Flat => &t.flat,
-            Who::Splat => &t.splat,
-            Who::Dazed(i) => &t.dazed[i as usize],
+            Who::Chase(i) => &t.foe.chase[i as usize],
+            Who::Flee(i) => &t.foe.flee[i as usize],
+            Who::Flat => &t.foe.flat,
+            Who::Splat => &t.foe.splat,
+            Who::Dazed(i) => &t.foe.dazed[i as usize],
             Who::Star => &t.star,
             Who::SmallStar => &t.small_star,
             Who::Zoom => &t.zoom,
@@ -600,7 +600,7 @@ impl Stage {
                 put(who, x, ground);
                 self.shades.push(Shade { mask: 4, x: x + 4, y: ground, depth: 14 });
                 // Tre stelline girano attorno alla testa: quelle dietro più piccole.
-                let head = (x + 14, ground - 84);
+                let head = (x + toons.foe.head.0, ground + toons.foe.head.1);
                 for k in 0..3 {
                     let a = t.crash as f32 * 0.13 + k as f32 * core::f32::consts::TAU / 3.0;
                     let (c, s) = (rusty_fx::math::cosf(a), rusty_fx::math::sinf(a));
@@ -610,7 +610,7 @@ impl Stage {
                 put(Who::Flat, mid, ground);
                 self.shades.push(Shade { mask: 4, x: mid, y: ground, depth: 14 });
             } else if t.flee > 0 {
-                put(Who::Zoom, mid - 40, ground);
+                put(Who::Zoom, mid - 40, ground - toons.foe.lift);
                 put(Who::Flee((t.flee / 2 % DOG_FRAMES as u32) as u8), mid, ground);
                 self.shades.push(Shade { mask: 4, x: mid, y: ground, depth: 14 });
             } else {
@@ -719,7 +719,7 @@ impl rusty_sdk::Picture for Frame<'_> {
         // Le ombre, poi i personaggi.
         let toons = &art.toons;
         for s in &self.stage.shades {
-            let m = if s.mask == 4 { &toons.dog_shadow } else { &toons.shadow[s.mask as usize] };
+            let m = if s.mask == 4 { &toons.foe.shadow } else { &toons.shadow[s.mask as usize] };
             let y = s.y - m.h as i32 / 2;
             if band.1 > y && band.0 < y + m.h as i32 {
                 m.shade(rows, W, y0, s.x - m.w as i32 / 2, y, s.depth);

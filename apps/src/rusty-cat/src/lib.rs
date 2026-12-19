@@ -22,14 +22,14 @@ use art::{Art, Scene};
 use game::{Event, Game, Kind, LEVELS, STEP_US};
 use rusty_fx::Writer;
 use rusty_sdk::{App, BAND, aside, button, input, keep, kept, log, now, random, wait_until};
-use toon::Toons;
+use toon::{Critter, Toons};
 use view::{ENGLISH, EXIT, Frame, Fx, ITALIAN, Mode, PAUSE, Stage, Texts};
 
 const SETTLE_US: u64 = 600_000;
 /// I personaggi, quando l'altro core li ha finiti.
 static DRAWN: aside::Shared<Option<Box<Toons>>> = aside::Shared::new(None);
 /// Lo scenario del livello dopo, disegnato dall'altro core mentre si guarda il cartello.
-static NEXT: aside::Shared<Option<Box<Scene>>> = aside::Shared::new(None);
+static NEXT: aside::Shared<Option<Box<(Scene, Option<Critter>)>>> = aside::Shared::new(None);
 const MOST_STEPS: u64 = 4;
 const MARK: [u8; 2] = *b"C1";
 /// Passi di corsa dopo il traguardo, con la scritta, prima del cartello.
@@ -168,17 +168,23 @@ pub fn main(mut app: App) {
             _ => {}
         }
         // Lo scenario nuovo, quando è pronto; e quello che serve, se non c'è.
-        if let Some(scene) = building.and_then(|_| NEXT.with(Option::take)) {
-            art.scene = *scene;
+        if let Some(next) = building.and_then(|_| NEXT.with(Option::take)) {
+            let (scene, foe) = *next;
+            art.scene = scene;
+            if let Some(foe) = foe {
+                art.toons.foe = foe;
+            }
             world = building.take().unwrap_or(0);
             fresh = true;
         }
         let want = if matches!(mode, Mode::Over | Mode::Won) { 0 } else { LEVELS[game.level as usize].world };
         if want != world && building.is_none() {
             building = Some(want);
+            // Il corvo sta solo sui tetti: chi insegue si rifà quando cambia.
+            let new_foe = (want == 1) != art.toons.foe.flies();
             aside::start(move |side| {
-                let scene = side.work(|| Box::new(world::scene(want)));
-                NEXT.with(|n| *n = Some(scene));
+                let next = side.work(|| Box::new((world::scene(want), new_foe.then(|| Critter::of(want)))));
+                NEXT.with(|n| *n = Some(next));
                 side.ring();
             });
         }

@@ -17,6 +17,14 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: il corvo dei tetti
+- Sui tetti il cane diventa un corvo (`toon::Critter`): cammina impettito verso il gatto gracchiando, schiacciato apre le
+  ali, poi vola via sbattendole e si spiaccica contro il comignolo, e resta seduto con gli occhi a spirale. Stesse mosse
+  e stessa scatola d'urto del cane (il corpo è della stessa misura). Si rifà sull'altro core insieme allo scenario,
+  solo quando cambia chi insegue.
+- Memoria: al cambio di mondo per un momento ci sono due scenari e due inseguitori, il picco va da 3046 a 5464 KB; la
+  prova ora fa i due cambi e la scheda chiede 8704 KB (le altre app arrivano a 20 MB).
+
 ## 2026-12-19: Rusty-Cat a nove livelli, coi mondi a giro
 - Nove livelli: vicolo, tetti, porto, poi di nuovo, più in fretta (scelto dalla persona: "mondi a giro"). Ogni livello è un
   poco più difficile del precedente (`game::level`): velocità da 5,2-6,8 a 6,4-8,2, ostacoli più fitti e più cattivi; con

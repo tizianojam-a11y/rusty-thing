@@ -994,6 +994,254 @@ fn dog_dazed(lean: f32) -> Dog {
     d
 }
 
+/// Il corvo dei tetti: nero col riflesso blu, la pancia più chiara, tre piume ritte in testa e il becco giallo.
+const FEATHER: Rgb = Rgb::hex(0x2A2E48);
+const BELLY: Rgb = Rgb::hex(0x4A5274);
+const BEAK: Rgb = Rgb::hex(0xF4A830);
+const SHIN: Rgb = Rgb::hex(0xE0862C);
+
+/// Una posa del corvo. `lift`: quanto sta in aria, in volo.
+#[derive(Clone, Copy)]
+struct Crow {
+    bob: f32,
+    tilt: f32,
+    feet: [V; 2],
+    head: V,
+    nod: f32,
+    /// L'ala: 0 chiusa sul fianco; aperta, l'angolo di quanto è alzata.
+    wing: Option<f32>,
+    eyes: Eyes,
+    look: V,
+    /// Il becco aperto: gracchia o strilla.
+    caw: bool,
+    lift: f32,
+    shape: Shape,
+}
+
+impl Crow {
+    fn base(flip: bool) -> Self {
+        Self {
+            bob: 0.0,
+            tilt: 0.0,
+            feet: [(6.0, 0.0), (-4.0, 0.0)],
+            head: (0.0, 0.0),
+            nod: 0.0,
+            wing: None,
+            eyes: Eyes::Mean,
+            look: (1.0, 0.0),
+            caw: false,
+            lift: 0.0,
+            shape: Shape::new(1.0, 1.0, 0.0, (0.0, 0.0), CROW_SCALE, flip),
+        }
+    }
+}
+
+const CROW_SCALE: f32 = 1.0;
+
+/// Un'ala aperta dalla spalla `at`, girata di `a` (0 tesa in avanti): il braccio tondo e quattro penne lunghe a
+/// dita, aperte a ventaglio verso il bordo di dietro.
+fn wing(s: &mut Sheet, at: V, a: f32, tone: Rgb, look: Look) {
+    let w = |v: V| add(at, turn(v, a));
+    let box_of = |p: V, q: V, r: f32| (sub(p.min_v(q), (r, r)), add(p.max_v(q), (r, r)));
+    // Le penne prima, sotto il braccio: le più lunghe in punta.
+    for k in 0..4 {
+        let kf = k as f32;
+        let (f0, f1) = (w((20.0 + 4.0 * kf, -1.0 - 2.0 * kf)), w((52.0 - 4.0 * kf, -4.0 - 8.0 * kf)));
+        s.blob(box_of(f0, f1, 8.0), THIN, move |q| limb(q, f0, f1, 4.6, 2.4), move |_, _| tone.mix(BELLY, 0.12 * kf));
+    }
+    let (c, r) = (w((14.0, -4.0)), Rot::new(a));
+    let (s0, s1) = (w((0.0, 0.0)), w((26.0, -3.0)));
+    s.blob(box_of(s0, s1, 14.0), look, move |q| smin(oval(q, c, (16.0, 8.5), r), limb(q, s0, s1, 6.0, 5.0), 4.0), move |q, k| {
+        tone.mix(BELLY, 0.3 * cover(circle(q, w((10.0, -6.0)), 6.0) * k))
+    });
+}
+
+fn crow(c: &Crow) -> Toon {
+    let mut s = Sheet::new(180, 190, (90.0, 170.0), c.shape);
+    let at = |v: V| add((0.0, -30.0 - c.lift + c.bob), turn(v, c.tilt));
+    let hip = at((-2.0, 14.0));
+    // Le zampe sottili, a stecco, con tre dita: in volo raccolte sotto.
+    for (i, foot) in c.feet.into_iter().enumerate() {
+        let foot = if c.lift > 0.0 { add(hip, (-10.0 - 4.0 * i as f32, 10.0)) } else { foot };
+        let top = add(hip, (i as f32 * -3.0, 0.0));
+        let tone = if i == 0 { SHIN } else { SHIN.tint(FAR) };
+        let mid = add(mul(add(top, foot), 0.5), (3.0, 0.0));
+        s.line(&[top, mid, foot], (3.2, 2.4), 0.0, INK);
+        s.line(&[top, mid, foot], (1.8, 1.2), 0.0, tone);
+        for d in [(7.0, 0.5), (4.0, 1.5), (-5.0, 0.5)] {
+            s.line(&[foot, add(foot, d)], (1.8, 1.4), 0.0, tone);
+        }
+    }
+    // Con le ali aperte, quella lontana dietro a tutto.
+    let shoulder = at((2.0, -6.0));
+    if let Some(a) = c.wing {
+        wing(&mut s, add(shoulder, (-4.0, -2.0)), a + 0.3, FEATHER.tint(FAR), PART);
+    }
+    // La coda: tre penne a ventaglio.
+    let root = at((-16.0, 2.0));
+    let tips = [at((-48.0, -12.0)), at((-53.0, -2.0)), at((-47.0, 8.0))];
+    let tail = move |q: V| smin(smin(limb(q, root, tips[0], 6.5, 4.6), limb(q, root, tips[1], 6.5, 4.8), 3.0), limb(q, root, tips[2], 6.5, 4.6), 3.0);
+    s.blob((at((-60.0, -22.0)).min_v(at((-60.0, 18.0))), at((-8.0, 18.0)).max_v(at((-8.0, -22.0)))), PART, tail, |_, _| FEATHER.tint(FAR));
+    // Il corpo a goccia, con la pancia più chiara.
+    let (chest, back, belly, spin) = (at((6.0, 0.0)), at((-14.0, -2.0)), at((8.0, 8.0)), Rot::new(-0.2 + c.tilt));
+    let body = move |q: V| smin(oval(q, chest, (19.0, 17.0), spin), circle(q, back, 11.0), 10.0);
+    s.blob((at((-32.0, -26.0)).min_v(at((-32.0, 26.0))), at((30.0, 26.0)).max_v(at((30.0, -26.0)))), BODY, body, |q, k| {
+        FEATHER.mix(BELLY, cover(oval(q, belly, (12.0, 8.0), spin) * k))
+    });
+    // La testa tonda, col ciuffo di tre piume.
+    let hc = add(at((22.0, -20.0)), c.head);
+    let h = |v: V| add(hc, turn(v, c.nod));
+    for (x, a, l) in [(-6.0, -0.5, 12.0), (-1.0, -0.15, 14.0), (4.0, 0.25, 10.0)] {
+        let (r0, r1) = (h((x, -11.0)), h((x + sinf(a) * l, -11.0 - cosf(a) * l)));
+        s.blob((sub(r0.min_v(r1), (5.0, 5.0)), add(r0.max_v(r1), (5.0, 5.0))), THIN, |q| limb(q, r0, r1, 2.6, 1.0), |_, _| FEATHER);
+    }
+    s.blob((sub(hc, (18.0, 18.0)), add(hc, (18.0, 18.0))), HEAD, |q| circle(q, hc, 14.0), |_, _| FEATHER);
+    // Il becco: sopra e sotto, aperto se gracchia.
+    let open = if c.caw { 5.0 } else { 0.0 };
+    let upper = [h((9.0, -4.0)), h((31.0, 1.0)), h((9.0, 3.0))];
+    let lower = [h((9.0, 3.0)), h((26.0, 4.0 + open)), h((9.0, 7.0 + open * 0.4))];
+    if c.caw {
+        let inside = [h((10.0, 1.0)), h((24.0, 3.0 + open * 0.6)), h((10.0, 5.0 + open * 0.4))];
+        s.blob((h((6.0, -6.0)), h((34.0, 14.0))), FLAT, |q| poly(q, &inside), |_, _| MOUTH);
+    }
+    s.blob((h((5.0, 0.0)), h((32.0, 16.0))), SHINY, |q| poly(q, &lower) - 0.6, |_, _| BEAK.tint(FAR));
+    s.blob((h((5.0, -8.0)), h((35.0, 8.0))), SHINY, |q| poly(q, &upper) - 0.6, |_, _| BEAK);
+    eyes(&mut s, h((4.0, -4.0)), (8.0, -0.6), (5.0, 6.0), c.nod, c.eyes, c.look, 1.0);
+    let (b0, b1) = match c.eyes {
+        Eyes::Mean => (h((-4.0, -13.0)), h((12.0, -7.0))),
+        Eyes::Wide => (h((-4.0, -13.0)), h((11.0, -15.5))),
+        _ => (h((-4.0, -12.0)), h((11.0, -12.0))),
+    };
+    s.line(&bez(b0, add(mul(add(b0, b1), 0.5), (0.0, -1.5)), b1), (2.8, 1.4), 0.6, INK);
+    // L'ala vicina: ripiegata sul fianco, o aperta.
+    match c.wing {
+        Some(a) => wing(&mut s, shoulder, a, FEATHER, BODY),
+        None => {
+            let (w0, w1, wr) = (at((4.0, -6.0)), at((-22.0, 4.0)), Rot::new(0.35 + c.tilt));
+            s.blob((at((-34.0, -18.0)).min_v(at((-34.0, 14.0))), at((18.0, 14.0)).max_v(at((18.0, -18.0)))), PART, move |q| smin(oval(q, add(mul(add(w0, w1), 0.5), (0.0, 0.0)), (16.0, 9.0), wr), limb(q, w0, w1, 6.0, 3.0), 4.0), |_, _| FEATHER.mix(BELLY, 0.18));
+            for k in 0..3 {
+                let p = at((-6.0 - k as f32 * 6.0, 2.0 + k as f32 * 1.4));
+                s.line(&[p, add(p, turn((-7.0, 2.0), c.tilt))], (1.4, 0.6), 0.0, INK);
+            }
+        }
+    }
+    s.done()
+}
+
+/// Cammina impettito verso il gatto, a passi corti, la testa che va avanti e indietro.
+fn crow_walk(p: f32) -> Crow {
+    let mut c = Crow::base(true);
+    c.bob = -1.6 * cosf(p * TAU * 2.0).abs();
+    c.feet = [stride(6.0, p, 9.0, 7.0), stride(-4.0, p + 0.5, 9.0, 7.0)];
+    c.head = (3.0 * sinf(p * TAU * 2.0), 0.0);
+    c.tilt = 0.05 * sinf(p * TAU * 2.0);
+    c.caw = (p * 6.0) as u32 % 6 == 0;
+    c
+}
+
+/// Vola via sbattendo le ali, spaventato.
+fn crow_fly(p: f32) -> Crow {
+    let mut c = Crow::base(false);
+    let flap = sinf(p * TAU);
+    c.lift = 34.0 + 6.0 * flap;
+    // Su quasi dritta, poi giù fino a tesa all'indietro: mai davanti alla testa.
+    c.wing = Some(-2.2 + 0.9 * flap);
+    c.tilt = 0.18;
+    c.eyes = Eyes::Wide;
+    c.look = (-0.6, -0.2);
+    c.caw = true;
+    c
+}
+
+/// Schiacciato dal salto del gatto, ali fuori.
+fn crow_flat() -> Crow {
+    let mut c = Crow::base(true);
+    c.wing = Some(-2.9);
+    c.eyes = Eyes::Shut;
+    c.caw = true;
+    c.bob = 8.0;
+    c.shape = Shape::new(1.32, 0.56, 0.0, (0.0, 0.0), CROW_SCALE, true);
+    c
+}
+
+/// Spiaccicato contro il comignolo alla sua destra, in volo: ali e zampe aperte.
+fn crow_splat() -> Crow {
+    let mut c = Crow::base(false);
+    c.lift = 30.0;
+    c.wing = Some(-1.7);
+    c.eyes = Eyes::Shut;
+    c.caw = true;
+    c.feet = [(10.0, -4.0), (-2.0, -2.0)];
+    c.shape = Shape::new(0.62, 1.12, 0.0, (40.0, -60.0), CROW_SCALE, false);
+    c
+}
+
+/// Seduto per terra, stordito, che oscilla di `lean`.
+fn crow_dazed(lean: f32) -> Crow {
+    let mut c = Crow::base(false);
+    c.bob = 10.0;
+    c.tilt = -0.35;
+    c.head = (-4.0, 6.0);
+    c.nod = 0.3 + lean;
+    c.eyes = Eyes::Dizzy;
+    c.caw = true;
+    c.feet = [(16.0, 0.0), (10.0, 0.0)];
+    c.shape = Shape::new(1.0, 1.0, lean, (-10.0, 0.0), CROW_SCALE, false);
+    c
+}
+
+/// Chi insegue il gatto in un mondo: il cane, o il corvo sui tetti. Le stesse mosse, disegni diversi.
+pub struct Critter {
+    pub chase: Vec<Toon>,
+    pub flee: Vec<Toon>,
+    pub flat: Toon,
+    pub splat: Toon,
+    pub dazed: [Toon; 2],
+    pub shadow: Mask,
+    /// Dove girano le stelline, dal punto in terra davanti a lui.
+    pub head: (i32, i32),
+    /// Quanto sta in aria mentre scappa: l'ombra resta in terra, le righe della corsa salgono con lui.
+    pub lift: i32,
+}
+
+impl Critter {
+    pub fn dog() -> Self {
+        Self {
+            chase: (0..DOG_FRAMES).map(|i| dog(&dog_run(i as f32 / DOG_FRAMES as f32, true))).collect(),
+            flee: (0..DOG_FRAMES).map(|i| dog(&dog_flee(i as f32 / DOG_FRAMES as f32))).collect(),
+            flat: dog(&dog_flat()),
+            splat: dog(&dog_splat()),
+            dazed: [dog(&dog_dazed(-0.06)), dog(&dog_dazed(0.06))],
+            shadow: shadow(104, 18),
+            head: (14, -84),
+            lift: 0,
+        }
+    }
+
+    pub fn crow() -> Self {
+        Self {
+            chase: (0..DOG_FRAMES).map(|i| crow(&crow_walk(i as f32 / DOG_FRAMES as f32))).collect(),
+            flee: (0..DOG_FRAMES).map(|i| crow(&crow_fly(i as f32 / DOG_FRAMES as f32))).collect(),
+            flat: crow(&crow_flat()),
+            splat: crow(&crow_splat()),
+            dazed: [crow(&crow_dazed(-0.06)), crow(&crow_dazed(0.06))],
+            shadow: shadow(84, 16),
+            head: (10, -70),
+            lift: 34,
+        }
+    }
+
+    /// Chi insegue nel mondo `world`.
+    pub fn of(world: u8) -> Self {
+        if world == 1 { Self::crow() } else { Self::dog() }
+    }
+
+    /// È il corvo?
+    pub fn flies(&self) -> bool {
+        self.lift > 0
+    }
+}
+
 /// Una stellina gialla col contorno, per le teste che girano.
 fn star(r: f32) -> Toon {
     let mut s = Sheet::new(40, 40, (20.0, 20.0), Shape::new(1.0, 1.0, 0.0, (0.0, 0.0), 1.0, false));
@@ -1023,11 +1271,8 @@ pub struct Toons {
     pub land: Toon,
     pub hurt: Toon,
     pub spin: Vec<Toon>,
-    pub chase: Vec<Toon>,
-    pub flee: Vec<Toon>,
-    pub flat: Toon,
-    pub splat: Toon,
-    pub dazed: [Toon; 2],
+    /// Chi insegue: cambia col mondo, insieme allo scenario.
+    pub foe: Critter,
     pub star: Toon,
     pub small_star: Toon,
     pub zoom: Toon,
@@ -1035,7 +1280,6 @@ pub struct Toons {
     pub head: Toon,
     /// L'ombra morbida sotto i piedi, grande e più piccola per quando si sta in aria.
     pub shadow: [Mask; 4],
-    pub dog_shadow: Mask,
 }
 
 pub const RUN_FRAMES: usize = 8;
@@ -1062,17 +1306,12 @@ impl Toons {
             land: cat(&cat_land(), false),
             hurt: cat(&cat_hurt(), false),
             spin: (0..SPIN_FRAMES).map(|i| cat(&cat_spin(i as f32 * TAU / SPIN_FRAMES as f32), false)).collect(),
-            chase: (0..DOG_FRAMES).map(|i| dog(&dog_run(i as f32 / DOG_FRAMES as f32, true))).collect(),
-            flee: (0..DOG_FRAMES).map(|i| dog(&dog_flee(i as f32 / DOG_FRAMES as f32))).collect(),
-            flat: dog(&dog_flat()),
-            splat: dog(&dog_splat()),
-            dazed: [dog(&dog_dazed(-0.06)), dog(&dog_dazed(0.06))],
+            foe: Critter::dog(),
             star: star(9.0),
             small_star: star(6.0),
             zoom: zoom(),
             head: cat(&head, true),
             shadow: [shadow(84, 16), shadow(68, 13), shadow(52, 10), shadow(38, 8)],
-            dog_shadow: shadow(104, 18),
         }
     }
 }
@@ -1090,7 +1329,14 @@ mod tests {
     #[test]
     fn ogni_disegno_ha_qualcosa_e_il_suo_punto() {
         let t = Toons::new();
-        for toon in t.run.iter().chain(&t.spin).chain(&t.chase).chain(&t.flee).chain([&t.rise, &t.fall, &t.land, &t.hurt, &t.flat, &t.splat, &t.head]) {
+        let crow = Critter::crow();
+        for f in [&t.foe, &crow] {
+            for toon in f.chase.iter().chain(&f.flee).chain([&f.flat, &f.splat, &f.dazed[0], &f.dazed[1]]) {
+                assert!(toon.pic.w > 20 && toon.pic.h > 20, "{} x {}", toon.pic.w, toon.pic.h);
+                assert!(toon.pic.alpha.contains(&32) && toon.pic.alpha.contains(&0));
+            }
+        }
+        for toon in t.run.iter().chain(&t.spin).chain([&t.rise, &t.fall, &t.land, &t.hurt, &t.head]) {
             assert!(toon.pic.w > 20 && toon.pic.h > 20, "{} x {}", toon.pic.w, toon.pic.h);
             assert!(toon.pic.alpha.contains(&32) && toon.pic.alpha.contains(&0));
         }
