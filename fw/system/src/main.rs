@@ -34,11 +34,12 @@ use esp_hal::{
     clock::cpu_clock,
     efuse::chip_revision,
     gpio::{Level, Output, OutputConfig},
+    i2s::master::{Channels, DataFormat, I2s, TdmConfig, TdmUnitConfig},
     main,
     rtc_cntl::Rtc,
     sdmmc::{Config, SdHostController, SlotConfig},
     system::{Cpu, CpuControl, software_reset},
-    time::Duration,
+    time::{Duration, Rate},
 };
 use log::info;
 use rusty_bundle::Launch;
@@ -1046,7 +1047,22 @@ fn main() -> ! {
         rt::spawn("sonda", 30, core, STACKS[i].take(), move || latency(i));
     }
 
-    rt::spawn("suono", PRIO_SOUND, Cpu::AppCpu, SOUND.take(), move || sound::run(sound_memory));
+    // Sul core 0, come touch e camera: il bus I2C del codec ha le sue interruzioni lì.
+    let sound_parts = {
+        let unit = TdmUnitConfig::new_tdm_philips()
+            .with_sample_rate(Rate::from_hz(rusty_audio::RATE))
+            .with_channels(Channels::STEREO)
+            .with_data_format(DataFormat::Data16Channel16);
+        let i2s = I2s::new(p.I2S0, p.DMA_CH0, TdmConfig::new_tdm_philips().with_tx_config(unit).with_rx_config(unit))
+            .expect("I2S del suono")
+            .with_mclk(p.GPIO13);
+        sound::Parts {
+            tx: i2s.i2s_tx.with_bclk(p.GPIO12).with_ws(p.GPIO10).with_dout(p.GPIO9).build(),
+            amp: Output::new(p.GPIO11, Level::Low, OutputConfig::default()),
+            bus,
+        }
+    };
+    rt::spawn("suono", PRIO_SOUND, Cpu::ProCpu, SOUND.take(), move || sound::run(sound_memory, sound_parts));
 
     #[cfg(feature = "cast")]
     {

@@ -11,12 +11,14 @@ pub mod jpeg;
 pub mod pixels;
 pub mod diag;
 pub mod dice;
+pub mod es8311;
 pub mod fate;
 pub mod gt911;
 pub mod h264;
 pub mod jd9165;
 pub mod panel;
 pub mod pc;
+pub mod ring;
 #[cfg_attr(feature = "usb-boot", path = "settings_ram.rs")]
 pub mod settings;
 #[cfg(not(feature = "usb-boot"))]

@@ -6,6 +6,31 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-19: la cassa (tappa E): ES8311 a 48 kHz su un anello DMA
+
+- **Il codec** (`fw/bsp/src/es8311.rs`): la sequenza di `fw/audio`, già provata sulla scheda a 16 kHz, portata a 48 kHz
+  con MCLK a 12,288 MHz. Dalla tabella dei clock di Espressif (esp-adf `es8311.c`) la riga 12288000/48000 differisce
+  dalla 16 kHz solo per `dac_osr` (registro 0x04 = 0x10). Si configura dal bus I2C del touch, un registro alla volta;
+  all'avvio risponde con l'identità 83 11.
+- **L'uscita** (`fw/system/src/sound.rs`): I2S0 col canale 0 del DMA AHB, amplificatore su GPIO11 acceso solo mentre
+  suona (spento dopo mezzo secondo di silenzio, l'anello parte pieno di zeri contro lo schiocco). Mentre suona l'orologio
+  è il DMA: si calcola un blocco quando ne ha liberato uno, 2 blocchi davanti, 10–15 ms tra il calcolo e la cassa.
+  Buffer, mixer e blocco in PSRAM: alle app non si toglie RAM interna, tranne 64 byte di descrittori.
+- **Trovato coi dati, un livello alla volta.** Col flusso DMA di esp-hal (`DmaTxStreamBuf`) il DMA si fermava 2–5 volte
+  al minuto "15 ms dopo l'ultimo blocco", con il posto libero fermo a 960 byte. Nel codice di esp-hal: a ogni blocco la
+  CPU invalida la riga dei descrittori, li modifica e la riscrive tutta. Se nel frattempo il DMA segna "finito" un
+  descrittore vicino, la riscrittura lo cancella e quel posto sembra occupato per sempre. Con la PSRAM le righe sono da
+  128 byte. Prima ho provato i descrittori nella RAM senza cache, ma il DMA AHB non accetta quegli indirizzi
+  (DescriptorError). Poi la soluzione di ESP-IDF, un driver nuovo: `fw/bsp/src/ring.rs`, un anello chiuso di 4
+  descrittori scritti una volta sola, senza controllo del proprietario né riscrittura dal DMA; la posizione si legge da
+  `OUT_DSCR` del canale (PAC `ahb_dma::ch`), e la volta prima lascia un valore vecchio che si ignora finché il DMA non è
+  sul blocco 0 o 1. Risultato: 0 ritardi su 12 partenze in 95 s col robot e la trasmissione accesa.
+- **Misure**: sintesi 150–190 us a blocco sul core 0 (3–4% di un core, solo mentre suona; sul core 1 erano 82–98 us: il
+  core 0 divide la PSRAM col codificatore); pila del suono 2,0 KB su 3. Rusty-Cat 247 quadri con trasmissione e suono,
+  come senza suono.
+- **Non provato**: sentirlo. La scheda non ha una cassa collegata; il percorso I2S→codec era provato in `fw/audio` con
+  la copia interna del DAC.
+
 ## 2026-12-19: il suono nella trasmissione (T5): dalla scheda al PC, e niente pacchetti nel silenzio
 
 - **Sulla scheda** (`fw/system/src/sound.rs`): un task a priorità 24 calcola un blocco da 5 ms con `rusty-audio` e lo

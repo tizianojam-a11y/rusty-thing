@@ -29,7 +29,7 @@ Riguardano l'esemplare di sviluppo, non il modello.
 ## Non accertati
 | componente | cosa sappiamo | come si verifica |
 | --- | --- | --- |
-| Altoparlante | **nessuna cassa rilevata**: `fw/audio` suona 800 e 1000 Hz, all'orecchio, vicino alla scheda, non si sente niente e il microfono nemmeno, con GPIO11 sia alto sia basso. La nota arriva al codec (copia interna del DAC). Non provati: stadio analogico d'uscita e amplificatore | collegare una piccola cassa al connettore a 2 poli e rifare la prova |
+| Altoparlante | **nessuna cassa rilevata**: `fw/audio` suona 800 e 1000 Hz, all'orecchio, vicino alla scheda, non si sente niente e il microfono nemmeno, con GPIO11 sia alto sia basso. La nota arriva al codec (copia interna del DAC). Non provati: stadio analogico d'uscita e amplificatore. Dal 19/12 il sistema suona davvero verso il codec (48 kHz, `fw/system/src/sound.rs`): con una cassa collegata si sentono gli effetti | collegare una piccola cassa al connettore a 2 poli e rifare la prova |
 | Batteria | GPIO53 legge ~2690 su 4095, non calibrato: non dice se una batteria è collegata | misurare con e senza batteria |
 | RS485 | il firmware di fabbrica usa UART1, TX 26, RX 27 | serve un altro dispositivo RS485 |
 

@@ -44,7 +44,7 @@ A App e launcher ──> B File ──> O Suite Office ──> D Sviluppo dalla 
 | **B. File** | leggere e sfogliare una microSD, e installare app copiandole | 🔶 quasi chiusa | A | - |
 | **C. Sistema completo** | usare la scheda anche con mouse e tastiera, e regolarla tutta | 🔶 | - | mouse e tastiera Bluetooth LE |
 | **D. Sviluppo dalla rete** | scrivere un'app, vederla girare in pochi secondi, aggiornare il sistema | 🔶 | A | un PC acceso |
-| **E. Audio** | sentire suoni e musica | ⬜ | solo la cassa | cassa 4 Ω, connettore MX1.25 a 2 poli |
+| **E. Audio** | sentire suoni e musica | 🔶 sintetizzatore, suoni di sistema, uscita I2S a 48 kHz e trasmissione fatti | solo la cassa | cassa 4 Ω, connettore MX1.25 a 2 poli |
 | **F. Console e media** | giocare, vedere video, usare la camera | 🔶 | A, E | - |
 | **G. Maturazione** | fidarsi: aggiornamenti firmati, nessun riavvio | ⬜ | D | - |
 | **O. Suite Office** | scrivere, fare conti, presentare, leggere PDF e posta | 🔶 quasi chiusa | A, B | - |
@@ -106,8 +106,10 @@ Le regole che A3-A6 rispettano, e come si verificano, sono nell'[ADR 0011](adr/0
 
 I passi si scrivono quando la tappa si avvicina, sui numeri di quel momento.
 
-- **E** ⬜: uscita I2S con DMA, mixer a 32 canali vettoriale, volume nelle impostazioni, tracker, microfono. Moduli: `rusty-audio`, `fw/bsp`.
-  Il codec risponde e il microfono è vivo; manca una cassa da collegare ([hardware.md](hardware.md)).
+- **E** 🔶: fatti il sintetizzatore chiptune con brani a strati (`crates/rusty-audio`), i suoni del sistema, l'uscita I2S a
+  48 kHz su un anello DMA (`fw/bsp/src/ring.rs`, codec in `es8311.rs`, task in `fw/system/src/sound.rs`) e il suono nella
+  trasmissione. Restano: sentirlo (manca una cassa, [hardware.md](hardware.md)), il volume nelle impostazioni, la musica
+  dei giochi dall'SDK, il microfono.
 - **F** 🔶:
   - ✅ camera ([ADR 0012](adr/0012-la-camera-senza-cpu.md)); ✅ JPEG del chip ([ADR 0019](adr/0019-le-foto-le-scioglie-il-chip.md));
     ✅ **Foto e Video**: scatti in JPEG, video MJPEG in AVI sulla microSD, galleria e lettore ([ADR 0026](adr/0026-foto-e-video-sulla-microsd.md)).
