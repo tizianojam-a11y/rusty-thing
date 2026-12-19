@@ -1299,6 +1299,13 @@ name = "rusty-abi"
 version = "0.0.1"
 
 [[package]]
+name = "rusty-audio"
+version = "0.0.1"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "rusty-bsp"
 version = "0.0.1"
 dependencies = [
@@ -1469,6 +1476,7 @@ dependencies = [
  "heapless",
  "log",
  "rusty-abi",
+ "rusty-audio",
  "rusty-bsp",
  "rusty-bundle",
  "rusty-camera",

@@ -14,7 +14,7 @@
 
 use core::{
     cell::Cell,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
 };
 
 use critical_section::Mutex;
@@ -37,9 +37,19 @@ const OUT: usize = 24;
 const IN: usize = 8;
 const IN_BYTES: usize = 2048;
 const RING_BYTES: usize = size_of::<History<SLOTS>>();
-/// La PSRAM per l'anello e per i dati della presa, da dare con [`give_memory`] prima che parta la rete. In RAM interna
-/// restano solo le descrizioni dei pacchetti: il caricatore copia ogni byte di quella memoria.
-pub const MEMORY: usize = RING_BYTES + OUT * PACKET + IN_BYTES;
+/// Posti dell'anello del suono: 64 blocchi da 5 ms, 320 ms da rimandare.
+const VOICE_SLOTS: usize = 64;
+const VOICE_BYTES: usize = size_of::<History<VOICE_SLOTS>>();
+/// Blocchi di suono in attesa di essere spediti: 40 ms.
+const QUEUE: usize = 8;
+/// Campioni in un blocco: coppie stereo.
+const SAMPLES: usize = 2 * rusty_cast::audio::BLOCK;
+const QUEUE_BYTES: usize = QUEUE * SAMPLES * 2;
+/// La PSRAM per i due anelli, la coda del suono e i dati della presa, da dare con [`give_memory`] prima che parta la
+/// rete. In RAM interna restano solo le descrizioni dei pacchetti: il caricatore copia ogni byte di quella memoria.
+pub const MEMORY: usize = RING_BYTES + VOICE_BYTES + QUEUE_BYTES + OUT * PACKET + IN_BYTES;
+/// La coda del suono sta in fondo, e i suoi campioni vogliono indirizzi pari.
+const _: () = assert!(RING_BYTES % 8 == 0 && VOICE_BYTES % 8 == 0 && (MEMORY - QUEUE_BYTES) % 2 == 0);
 /// Un quadro più grande di metà anello non si spedisce: non resterebbe niente da rimandare.
 const LARGEST: usize = SLOTS / 2 * ROOM;
 /// Senza `RCST` per tanto, nessuno guarda più.
@@ -56,10 +66,42 @@ static RING: Mutex<Cell<Option<&'static mut [u8]>>> = Mutex::new(Cell::new(None)
 static OFFER: Mutex<Cell<Option<(usize, usize, u32)>>> = Mutex::new(Cell::new(None));
 static WATCHING: AtomicBool = AtomicBool::new(false);
 static REFRESH: AtomicBool = AtomicBool::new(false);
+/// La coda del suono, in PSRAM: un blocco per posto. Chi suona scrive e avanza `WRITTEN`, la rete legge e avanza `READ`.
+static QUEUED: AtomicUsize = AtomicUsize::new(0);
+static WRITTEN: AtomicU32 = AtomicU32::new(0);
+static READ: AtomicU32 = AtomicU32::new(0);
+/// L'istante di ogni blocco, a 48 kHz, e se riparte dopo un silenzio.
+static TIMES: [AtomicU32; QUEUE] = [const { AtomicU32::new(0) }; QUEUE];
+static STARTS: [AtomicBool; QUEUE] = [const { AtomicBool::new(false) }; QUEUE];
 
 /// La memoria dell'anello: [`MEMORY`] byte, allineati a 8.
 pub fn give_memory(memory: &'static mut [u8]) {
+    let (memory, queue) = memory.split_at_mut(MEMORY - QUEUE_BYTES);
+    QUEUED.store(queue.as_mut_ptr() as usize, Ordering::Release);
     critical_section::with(|cs| RING.borrow(cs).set(Some(memory)));
+}
+
+/// Consegna un blocco di suono ([`rusty_cast::audio::BLOCK`] coppie, sinistra e destra) suonato all'istante `micros`;
+/// `start` se arriva dopo un silenzio, in cui non si è spedito niente (DTX: il bit `marker` di RTP, RFC 3551).
+/// Non aspetta: se la coda è piena (la rete è indietro di 40 ms) il blocco si perde, e il ricevitore mette silenzio.
+pub fn send_sound(samples: &[i16], micros: u64, start: bool) -> bool {
+    let at = QUEUED.load(Ordering::Acquire);
+    if !watching() || at == 0 || samples.len() != SAMPLES {
+        return false;
+    }
+    let (written, read) = (WRITTEN.load(Ordering::Relaxed), READ.load(Ordering::Acquire));
+    if written.wrapping_sub(read) as usize >= QUEUE {
+        return false;
+    }
+    let slot = written as usize % QUEUE;
+    // SAFETY: il posto `slot` è di chi scrive finché `WRITTEN` non lo passa avanti: la rete legge solo i posti prima.
+    let to = unsafe { core::slice::from_raw_parts_mut((at as *mut i16).add(slot * SAMPLES), SAMPLES) };
+    to.copy_from_slice(samples);
+    TIMES[slot].store((micros * clock::AUDIO as u64 / 1_000_000) as u32, Ordering::Relaxed);
+    STARTS[slot].store(start, Ordering::Relaxed);
+    WRITTEN.store(written.wrapping_add(1), Ordering::Release);
+    service::command(service::Command::Attend);
+    true
 }
 
 /// Qualcuno guarda: senza, il codificatore può dormire.
@@ -94,6 +136,11 @@ pub fn send(frame: &[u8], micros: u64) {
 pub struct Caster {
     socket: SocketHandle,
     sender: Sender<'static, SLOTS>,
+    /// Il suono: un altro flusso, con la sua sorgente e il suo anello.
+    voice: Sender<'static, VOICE_SLOTS>,
+    sources: (u32, u32),
+    /// Il prossimo blocco è il primo dopo un silenzio (il bit `marker` di RTP).
+    voice_starts: bool,
     to: Option<IpEndpoint>,
     heard: u64,
     /// Il prossimo indice da mettere sulla presa, e quando.
@@ -115,30 +162,51 @@ struct Stats {
     sealing: u64,
     /// Quadri chiave chiesti dal ricevitore.
     refresh: u32,
+    /// Blocchi di suono spediti, e chiesti di nuovo.
+    sound: u32,
+    sound_asked: u32,
+    /// Microsecondi a sigillare e consegnare il suono.
+    sound_us: u64,
+    /// Giri della rete, e microsecondi spesi in tutto (misura `ip`).
+    turns: u32,
+    turns_us: u64,
 }
 
 impl Caster {
+    /// Quanto è durato un giro della rete: per sapere quanto costa ogni risveglio.
+    pub fn turn(&mut self, micros: u64) {
+        self.stats.turns += 1;
+        self.stats.turns_us += micros;
+    }
+
     pub fn new(sockets: &mut SocketSet<'static>, random: impl Fn() -> u64) -> Self {
         let memory = critical_section::with(|cs| RING.borrow(cs).take()).expect("cast::give_memory prima della rete");
         let (ring, rest) = memory.split_at_mut(RING_BYTES);
+        let (voice, rest) = rest.split_at_mut(VOICE_BYTES);
         let (tx, rx) = rest.split_at_mut(OUT * PACKET);
         let ring = History::<SLOTS>::zeroed(ring).expect("memoria dell'anello corta o non allineata");
+        let voice = History::<VOICE_SLOTS>::zeroed(voice).expect("memoria dell'anello del suono corta o non allineata");
         let mut key = [0u8; 32];
         for c in key.chunks_mut(8) {
             c.copy_from_slice(&random().to_le_bytes());
         }
         log::info!("trasmissione: porta {PORT}, chiave di prova {}", Hex(&key));
         let first = random() as u16 & 0x7fff;
-        let sender = Sender::new(random() as u32, kind::H264, &key, first, ring);
+        let sources = (random() as u32, random() as u32);
+        let sender = Sender::new(sources.0, kind::H264, &key, first, ring);
+        let voice = Sender::new(sources.1, kind::L16, &key, random() as u16 & 0x7fff, voice);
         let (rx, tx) = (udp::PacketBuffer::new(&mut RX.take()[..], &mut rx[..IN_BYTES]), udp::PacketBuffer::new(&mut TX.take()[..], tx));
         let mut socket = udp::Socket::new(rx, tx);
         socket.bind(PORT).expect("porta della trasmissione");
         let sent = sender.newest().wrapping_add(1);
-        Caster { socket: sockets.add(socket), sender, to: None, heard: 0, sent, slot: 0, stats: Stats::default() }
+        Caster { socket: sockets.add(socket), sender, voice, sources, voice_starts: true, to: None, heard: 0, sent, slot: 0, stats: Stats::default() }
     }
 
     /// Quando richiamare [`follow`](Self::follow) anche se non arriva niente.
     pub fn due(&self) -> u64 {
+        if self.to.is_some() && WRITTEN.load(Ordering::Acquire) != READ.load(Ordering::Relaxed) {
+            return 0;
+        }
         match self.to {
             None => u64::MAX,
             Some(_) if self.sent <= self.sender.newest() => self.slot,
@@ -150,6 +218,7 @@ impl Caster {
         let now = rt::now();
         let s = sockets.get_mut::<udp::Socket>(self.socket);
         let mut asked = heapless::Vec::<u16, 64>::new();
+        let mut voice_asked = heapless::Vec::<u16, 32>::new();
         let mut greet = None;
         while let Ok((data, meta)) = s.recv() {
             if data.starts_with(b"RCST") {
@@ -164,16 +233,29 @@ impl Caster {
                 self.stats.refresh += 1;
                 REFRESH.store(true, Ordering::Release);
             } else if Some(meta.endpoint) == self.to {
-                nack::read(data, |seq| _ = asked.push(seq));
+                // La richiesta dice di quale flusso: il suono ha i suoi numeri.
+                let mut seqs = heapless::Vec::<u16, 64>::new();
+                if nack::read(data, |seq| _ = seqs.push(seq)) == Some(self.sources.1) {
+                    seqs.iter().for_each(|&s| _ = voice_asked.push(s));
+                } else {
+                    seqs.iter().for_each(|&s| _ = asked.push(s));
+                }
             }
         }
-        // Al saluto si risponde col prossimo indice: il ricevitore ne ricava i 48 bit che il numero a 16 non porta.
+        // Al saluto si risponde coi prossimi indici, del video e del suono: il ricevitore ne ricava i 48 bit che il numero
+        // a 16 non porta.
         if let Some(to) = greet {
-            let mut hello = *b"RCST\0\0\0\0\0\0\0\0";
-            hello[4..].copy_from_slice(&self.sender.newest().wrapping_add(1).to_le_bytes());
+            let mut hello = [0u8; 20];
+            hello[..4].copy_from_slice(b"RCST");
+            hello[4..12].copy_from_slice(&self.sender.newest().wrapping_add(1).to_le_bytes());
+            hello[12..].copy_from_slice(&self.voice.newest().wrapping_add(1).to_le_bytes());
             _ = s.send_slice(&hello, to);
         }
         if let Some(to) = self.to {
+            for seq in voice_asked {
+                self.stats.sound_asked += 1;
+                self.voice.resend(seq, &mut |p| _ = s.send_slice(p, to));
+            }
             for seq in asked {
                 self.stats.asked += 1;
                 let mut placed = false;
@@ -188,8 +270,27 @@ impl Caster {
         }
         let Some(to) = self.to else {
             critical_section::with(|cs| OFFER.borrow(cs).set(None));
+            READ.store(WRITTEN.load(Ordering::Acquire), Ordering::Release);
+            self.voice_starts = true;
             return;
         };
+        // Il suono prima del video, e subito: un blocco da 5 ms è un pacchetto, e non deve aspettare il passo dei quadri.
+        let (written, queue) = (WRITTEN.load(Ordering::Acquire), QUEUED.load(Ordering::Relaxed));
+        let mut read = READ.load(Ordering::Relaxed);
+        let began = (read != written).then(rt::now);
+        while read != written {
+            let slot = read as usize % QUEUE;
+            // SAFETY: i posti prima di `WRITTEN` sono scritti e fermi finché `READ` non li passa.
+            let samples = unsafe { core::slice::from_raw_parts((queue as *const i16).add(slot * SAMPLES), SAMPLES) };
+            let start = core::mem::replace(&mut self.voice_starts, false) | STARTS[slot].load(Ordering::Relaxed);
+            self.voice.sound(samples, TIMES[slot].load(Ordering::Relaxed), start, &mut |p| _ = s.send_slice(p, to));
+            self.stats.sound += 1;
+            read = read.wrapping_add(1);
+        }
+        READ.store(read, Ordering::Release);
+        if let Some(began) = began {
+            self.stats.sound_us += rt::now() - began;
+        }
         // Prima si finisce il quadro in corso, poi se ne prende un altro.
         if self.sent > self.sender.newest()
             && let Some((at, len, time)) = critical_section::with(|cs| OFFER.borrow(cs).get())
@@ -226,7 +327,7 @@ impl Caster {
             let t = (now - self.stats.since).max(1);
             let s = &self.stats;
             log::info!(
-                "trasmissione: {} quadri/s, {} byte l'uno, {} kbit/s, sigillo {} us a quadro, {} pacchetti, {} chiesti di nuovo ({} rimandati), {} quadri chiave chiesti, {} quadri troppo grandi",
+                "trasmissione: {} quadri/s, {} byte l'uno, {} kbit/s, sigillo {} us a quadro, {} pacchetti, {} chiesti di nuovo ({} rimandati), {} quadri chiave chiesti, {} quadri troppo grandi; suono {} blocchi, {} chiesti di nuovo, {} us a blocco; rete {} giri, {} us a giro",
                 s.frames as u64 * 1_000_000 / t,
                 s.bytes / s.frames.max(1) as u64,
                 s.bytes * 8_000 / t,
@@ -235,7 +336,12 @@ impl Caster {
                 s.asked,
                 s.resent,
                 s.refresh,
-                s.skipped
+                s.skipped,
+                s.sound,
+                s.sound_asked,
+                s.sound_us / s.sound.max(1) as u64,
+                s.turns,
+                s.turns_us / s.turns.max(1) as u64
             );
             self.stats = Stats { since: now, ..Stats::default() };
         }

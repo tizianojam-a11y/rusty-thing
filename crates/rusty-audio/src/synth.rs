@@ -5,7 +5,7 @@
 //! 24 kHz e suonano stonate. Le modulazioni si aggiornano ogni [`CONTROL`] campioni, 1 ms: abbastanza per un vibrato.
 
 use crate::RATE;
-use libm::{exp2f, fabsf, sinf};
+use libm::{exp2f, fabsf, floorf};
 
 /// Campioni tra due aggiornamenti di vibrato, arpeggio, glissato e larghezza dell'onda quadra.
 pub const CONTROL: usize = 48;
@@ -98,6 +98,14 @@ pub struct Voice {
     pub started: u32,
 }
 
+/// Seno per `x` tra -π e π: parabola corretta (errore sotto 0,001). Quello di `libm` porta con sé la riduzione degli
+/// argomenti grandi, 700 byte di pila che qui non servono.
+pub fn sine(x: f32) -> f32 {
+    use core::f32::consts::PI;
+    let y = 4.0 / PI * x - 4.0 / (PI * PI) * x * fabsf(x);
+    0.225 * (y * fabsf(y) - y) + y
+}
+
 /// La nota MIDI come frequenza.
 pub fn hertz(note: f32) -> f32 {
     440.0 * exp2f((note - 69.0) / 12.0)
@@ -149,7 +157,7 @@ impl Voice {
             age: 0.0,
             duty,
             noise: 0x7fff,
-            gains: (v * sinf(core::f32::consts::FRAC_PI_2 - angle), v * sinf(angle)),
+            gains: (v * sine(core::f32::consts::FRAC_PI_2 - angle), v * sine(angle)),
             started,
         };
         self.control();
@@ -176,7 +184,9 @@ impl Voice {
         }
         let (depth, rate, delay) = i.vibrato;
         if depth > 0.0 && self.age > delay {
-            note += depth * sinf((self.age - delay) / 1000.0 * rate * core::f32::consts::TAU);
+            // Dentro un giro: il seno con argomenti grandi passa dalla riduzione lunga, lenta e con 700 byte di pila.
+            let turns = (self.age - delay) / 1000.0 * rate;
+            note -= depth * sine((turns - floorf(turns)) * core::f32::consts::TAU - core::f32::consts::PI);
         }
         if i.sweep != 0.0 {
             self.duty = (self.duty + i.sweep * CONTROL as f32 / RATE as f32).clamp(0.05, 0.95);
@@ -276,6 +286,14 @@ mod tests {
         let mut out = alloc::vec![0.0; 2 * n];
         v.add(&mut out);
         out
+    }
+
+    #[test]
+    fn il_seno() {
+        for i in -100..=100 {
+            let x = i as f32 / 100.0 * core::f32::consts::PI;
+            assert!((sine(x) - libm::sinf(x)).abs() < 0.0011, "{x}");
+        }
     }
 
     #[test]

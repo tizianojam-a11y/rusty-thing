@@ -2,10 +2,11 @@
 //!
 //! Saluta il tablet sulla porta 5004 ogni secondo (`RCST`), riceve i pacchetti sigillati, li rimette in ordine, chiede
 //! di nuovo quelli persi (NACK), ricompone le unità H.264 e le passa a `ffplay` a schermo intero, e se richiesto le
-//! registra. Ogni 5 secondi scrive le misure.
+//! registra. Il suono (L16, un altro flusso) va a un secondo `ffplay` senza finestra; registrato, sta accanto al video in
+//! `<file>.s16be`. Ogni 5 secondi scrive le misure.
 //!
 //! Uso: `rusty-cast-pc --chiave <64 cifre esadecimali> [--tablet <indirizzo>] [--registra <file.h264>] [--finestra]
-//! [--senza-video]`. Senza `--tablet` il saluto va a tutta la rete locale e si usa chi risponde.
+//! [--senza-video] [--senza-audio]`. Senza `--tablet` il saluto va a tutta la rete locale e si usa chi risponde.
 //! La chiave, per ora, si legge nel log del tablet; l'abbinamento col codice a 4 cifre la sostituirà.
 
 use std::collections::HashMap;
@@ -20,6 +21,7 @@ use rusty_cast::nack;
 use rusty_cast::order::Order;
 use rusty_cast::rtp::{HEADER, Header};
 use rusty_cast::seal::Seal;
+use rusty_cast::{audio, kind};
 
 const PORT: u16 = 5004;
 /// Chi siamo nei NACK (RFC 4585 vuole un numero per chi manda il riscontro).
@@ -36,11 +38,12 @@ struct Options {
     record: Option<String>,
     window: bool,
     video: bool,
+    sound: bool,
 }
 
 fn options() -> Result<Options, String> {
     let mut args = std::env::args().skip(1);
-    let (mut key, mut tablet, mut record, mut window, mut video) = (None, None, None, false, true);
+    let (mut key, mut tablet, mut record, mut window, mut video, mut sound) = (None, None, None, false, true, true);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--chiave" => key = Some(args.next().ok_or("manca la chiave")?),
@@ -48,12 +51,13 @@ fn options() -> Result<Options, String> {
             "--registra" => record = Some(args.next().ok_or("manca il file")?),
             "--finestra" => window = true,
             "--senza-video" => video = false,
+            "--senza-audio" => sound = false,
             other => return Err(format!("non conosco {other}")),
         }
     }
     let key = key.or_else(|| std::env::var("RUSTY_CAST_KEY").ok()).ok_or("serve --chiave (nel log del tablet)")?;
     let key = hex(&key).ok_or("la chiave sono 64 cifre esadecimali")?;
-    Ok(Options { key, tablet, record, window, video })
+    Ok(Options { key, tablet, record, window, video, sound })
 }
 
 fn hex(s: &str) -> Option<[u8; 32]> {
@@ -83,6 +87,14 @@ fn player(window: bool) -> std::io::Result<Child> {
     c.stdin(Stdio::piped()).spawn()
 }
 
+/// Il suono, L16 a 48 kHz stereo, col byte alto prima: com'è nei pacchetti, senza conversioni.
+fn speaker() -> std::io::Result<Child> {
+    let mut c = Command::new("ffplay");
+    c.args(["-hide_banner", "-loglevel", "error", "-nodisp", "-fflags", "nobuffer", "-flags", "low_delay"]);
+    c.args(["-probesize", "32", "-analyzeduration", "0", "-f", "s16be", "-ar", "48000", "-ch_layout", "stereo", "-i", "-"]);
+    c.stdin(Stdio::piped()).spawn()
+}
+
 #[derive(Default)]
 struct Measures {
     frames: u64,
@@ -93,6 +105,11 @@ struct Measures {
     /// Quadri non mostrati perché dopo un pezzo perso, in attesa del quadro chiave.
     held: u64,
     keys: u64,
+    /// Blocchi di suono suonati, e quelli mancati riempiti di silenzio.
+    sound: u64,
+    silence: u64,
+    /// Ripartenze dopo un silenzio.
+    pauses: u64,
 }
 
 fn main() {
@@ -118,6 +135,11 @@ fn main() {
     let mut play = if o.video { Some(player(o.window).expect("ffplay non parte: è installato e nel PATH?")) } else { None };
     let mut screen: Option<ChildStdin> = play.as_mut().and_then(|p| p.stdin.take());
     let mut record = o.record.as_ref().map(|f| BufWriter::new(File::create(f).expect("file della registrazione")));
+    let mut record_sound = o.record.as_ref().map(|f| BufWriter::new(File::create(format!("{f}.s16be")).expect("file del suono")));
+    let mut ears = if o.sound { Some(speaker().expect("ffplay non parte: è installato e nel PATH?")) } else { None };
+    let mut sound_out: Option<ChildStdin> = ears.as_mut().and_then(|p| p.stdin.take());
+    let mut voice = Order::new(WAIT, RETRY, PATIENCE);
+    let (mut voice_source, mut voice_started, mut voice_last) = (0u32, false, None::<(u64, u32)>);
 
     let seal = Seal::new(&o.key);
     let mut order = Order::new(WAIT, RETRY, PATIENCE);
@@ -146,13 +168,28 @@ fn main() {
         match socket.recv_from(&mut buf) {
             Ok((n, from)) => {
                 let p = &mut buf[..n];
-                if n == 12 && p.starts_with(b"RCST") {
+                if (n == 12 || n == 20) && p.starts_with(b"RCST") {
                     if !found {
                         eprintln!("trovato il tablet: {}", from.ip());
                         (tablet, found) = (SocketAddr::new(from.ip(), PORT), true);
                     }
                     if !started {
                         order.expect_near(u64::from_le_bytes(p[4..12].try_into().unwrap()));
+                    }
+                    if n == 20 && !voice_started {
+                        voice.expect_near(u64::from_le_bytes(p[12..20].try_into().unwrap()));
+                    }
+                } else if let Some(h) = Header::read(p)
+                    && h.kind == kind::L16
+                {
+                    let index = voice.index(h.seq);
+                    match seal.open(index, p) {
+                        Some(len) => {
+                            voice_started = true;
+                            voice_source = h.source;
+                            voice.put(index, t, &p[..len]);
+                        }
+                        None => m.bad_seal += 1,
                     }
                 } else if let Some(h) = Header::read(p) {
                     let index = order.index(h.seq);
@@ -179,6 +216,41 @@ fn main() {
             let mut req = [0u8; 12 + 4 * nack::MAX];
             let n = nack::write(RECEIVER, source, chunk, &mut req);
             _ = socket.send_to(&req[..n], tablet);
+        }
+        lost.clear();
+        voice.missing(t, &mut lost);
+        for chunk in lost.chunks(17 * nack::MAX).take(2) {
+            let mut req = [0u8; 12 + 4 * nack::MAX];
+            let n = nack::write(RECEIVER, voice_source, chunk, &mut req);
+            _ = socket.send_to(&req[..n], tablet);
+        }
+        // Il suono in ordine; un blocco perso diventa silenzio, così il tempo non scivola (al più 8 blocchi, 40 ms).
+        // Nel silenzio il tablet non spedisce niente (DTX) e riparte col bit `marker`: dal vivo si suona subito, senza
+        // recuperare la pausa; nella registrazione la pausa si riempie, contata dai tempi, perché resti col video.
+        while let Some((index, p)) = voice.take(t) {
+            let Some(h) = Header::read(p) else { continue };
+            let lost_blocks = match voice_last {
+                Some((last, _)) if !h.marker => index.saturating_sub(last + 1).min(8),
+                _ => 0,
+            };
+            let pause = match voice_last {
+                Some((_, time)) if h.marker => (h.time.wrapping_sub(time) as u64 / audio::BLOCK as u64).saturating_sub(1).min(48_000),
+                _ => 0,
+            };
+            voice_last = Some((index, h.time));
+            let mut pcm = vec![0u8; lost_blocks as usize * 4 * audio::BLOCK];
+            pcm.extend_from_slice(&p[HEADER..]);
+            m.sound += 1;
+            m.silence += lost_blocks;
+            m.pauses += h.marker as u64;
+            if let Some(s) = &mut sound_out
+                && s.write_all(&pcm).and_then(|()| s.flush()).is_err()
+            {
+                sound_out = None;
+            }
+            if let Some(r) = &mut record_sound {
+                r.write_all(&vec![0u8; pause as usize * 4 * audio::BLOCK]).and_then(|()| r.write_all(&pcm)).expect("registrazione del suono");
+            }
         }
         let now_trouble = order.stats.lost + asm.broken;
         if now_trouble > trouble {
@@ -224,19 +296,20 @@ fn main() {
         }
         first_seen.retain(|_, at| t < *at + 1_000_000);
         if t >= reported + 5_000_000 {
-            report(&mut m, &mut order, &asm, t - reported);
+            report(&mut m, &mut order, &mut voice, &asm, t - reported);
             trouble = asm.broken;
             reported = t;
         }
     }
 }
 
-fn report(m: &mut Measures, order: &mut Order, asm: &Assembler, span: u64) {
+fn report(m: &mut Measures, order: &mut Order, voice: &mut Order, asm: &Assembler, span: u64) {
     let s = std::mem::take(&mut order.stats);
+    let v = std::mem::take(&mut voice.stats);
     m.gather.sort_unstable();
     let pick = |q: usize| m.gather.get(m.gather.len().saturating_sub(1) * q / 100).copied().unwrap_or(0);
     eprintln!(
-        "{:.1} quadri/s, {} kbit/s; raccolta del quadro mediana {} us, 95% {} us; pacchetti {}, chiesti {}, recuperati {}, persi {}, doppi {}, tardi {}; unità rotte {}, sigilli rifiutati {}; quadri chiave {}, quadri tenuti fermi {}",
+        "{:.1} quadri/s, {} kbit/s; raccolta del quadro mediana {} us, 95% {} us; pacchetti {}, chiesti {}, recuperati {}, persi {}, doppi {}, tardi {}; unità rotte {}, sigilli rifiutati {}; quadri chiave {}, quadri tenuti fermi {}; suono {} blocchi, {} ripartenze, {} persi riempiti di silenzio, chiesti {}, recuperati {}, persi {}",
         m.frames as f64 * 1e6 / span as f64,
         m.bytes * 8_000 / span,
         pick(50),
@@ -250,7 +323,13 @@ fn report(m: &mut Measures, order: &mut Order, asm: &Assembler, span: u64) {
         asm.broken,
         m.bad_seal,
         m.keys,
-        m.held
+        m.held,
+        m.sound,
+        m.pauses,
+        m.silence,
+        v.asked,
+        v.recovered,
+        v.lost
     );
     *m = Measures::default();
 }
@@ -261,6 +340,7 @@ fn has_key(frame: &[u8]) -> bool {
 }
 
 fn finish(record: &mut Option<BufWriter<File>>) {
+    // Il suono si chiude da solo: `BufWriter` scrive il resto quando si butta.
     if let Some(r) = record {
         _ = r.flush();
     }

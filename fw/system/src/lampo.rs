@@ -54,7 +54,8 @@ const STOP_CLEAN: u8 = 3;
 
 static STATE: AtomicU8 = AtomicU8::new(IDLE);
 static TASK: Mutex<RefCell<Option<Task>>> = Mutex::new(RefCell::new(None));
-static STACK: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
+// Ne usa 1,7 KB (tools/stacks.py), più 1 per le interruzioni.
+static STACK: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 /// La luce di una fascia, un byte per pixel, nella RAM interna: qui si sommano le figure, e la PSRAM si tocca una volta.
 static GLOW: ConstStaticCell<[u8; ROWS as usize * W]> = ConstStaticCell::new([0; ROWS as usize * W]);
 

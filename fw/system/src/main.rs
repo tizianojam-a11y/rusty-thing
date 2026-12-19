@@ -19,6 +19,7 @@ mod keep;
 mod lampo;
 mod memory;
 mod programs;
+mod sound;
 mod storage;
 mod trip;
 #[cfg(feature = "cast")]
@@ -96,6 +97,8 @@ const PRIO_CAMERA: u8 = 22;
 /// la teneva fuori un gioco per più di 200 ms (misurato), e il quadro si perdeva.
 #[cfg(feature = "cast")]
 const PRIO_CAST: u8 = 23;
+/// Il suono: un blocco ogni 5 ms, che non deve mai arrivare tardi; costa pochi per mille di un core (misurato nel log).
+const PRIO_SOUND: u8 = 24;
 /// Sopra a tutti: deve girare anche quando un altro non si ferma più. Le bastano pochi milionesimi al secondo.
 const PRIO_GUARD: u8 = 30;
 /// La radio: poco lavoro, ma con le sue scadenze (il gamepad cade se per qualche secondo non sente risposta).
@@ -121,7 +124,9 @@ static NET: ConstStaticCell<Stack<{ 12 * 1024 }>> = ConstStaticCell::new(Stack::
 static MEMORY: ConstStaticCell<Stack<{ 4 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static STORE: ConstStaticCell<Stack<{ 16 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static GUARD: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
-static LOG: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
+static LOG: ConstStaticCell<Stack<2048>> = ConstStaticCell::new(Stack::new());
+/// Il suono: calcola un blocco ogni 5 ms; ne usa 1,4 KB (tools/stacks.py), più 1 per le interruzioni.
+static SOUND: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::new(Lang::It, 80));
 
@@ -386,6 +391,7 @@ impl<E: esp_hal::dma::Mem2MemEngine> Hosts<'_, E> {
             let opener = |path: &str| if may_try && catalog::is_app(path) { Some("") } else { screen.opener(path).map(|o| o.1) };
             let look = screen.settings.look();
             let stage = app::Stage { panel: &mut *self.panel, light: &mut *self.light, idle: &mut *self.idle, brightness, language, opener: &opener, baton, preview: Some(&mut *self.preview), look };
+            sound::effect(&rusty_audio::sounds::OPEN);
             let end = match programs.iter().find(|p| launch.place.is_empty() && p.0 == launch.id) {
                 // I programmi grandi, con l'avvio dal PC, si leggono dalla microSD (`programs::card`).
                 Some((_, program)) => match program.on_card() {
@@ -402,6 +408,10 @@ impl<E: esp_hal::dma::Mem2MemEngine> Hosts<'_, E> {
                 self.trip.try_out(found);
                 continue;
             }
+            sound::effect(match end {
+                Ok(app::End::Well | app::End::Closed) => &rusty_audio::sounds::CLOSE,
+                _ => &rusty_audio::sounds::ERROR,
+            });
             let how = match end {
                 Ok(app::End::Well) => rusty_abi::tale::WELL,
                 Ok(app::End::Closed) => rusty_abi::tale::CLOSED,
@@ -960,6 +970,7 @@ fn main() -> ! {
         rusty_net::cast::give_memory(psram.split_off_mut(..rusty_net::cast::MEMORY.next_multiple_of(128)).expect("PSRAM finita"));
         psram.split_off_mut(..cast::ROOM.next_multiple_of(128)).expect("PSRAM finita")
     };
+    let sound_memory = psram.split_off_mut(..sound::MEMORY.next_multiple_of(128)).expect("PSRAM finita");
     memory::give(vault);
     let screen = Task::current();
     // Il driver del controller si crea dentro il task: le sue interruzioni sono del core che lo usa.
@@ -1034,6 +1045,8 @@ fn main() -> ! {
         static STACKS: [ConstStaticCell<Stack<3072>>; 2] = [const { ConstStaticCell::new(Stack::new()) }; 2];
         rt::spawn("sonda", 30, core, STACKS[i].take(), move || latency(i));
     }
+
+    rt::spawn("suono", PRIO_SOUND, Cpu::AppCpu, SOUND.take(), move || sound::run(sound_memory));
 
     #[cfg(feature = "cast")]
     {

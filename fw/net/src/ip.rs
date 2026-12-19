@@ -261,6 +261,8 @@ impl Ip {
             self.follow_apps();
             return Ok(u64::MAX);
         }
+        #[cfg(feature = "cast")]
+        let began = rt::now();
         loop {
             self.follow_dhcp();
             self.follow_time();
@@ -289,6 +291,8 @@ impl Ip {
         let time = time.min(self.speed.due());
         #[cfg(feature = "cast")]
         let time = time.min(self.cast.due());
+        #[cfg(feature = "cast")]
+        self.cast.turn(rt::now() - began);
         // Con l'anello fermo i protocolli chiedono di essere richiamati subito: si girerebbe a vuoto.
         // Quando il chip si libera chiama lui.
         let soonest = if wire.slow { rt::now() + SLOW_REST } else { 0 };

@@ -108,9 +108,9 @@ impl Audio {
         self.effects[slot] = Some(Effect { sfx, cursors: [Cursor::default(); 2], until: 0.0, done: false });
     }
 
-    /// Suona qualcosa?
+    /// Suona qualcosa, o sta per? Un effetto appena chiesto conta: le sue voci partono al primo blocco.
     pub fn busy(&self) -> bool {
-        self.playing.is_some() || self.voices.iter().any(Voice::busy)
+        self.playing.is_some() || self.effects.iter().any(Option::is_some) || self.voices.iter().any(Voice::busy)
     }
 
     fn row(&mut self) {
@@ -240,6 +240,19 @@ mod tests {
 
     fn peak(samples: &[i16]) -> i32 {
         samples.iter().map(|s| (*s as i32).abs()).max().unwrap_or(0)
+    }
+
+    #[test]
+    fn un_effetto_chiesto_e_gia_suono() {
+        let mut a = Audio::new();
+        assert!(!a.busy());
+        a.effect(&sounds::TAP);
+        assert!(a.busy(), "chi dorme nel silenzio deve svegliarsi prima del primo blocco");
+        let mut block = [0i16; 2 * BLOCK];
+        for _ in 0..200 {
+            a.render(&mut block);
+        }
+        assert!(!a.busy(), "finito l'effetto si torna al silenzio");
     }
 
     #[test]

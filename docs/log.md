@@ -6,6 +6,28 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-19: il suono nella trasmissione (T5): dalla scheda al PC, e niente pacchetti nel silenzio
+
+- **Sulla scheda** (`fw/system/src/sound.rs`): un task a priorità 24 calcola un blocco da 5 ms con `rusty-audio` e lo
+  consegna alla trasmissione. Gli effetti si chiedono da ogni parte con `sound::effect`: accensione (la firma), app
+  aperta, chiusa, chiusa per un errore, arrivo di chi guarda. Mixer e blocco stanno in PSRAM; la pila è 3 KB (ne usa
+  1,4: il seno di `libm` ne voleva 700 per ridurre angoli grandi, ora c'è un seno nostro con errore sotto 0,001 e un test).
+  Per non togliere RAM interna alle app la pila del lampo scende da 4 a 3 KB e quella del log da 3 a 2 (misurate).
+- **Nella trasmissione** (`fw/net/src/cast.rs`): un secondo flusso RTP, L16 (tipo 97), con la sua sorgente, il suo
+  anello in PSRAM (64 blocchi, 320 ms da rimandare) e una coda da 8 blocchi tra il task del suono e la rete. Il suono
+  passa prima del video e non aspetta il passo dei quadri. I NACK vanno al flusso giusto guardando la sorgente; il saluto
+  porta i due indici.
+- **Sul PC** (`rusty-cast-pc`): secondo ordinatore con richieste dei persi, un `ffplay` senza finestra per il suono
+  (`--senza-audio` per spegnerlo), la registrazione in `<file>.s16be` accanto al video.
+- **Misurato, e corretto coi dati**: col suono sempre acceso ogni blocco costava 137–200 us a sigillarlo (ChaCha20 in
+  software) più un giro di rete, 200 volte al secondo, e Rusty-Cat perdeva un altro 13% (da 246 a 212 quadri). Lo stato
+  dell'arte per il suono su RTP è non spedire il silenzio (DTX, RFC 3551): ora nel silenzio non si calcola e non si
+  spedisce niente, e il primo blocco dopo porta il bit `marker`. Dal vivo il PC suona subito; nella registrazione la
+  pausa si riempie contando dai tempi RTP. Risultato: Rusty-Cat torna a 236–248 quadri, la rete al costo di prima.
+  Trovato anche un errore vero: un effetto appena chiesto non contava come "suona" e il task, addormentato, non partiva.
+- **Da fare**: la cassa (ES8311, I2S); la musica dei giochi passa ancora dal costo pieno (2,7% di un core per il sigillo):
+  il sigillo AES-GCM col DMA del chip la toglierà a video e suono insieme; nella registrazione unire suono e video (MKV).
+
 ## 2026-12-19: il suono di Rusty, il motore (tappa E, T5)
 
 - **`crates/rusty-audio`**, senza sistema operativo e senza memoria dinamica: sintetizzatore chiptune con quadra a larghezza variabile e dente di sega corretti con PolyBLEP (niente armoniche che rimbalzano), triangolo, rumore da registro a 15 bit (normale e metallico), forma a tabella da 32 punti; inviluppo ADSR, vibrato con ritardo, arpeggio, glissato, quadra che si allarga. Mixer a 48 kHz stereo a blocchi da 5 ms (quelli della trasmissione), posizione a potenza costante, passa-alto a 10 Hz, saturazione morbida invece del taglio.
