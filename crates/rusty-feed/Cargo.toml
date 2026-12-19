@@ -1,0 +1,15 @@
+[package]
+name = "rusty-feed"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "I feed delle notizie e dei canali: RSS 2.0, Atom 1.0, RSS 1.0, con le date, le immagini e i campi di YouTube."
+
+[dependencies]
+rusty-zip = { path = "../rusty-zip" }
+
+[dev-dependencies]
+rusty-web = { path = "../rusty-web" }
+rusty-tls = { path = "../rusty-tls" }

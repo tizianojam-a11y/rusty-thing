@@ -1,0 +1,20 @@
+[package]
+name = "rusty-web"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "Il client HTTP delle app: GET su TLS, rinvii, risposte a pezzi, gzip, limiti di tempo e di grandezza, ETag."
+
+[features]
+# La rete vera delle app (presa di `rusty-sdk`, cifratura di `rusty-tls`). Senza, il client lavora su qualunque `Wire`.
+net = ["dep:rusty-sdk", "dep:rusty-tls"]
+
+[dependencies]
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+rusty-sdk = { path = "../rusty-sdk", features = ["alloc"], optional = true }
+rusty-tls = { path = "../rusty-tls", optional = true }
+
+[dev-dependencies]
+rusty-tls = { path = "../rusty-tls" }

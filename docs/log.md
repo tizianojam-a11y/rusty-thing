@@ -6,6 +6,23 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-19: il client HTTP e il lettore dei feed (N1 e N2, verso YouTube)
+
+Primo passo di YouTube senza account (Y1a): le iscrizioni ai canali sono feed Atom, e servono un client HTTP e un
+lettore di feed. Sono gli stessi pezzi dell'app Notizie.
+
+- **`rusty-web`**: GET HTTP/1.1 su TLS, rinvii (anche relativi, RFC 3986 5.2), risposte a lunghezza nota, a pezzi o
+  fino alla chiusura, gzip con controllo di CRC e lunghezza, limite di grandezza, tempo massimo, `ETag` e
+  `If-Modified-Since`. Non sa che cos'è una rete: parla con un `Connect`. Sulla scheda è `net::Net` (presa di
+  `rusty-sdk`, `rusty-tls` sopra). 13 prove contro un server finto che consegna 7 byte per volta.
+- **`rusty-feed`**: RSS 2.0, Atom e RSS 1.0 con l'XML di `rusty-zip`. Date RFC 822 e RFC 3339, testo HTML reso semplice,
+  immagine da `media:`, `enclosure` o prima `<img>`, campi di YouTube (`yt:videoId`, `yt:channelId`, visualizzazioni),
+  ISO-8859-1 e windows-1252. Un feed tagliato dà le voci lette fino al taglio.
+- **Sul web vero, dal PC**: il feed di un canale YouTube arriva in 73–122 ms e si legge in 0,24 ms. Vanno anche la
+  playlist dei soli video lunghi (UULF), oEmbed e le miniature; la seconda richiesta con l'ETag risponde 304. Letti
+  anche ANSA, BBC e The Verge.
+- Tutti e due compilano per la scheda. Manca la prova dalla scheda, che verrà con l'app.
+
 ## 2026-12-19: la cassa sente tutto il mix; prova della cassa senza cassa
 
 Con i fogli dati del codec scaricati (Everest ES8311 DS e User Guide, Espressif rev 7.0), lo studio è in
