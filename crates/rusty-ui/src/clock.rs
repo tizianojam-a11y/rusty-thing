@@ -134,6 +134,13 @@ impl ClockPage {
         }
     }
 
+    /// I pulsanti che si possono premere ora, per il gamepad: i fusi, e "di nuovo" se si può chiedere l'ora.
+    pub fn controls(&self) -> [Rect; 5] {
+        let again = self.online && !matches!(self.asked, Asked::Waiting { .. });
+        let z = &self.zones;
+        [z[0].rect, z[1].rect, z[2].rect, z[3].rect, if again { self.again.rect } else { Rect::new(0, 0, 0, 0) }]
+    }
+
     pub fn touch(&mut self, g: Gesture, now: u64, dirty: &mut Bands) -> Option<Action> {
         let waiting = matches!(self.asked, Asked::Waiting { .. });
         if self.online && !waiting && self.again.touch(g, dirty) {

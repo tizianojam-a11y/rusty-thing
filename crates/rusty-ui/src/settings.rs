@@ -9,8 +9,10 @@ use crate::{
     bluetooth::{self, BluetoothScreen},
     camera::{self, CameraPage},
     clock::{self, ClockPage},
+    focus::{Dir, Focus},
     font::{BODY, SMALL, TITLE, lossy},
     input::{Gesture, Pointer},
+    steer::Step,
     storage::{self, StoragePage},
     strings::{Lang, Text},
     theme::Color,
@@ -20,7 +22,7 @@ use crate::{
 use core::fmt::Write;
 use rusty_camera::Look;
 use rusty_bundle::Launch;
-use rusty_hal::{SCREEN_H, SCREEN_W, TouchState};
+use rusty_hal::{SCREEN_H, SCREEN_W, TouchState, button};
 use rusty_time::{UnixMicros, Zone};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -172,6 +174,33 @@ pub struct SettingsScreen {
     fell: bool,
     restart: Restart,
     again: Button,
+    /// Il controllo scelto col gamepad, e se il gamepad è in uso (fino al prossimo dito).
+    focus: Focus,
+    pad: bool,
+    now: u64,
+}
+
+/// Al più i controlli di una pagina: le voci del menu e "Indietro".
+const CONTROLS_MAX: usize = 16;
+const NOTHING: Rect = Rect::new(0, 0, 0, 0);
+
+/// I controlli di una pagina per il gamepad: i rettangoli nell'ordine in cui si sceglie il primo, "Indietro" per ultimo; e
+/// quali sono cursori, un bit per controllo. I rettangoli vuoti ci sono ma non si scelgono.
+struct Controls {
+    rects: [Rect; CONTROLS_MAX],
+    len: usize,
+    sliders: u32,
+}
+
+impl Controls {
+    fn put(&mut self, r: Rect) {
+        self.rects[self.len] = r;
+        self.len += 1;
+    }
+
+    fn all(&self) -> &[Rect] {
+        &self.rects[..self.len]
+    }
 }
 
 impl SettingsScreen {
@@ -214,6 +243,9 @@ impl SettingsScreen {
             fell: false,
             restart: Restart::No,
             again: Button::new(RESTART),
+            focus: Focus::new(),
+            pad: false,
+            now: 0,
         };
         s.light.value = steps(brightness);
         s
@@ -315,18 +347,140 @@ impl SettingsScreen {
     }
 
     /// Si entra da questa pagina: le dita già appoggiate non contano finché non si staccano.
+    /// Apre una pagina col dito; chi la apre col gamepad chiama poi [`SettingsScreen::use_pad`].
     pub fn open(&mut self, page: Page, touch: &TouchState) {
+        self.pad = false;
         self.root = page;
         self.go(page, touch);
     }
 
     fn go(&mut self, page: Page, touch: &TouchState) {
-        (self.view, self.restart) = (page, Restart::No);
+        let from = core::mem::replace(&mut self.view, page);
+        self.restart = Restart::No;
         self.enter(touch);
         self.wifi.enter(touch);
         self.bluetooth.enter(touch);
         self.storage.enter();
         self.clock.enter();
+        self.arrive(from);
+    }
+
+    /// Si è arrivati in una pagina: col gamepad in uso si sceglie subito un controllo. Tornando al menu, la voce da cui si
+    /// era entrati; altrove il primo.
+    fn arrive(&mut self, from: Page) {
+        self.focus = Focus::new();
+        if !self.pad {
+            return;
+        }
+        let c = self.controls();
+        let back_to = MENU.iter().position(|e| e.2 == Ok(from)).filter(|_| self.view == Page::Menu);
+        let first = c.all().iter().position(|r| r.w > 0);
+        self.focus.set(back_to.or(first), c.all(), self.now);
+    }
+
+    /// I controlli della pagina aperta. Wi-Fi e Bluetooth hanno liste e tastiera: il gamepad ci arriva col passo J5.
+    fn controls(&self) -> Controls {
+        let mut c = Controls { rects: [NOTHING; CONTROLS_MAX], len: 0, sliders: 0 };
+        match self.view {
+            Page::Wifi | Page::Bluetooth => return c,
+            Page::Menu => {
+                for (b, e) in self.entries.iter().zip(&MENU) {
+                    c.put(if e.2.is_ok() { b.rect } else { NOTHING });
+                }
+            }
+            Page::Screen => {
+                c.sliders = 1;
+                c.put(self.light.rect);
+                self.durations.iter().for_each(|b| c.put(b.rect));
+            }
+            Page::Language => self.languages.iter().for_each(|b| c.put(b.rect)),
+            Page::System => c.put(if self.restart == Restart::Going { NOTHING } else { RESTART }),
+            Page::Camera => {
+                c.sliders = 0b1111;
+                self.camera.controls().into_iter().for_each(|r| c.put(r));
+            }
+            Page::Storage => self.storage.controls().into_iter().for_each(|r| c.put(r)),
+            Page::Clock => self.clock.controls().into_iter().for_each(|r| c.put(r)),
+        }
+        c.put(BACK);
+        c
+    }
+
+    /// Il gamepad è in uso: se niente è scelto si sceglie il primo controllo.
+    pub fn use_pad(&mut self, now: u64) {
+        self.now = now;
+        if !self.pad {
+            self.pad = true;
+            self.arrive(self.view);
+        }
+    }
+
+    /// Un passo del gamepad, tranne B che è [`SettingsScreen::back`]: le frecce e la levetta spostano la scelta, A preme il
+    /// controllo scelto; su un cursore, destra e sinistra lo spostano.
+    pub fn steer(&mut self, step: Step, touch: &TouchState, now: u64) -> Option<Action<'static>> {
+        self.use_pad(now);
+        let c = self.controls();
+        let at = self.focus.at().filter(|&i| i < c.len);
+        let dir = match step {
+            Step::Across(by) if at.is_some_and(|i| c.sliders >> i & 1 != 0) => return self.nudge(c.rects[at?], by, touch),
+            Step::Left(by) => Dir::vertical(by),
+            Step::Across(by) => Dir::horizontal(by),
+            Step::Press(button::A) => {
+                let Some(i) = at else {
+                    self.focus.step(c.all(), Dir::Down, now);
+                    return None;
+                };
+                let r = c.rects[i];
+                return self.tap(r.x + r.w / 2, r.y + r.h / 2, touch);
+            }
+            _ => return None,
+        };
+        self.focus.step(c.all(), dir, now);
+        None
+    }
+
+    /// Un tocco finto, giù e su, dove sta un controllo: fa ciò che farebbe il dito.
+    fn tap(&mut self, x: i32, y: i32, touch: &TouchState) -> Option<Action<'static>> {
+        let page = self.view;
+        let mut action = self.touch(Gesture::Down { x, y }, self.now);
+        if self.view == page {
+            action = action.or(self.touch(Gesture::Up, self.now));
+        }
+        if self.view != page {
+            let new = core::mem::replace(&mut self.view, page);
+            self.go(new, touch);
+        } else {
+            // Un pulsante che sparisce o compare (formattare, ricominciare) sposta il segno sul controllo che c'è.
+            let c = self.controls();
+            if self.focus.at().is_some_and(|i| c.rects.get(i).is_none_or(|r| r.w == 0)) {
+                self.arrive(page);
+            }
+        }
+        action
+    }
+
+    /// Un cursore spostato di un passo, come se il dito lo toccasse lì.
+    fn nudge(&mut self, r: Rect, by: i8, touch: &TouchState) -> Option<Action<'static>> {
+        let slider = match self.view {
+            Page::Screen => &self.light,
+            _ => self.camera.slider(r)?,
+        };
+        let (value, max) = (slider.value + by as i32, slider.max());
+        if !(0..=max).contains(&value) {
+            return None;
+        }
+        let x = slider.x_of(value);
+        self.tap(x, r.y + r.h / 2, touch)
+    }
+
+    /// La pagina a schermo.
+    pub fn page(&self) -> Page {
+        self.view
+    }
+
+    /// Dove sta il controllo scelto col gamepad, se ce n'è uno.
+    pub fn chosen(&self) -> Option<Rect> {
+        self.focus.spark.chosen()
     }
 
     pub fn brightness(&self) -> u8 {
@@ -375,8 +529,8 @@ impl SettingsScreen {
         match self.view {
             Page::Wifi => self.wifi.animating(),
             Page::Bluetooth => self.bluetooth.animating(),
-            Page::Clock => self.clock.animating(),
-            _ => false,
+            Page::Clock => self.clock.animating() || self.focus.spark.animating(),
+            _ => self.focus.spark.animating(),
         }
     }
 
@@ -433,13 +587,26 @@ impl SettingsScreen {
             Page::Clock => self.clock.tick(now, &mut self.dirty),
             _ => {}
         }
+        self.now = now;
+        if self.focus.spark.tick(now) {
+            if let Some(a) = self.focus.spark.area() {
+                self.dirty.mark(a);
+            }
+            self.focus.spark.painted();
+        }
         let mut action = None;
         for g in self.pointer.update(touch, false).into_iter().flatten() {
+            if matches!(g, Gesture::Down { .. }) && self.pad {
+                // Il dito: il gamepad non è più in uso, e il segno sparisce.
+                self.pad = false;
+                self.focus.drop(now);
+            }
             let page = self.view;
             action = action.or(self.touch(g, now));
             if self.view != page {
                 // Un'altra pagina: ciò che resta del dito non è per lei.
-                self.go(self.view, touch);
+                let new = core::mem::replace(&mut self.view, page);
+                self.go(new, touch);
                 break;
             }
         }
@@ -543,6 +710,7 @@ impl SettingsScreen {
             }
             _ => self.paint_system(p),
         }
+        self.focus.spark.paint(p, p.theme().color(Color::Screen));
     }
 
     fn paint_menu(&self, p: &mut Painter) {

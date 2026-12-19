@@ -7,6 +7,7 @@ use rusty_ui::{
     BAND, Buffers, Painter,
     bluetooth::Link,
     home::{At, HomeScreen, SYSTEM, View},
+    settings::Page,
     strings::Lang,
     theme::DARK,
     wifi::Status,
@@ -165,6 +166,72 @@ fn the_gamepad_alone_reaches_every_app() {
     assert_eq!(r.h.view(), View::Folder(At::App(0)));
     assert_eq!(press(&mut r, key(button::B)), None);
     assert!(r.h.view() == View::Space && other == r.pixels());
+}
+
+/// Le impostazioni col solo gamepad (J4): dal menu si apre ogni pagina, B torna al menu con la scelta sulla voce da cui si
+/// era entrati; la luminosità e la lingua si cambiano senza dito.
+#[test]
+fn the_gamepad_alone_walks_every_settings_page() {
+    let mut r = Rig::new(&SYSTEM);
+    r.settle();
+    let press = |r: &mut Rig, pad: Pad| {
+        r.h.settings.bluetooth.set_pad(pad);
+        let a = r.step(NOBODY);
+        r.h.settings.bluetooth.set_pad(Pad::IDLE);
+        a.or(r.step(NOBODY)).or(r.settle())
+    };
+    let key = |bit| Pad { buttons: bit, ..Pad::IDLE };
+    // X apre il menu del mondo delle impostazioni, già con una voce scelta.
+    press(&mut r, key(button::X));
+    assert_eq!(r.h.settings.page(), Page::Menu);
+    let first = r.h.settings.chosen().expect("col gamepad si entra con una voce scelta");
+    // A zig-zag sulle due colonne: destra, giù, sinistra, giù. Ogni voce che apre una pagina si apre e si chiude.
+    let mut seen = std::collections::HashSet::new();
+    for i in 0..16 {
+        let here = r.h.settings.chosen();
+        let a = press(&mut r, key(button::A));
+        let page = r.h.settings.page();
+        if page != Page::Menu {
+            seen.insert(format!("{page:?}"));
+            let lists = matches!(page, Page::Wifi | Page::Bluetooth);
+            assert!(lists || r.h.settings.chosen().is_some(), "{page:?}: nessun controllo scelto");
+            let b = press(&mut r, key(button::B));
+            assert_eq!((r.h.settings.page(), r.h.settings.chosen()), (Page::Menu, here), "{page:?}: {a:?} {b:?}");
+        }
+        press(&mut r, key([button::RIGHT, button::DOWN, button::LEFT, button::DOWN][i % 4]));
+    }
+    let all = ["Screen", "Wifi", "Bluetooth", "Language", "System", "Camera", "Storage", "Clock"];
+    assert!(all.iter().all(|p| seen.contains(*p)), "aperte solo {seen:?}");
+    // Su fino in cima: la freccia "Indietro"; A chiude il menu.
+    for _ in 0..8 {
+        press(&mut r, key(button::UP));
+    }
+    assert_eq!(r.h.settings.chosen(), Some(rusty_ui::Rect::new(16, 16, 64, 64)));
+    press(&mut r, key(button::A));
+    assert_eq!(r.h.view(), View::Space);
+    // Di nuovo dentro: la prima voce è "Schermo". Il cursore della luminosità si sposta di lato.
+    press(&mut r, key(button::X));
+    assert_eq!(r.h.settings.chosen(), Some(first));
+    press(&mut r, key(button::A));
+    assert_eq!(r.h.settings.page(), Page::Screen);
+    let before = r.h.settings.brightness();
+    assert_eq!(press(&mut r, key(button::RIGHT)).as_deref(), Some(format!("Brightness({})", before + 1).as_str()));
+    assert_eq!(press(&mut r, key(button::LEFT)).as_deref(), Some(format!("Brightness({before})").as_str()));
+    // Giù sulle durate (sotto il centro del cursore c'è quella già scelta), una a destra: A la sceglie.
+    press(&mut r, key(button::DOWN));
+    press(&mut r, key(button::RIGHT));
+    assert!(press(&mut r, key(button::A)).is_some_and(|a| a.starts_with("ScreenOff")));
+    press(&mut r, key(button::B));
+    // La lingua: giù e a destra fino a "Lingua", A, giù sull'inglese, A.
+    press(&mut r, key(button::RIGHT));
+    press(&mut r, key(button::DOWN));
+    press(&mut r, key(button::A));
+    assert_eq!(r.h.settings.page(), Page::Language);
+    press(&mut r, key(button::DOWN));
+    assert_eq!(press(&mut r, key(button::A)).as_deref(), Some("Language(En)"));
+    // Il dito: il segno sparisce.
+    r.tap((700, 560));
+    assert_eq!(r.h.settings.chosen(), None);
 }
 
 #[test]
@@ -344,6 +411,12 @@ fn dirty_bands_never_miss_a_pixel() {
                 4..7 => {
                     let at = rng.below(4_000_000_000) as i64 * 1_000_000;
                     r.h.set_clock(Some(DateTime::utc(at)));
+                }
+                // Il gamepad: frecce e tasti, a volte tenuti, così la scintilla corre e si ripete.
+                7..11 => {
+                    let keys = [0, button::UP, button::DOWN, button::LEFT, button::RIGHT, button::A, button::B, button::X];
+                    let buttons = keys[rng.below(keys.len() as u64) as usize];
+                    r.h.settings.bluetooth.set_pad(Pad { buttons, ..Pad::IDLE });
                 }
                 _ => {}
             }

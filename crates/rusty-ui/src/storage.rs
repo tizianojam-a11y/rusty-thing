@@ -160,6 +160,16 @@ impl StoragePage {
         };
     }
 
+    /// I pulsanti che si possono premere ora, per il gamepad; i vuoti non ci sono.
+    pub fn controls(&self) -> [Rect; 2] {
+        if self.asking {
+            return [self.keep.rect, self.erase.rect];
+        }
+        let format = matches!(self.state, State::In(Card { home: false, .. }));
+        let button = matches!(self.state, State::In(_) | State::Out | State::Unfinished);
+        [if button { self.button.rect } else { Rect::new(0, 0, 0, 0) }, if format { self.format.rect } else { Rect::new(0, 0, 0, 0) }]
+    }
+
     pub fn touch(&mut self, g: Gesture, dirty: &mut Bands) -> Option<Action> {
         if self.asking {
             let (keep, erase) = (self.keep.touch(g, dirty), self.erase.touch(g, dirty));

@@ -23,7 +23,7 @@ const CHARGE: u64 = 110_000;
 /// Un giro della scintilla sulla pista, con la pausa che lo segue; e per quanto gira prima di fermarsi.
 const RUN: u64 = 900_000;
 const LAP: u64 = 1_500_000;
-const LAPS: u64 = 4;
+const LAPS: u64 = 2;
 
 /// I colori del lampo: il verde della pista e il bianco caldo della scintilla.
 const GREEN: u16 = rgb(0x6CCB12);
@@ -101,13 +101,13 @@ impl Spark {
     /// Il tempo passa: `true` se c'è da ridisegnare [`Spark::area`].
     pub fn tick(&mut self, now: u64) -> bool {
         self.now = now;
-        let moving = self.age() < TRAVEL + CHARGE + LAPS * LAP;
-        moving || self.drawn != self.area_now()
+        self.animating()
     }
 
-    /// Ancora in movimento: chi disegna deve chiamare [`Spark::tick`] anche se nient'altro cambia.
+    /// Ancora in movimento, o c'è un segno vecchio da cancellare: chi disegna deve chiamare [`Spark::tick`] anche se
+    /// nient'altro cambia.
     pub fn animating(&self) -> bool {
-        self.age() < TRAVEL + CHARGE + LAPS * LAP
+        (self.at.is_some() && self.age() < TRAVEL + CHARGE + LAPS * LAP) || self.drawn != self.area_now()
     }
 
     /// Quanto il controllo `r` si schiarisce, in quindicesimi: il controllo scelto si accende appena, quando arriva la

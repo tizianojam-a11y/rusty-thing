@@ -89,6 +89,17 @@ impl CameraPage {
     }
 
     /// Le regolazioni nuove, se il dito le ha cambiate.
+    /// Il cursore che sta in `r`.
+    pub fn slider(&self, r: Rect) -> Option<&Slider> {
+        self.sliders.iter().find(|s| s.rect == r)
+    }
+
+    /// I controlli, per il gamepad: i quattro cursori (i primi quattro), lo specchio, il ripristino.
+    pub fn controls(&self) -> [Rect; 6] {
+        let s = &self.sliders;
+        [s[0].rect, s[1].rect, s[2].rect, s[3].rect, self.mirror.rect, self.reset.rect]
+    }
+
     pub fn touch(&mut self, g: Gesture, dirty: &mut Bands) -> Option<Look> {
         let before = self.look();
         for (i, s) in self.sliders.iter_mut().enumerate() {

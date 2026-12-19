@@ -244,6 +244,8 @@ pub struct HomeScreen {
     thumb: Option<Thumb>,
     /// L'app da aprire, appena finito coi gesti di questo passo.
     opening: Option<(At, Target)>,
+    /// L'ultimo comando è venuto dal gamepad, non dal dito: le impostazioni si aprono col segno del fuoco.
+    by_pad: bool,
     /// L'icona dell'ultimo programma avviato, centro e raggio in pixel: da lì parte il lampo dell'apertura.
     launched: Option<(i32, i32, i32)>,
     /// Gli `id` delle app di cui c'è il programma.
@@ -278,6 +280,7 @@ impl HomeScreen {
             power: 256,
             thumb: None,
             opening: None,
+            by_pad: false,
             launched: None,
             programs: &[],
             fell: None,
@@ -444,7 +447,7 @@ impl HomeScreen {
         match self.view {
             View::Space => self.power < 256 || self.thumb.is_some() || self.left.moving() || self.right.moving() || self.steer.holding_up_down(),
             View::Folder(_) => false,
-            View::Running(_) => self.settings.animating(),
+            View::Running(_) => self.settings.animating() || self.steer.holding(),
         }
     }
 
@@ -466,13 +469,26 @@ impl HomeScreen {
 
     /// Un passo: lo stato del touch e l'istante in microsecondi. Restituisce al massimo un'azione.
     pub fn handle(&mut self, touch: &TouchState, now: u64) -> Option<Action<'_>> {
-        let (pad, mut steer, mut back) = (self.settings.bluetooth.pad(), core::mem::take(&mut self.steer), false);
-        steer.update(&pad, now, |step| back |= self.press(step));
+        let (pad, mut steer) = (self.settings.bluetooth.pad(), core::mem::take(&mut self.steer));
+        let (mut steps, mut count) = ([Step::Press(0); 8], 0);
+        steer.update(&pad, now, |step| {
+            if let Some(s) = steps.get_mut(count) {
+                (*s, count) = (step, count + 1);
+            }
+        });
         self.steer = steer;
+        let steps = &steps[..count];
         if let View::Running(at) = self.view {
             // Entrando dal Bluetooth, la fine della ricerca è anche la chiusura della pagina.
             let bluetooth = matches!(self.get(at), Some(Shown::App(a)) if a.page() == Some(Page::Bluetooth));
-            let action = if back { self.settings.back(touch) } else { None };
+            let mut action = None;
+            for &step in steps {
+                let a = match step {
+                    Step::Press(button::B) => self.settings.back(touch),
+                    step => self.settings.steer(step, touch, now),
+                };
+                action = action.or(a);
+            }
             let action = match action {
                 Some(action) => action,
                 None => self.settings.handle(touch, now)?,
@@ -483,10 +499,16 @@ impl HomeScreen {
             }
             return (action != Action::Close).then_some(action);
         }
+        for &step in steps {
+            self.press(step);
+        }
         if self.left.advance(now) | self.right.advance(now) && self.view == View::Space {
             self.dirty = Bands::ALL;
         }
         for g in self.pointer.update(touch, false).into_iter().flatten() {
+            if matches!(g, Gesture::Down { .. }) {
+                self.by_pad = false;
+            }
             match self.view {
                 View::Folder(at) => self.touch_folder(g, at),
                 _ => self.touch_space(g, now),
@@ -496,7 +518,11 @@ impl HomeScreen {
             && now.saturating_sub(since) >= HOLD_US
         {
             self.orbit(side).release(now);
-            self.show(View::Folder(if side == Side::Left { At::World(i) } else { At::App(i) }));
+            let at = if side == Side::Left { At::World(i) } else { At::App(i) };
+            // Mentre il dito era giù il gamepad può aver cambiato mondo, e lì sotto non c'è più niente.
+            if self.get(at).is_some() {
+                self.show(View::Folder(at));
+            }
             // Il dito che ha aperto la cartella non deve toccarne i pulsanti.
             self.pointer.ignore(touch);
         }
@@ -505,6 +531,12 @@ impl HomeScreen {
             self.load_world(world);
             (self.switched, self.power) = (now, 0);
             self.dirty = Bands::ALL;
+            // Il gamepad ha cambiato mondo mentre il dito apriva una cartella: le sue app non ci sono più.
+            if let View::Folder(at) = self.view
+                && self.get(at).is_none()
+            {
+                self.show(View::Space);
+            }
         } else if self.power < 256 {
             self.power = (now.saturating_sub(self.switched).min(POWER_US) * 256 / POWER_US) as i32;
             self.dirty = Bands::ALL;
@@ -527,13 +559,16 @@ impl HomeScreen {
         };
         self.show(View::Running(at));
         self.settings.open(page, touch);
+        if self.by_pad {
+            self.settings.use_pad(now);
+        }
         (page == Page::Bluetooth).then_some(Action::SearchBluetooth(true))
     }
 
-    /// Un passo del gamepad. `true` se è un "indietro" per le impostazioni aperte.
-    fn press(&mut self, step: Step) -> bool {
+    /// Un passo del gamepad nella schermata iniziale o in una cartella. Le impostazioni aperte li hanno già avuti.
+    fn press(&mut self, step: Step) {
+        self.by_pad = true;
         match (self.view, step) {
-            (View::Running(_), step) => return step == Step::Press(button::B),
             (View::Folder(_), Step::Press(button::B)) => self.show(View::Space),
             (View::Folder(at), Step::Press(button::A)) => self.start_folder(at),
             (View::Space, Step::Left(by)) => self.left.step(by),
@@ -541,10 +576,9 @@ impl HomeScreen {
             (View::Space, Step::Press(button::A)) => self.launch(At::App(self.right.focus())),
             (View::Space, Step::Press(button::X)) => self.launch(At::World(self.left.focus())),
             (View::Space, Step::Press(button::Y)) if self.apps[self.right.focus()].is_some() => self.show(View::Folder(At::App(self.right.focus()))),
-            _ => return false,
+            _ => return,
         }
         self.dirty = Bands::ALL;
-        false
     }
 
     fn show(&mut self, view: View) {

@@ -433,6 +433,16 @@ impl Slider {
         Self { rect, value, max, active: false }
     }
 
+    pub fn max(&self) -> i32 {
+        self.max
+    }
+
+    /// Dove toccare per avere `value`: il contrario del conto in [`Slider::touch`].
+    pub fn x_of(&self, value: i32) -> i32 {
+        let run = self.rect.w - 2 * KNOB;
+        self.rect.x + KNOB + value.clamp(0, self.max) * run / self.max
+    }
+
     /// Il valore nuovo, se cambia. Il dito può uscire in alto e in basso senza perdere la presa.
     pub fn touch(&mut self, g: Gesture, dirty: &mut Bands) -> Option<i32> {
         let x = match g {

@@ -17,6 +17,24 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: le impostazioni col gamepad (J4, senza Wi-Fi e Bluetooth)
+- Le impostazioni hanno il loro `Focus`: ogni pagina dice dove stanno i suoi controlli (`controls`: menu, schermo, lingua,
+  sistema, camera, memoria, ora; "Indietro" per ultimo). Frecce e levetta spostano la scintilla, A preme il controllo
+  scelto con un tocco finto (giù e su al centro: fa esattamente ciò che fa il dito), B torna indietro. Sui cursori
+  (luminosità, le quattro regolazioni della camera) destra e sinistra spostano il valore di un passo.
+- Entrando in una pagina col gamepad si sceglie il primo controllo; tornando al menu, la voce da cui si era entrati. Un
+  pulsante che sparisce (formattare, ricominciare) sposta la scelta su uno che c'è. Il dito fa sparire il segno.
+- La home ricorda se l'ultimo comando è venuto dal gamepad: le impostazioni aperte con A o X arrivano già con la scelta.
+  I passi del gamepad, a impostazioni aperte, vanno a loro (prima arrivava solo B).
+- La scintilla gira due volte, non quattro: poi si ferma.
+- Prove: `the_gamepad_alone_walks_every_settings_page` apre ogni pagina dal menu e torna, regola luminosità, spegnimento
+  e lingua senza dito. La prova a caso delle fasce ora usa anche il gamepad (frecce e tasti tenuti): ogni quadro è uguale
+  al ridisegno completo, scintilla compresa.
+- Quella prova ha trovato un difetto vecchio della home: con il dito tenuto su un'app mentre il gamepad cambiava mondo, si
+  apriva la cartella di un'app che nel mondo nuovo non c'è, e lo schermo restava vuoto. Ora la cartella si apre solo se
+  l'app c'è ancora, e si chiude se un cambio di mondo la toglie.
+- **Manca**: Wi-Fi e Bluetooth (liste e tastiera), e il controllo scelto che si schiarisce (`Spark::lift`).
+
 ## 2026-12-19: il fuoco comune (J2)
 - `rusty_ui::focus`: ogni schermata dà i rettangoli dei suoi controlli; `nearest` sceglie il più vicino nella direzione
   chiesta. Conta chi sta davanti (centro e bordo lontano oltre quelli di partenza); vince la distanza in avanti più il
@@ -35,7 +53,7 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
   le piazzole alle estremità; una scintilla con la coda la percorre (0,9 s, poi una pausa). Quando la scelta cambia, la
   scintilla corre su un filo (lungo la pista vecchia, nel margine a sinistra, lungo la nuova: 170 ms) e la pista nuova si
   accende da sinistra (110 ms); il controllo scelto si schiarisce di 3 quindicesimi (`Spark::lift`).
-- Efficienza: si ridisegnano solo la pista e il filo (`Spark::area`, poche righe); dopo quattro giri la scintilla si
+- Efficienza: si ridisegnano solo la pista e il filo (`Spark::area`, poche righe); dopo due giri la scintilla si
   ferma e non si ridisegna più niente finché la scelta non cambia.
 - Prove: ciò che si disegna resta nella zona dichiarata, in ogni istante di un passaggio; dopo i giri si ferma; si
   accende solo il controllo scelto. Foto: `sim/tests/spark.rs` → `target/sim/scintilla.png`, mandata a Tiziano.
