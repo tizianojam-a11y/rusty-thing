@@ -580,7 +580,21 @@ fn robot(screen: Task) -> ! {
         rt::sleep(10_000);
     };
     rt::sleep(12_000_000);
-    for id in ["rusty.games.cat", "rusty.games.cat", "rusty.games.cat", "rusty.games.rustis", "rusty.games.troopers"] {
+    // Dopo i giochi, una volta ogni altra app: le app che si chiudono da sole lo dicono nel log.
+    let ids = [
+        "rusty.games.cat",
+        "rusty.games.rustis",
+        "rusty.games.troopers",
+        "rusty.sd.files",
+        "rusty.foto.photo",
+        "rusty.foto.video",
+        "rusty.office.mail",
+        "rusty.office.pdf",
+        "rusty.office.word",
+        "rusty.office.xcel",
+        "rusty.office.prez",
+    ];
+    for id in ids {
         critical_section::with(|cs| AIM.borrow(cs).set(Some((id, None))));
         screen.unpark();
         rt::sleep(1_500_000);
@@ -591,7 +605,7 @@ fn robot(screen: Task) -> ! {
         info!("robot: apre {id}");
         (0..5).for_each(|_| put(Some(at)));
         put(None);
-        rt::sleep(9_000_000);
+        rt::sleep(if id == "rusty.games.cat" { 9_000_000 } else { 6_000_000 });
         rusty_rt::user::kill();
         rt::sleep(3_000_000);
     }
@@ -1364,7 +1378,13 @@ fn main() -> ! {
         critical_section::with(|cs| {
             let aim = AIM.borrow(cs);
             if let Some((id, None)) = aim.get() {
-                aim.set(Some((id, screen.aim("Giochi", id))));
+                let world = match id.split('.').nth(1) {
+                    Some("games") => "Giochi",
+                    Some("office") => "Ufficio",
+                    Some("foto") => "Foto",
+                    _ => "SD",
+                };
+                aim.set(Some((id, screen.aim(world, id))));
             }
         });
         if let Some(action) = screen.handle(&fingers, rt::now()) {

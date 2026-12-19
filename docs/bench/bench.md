@@ -1,6 +1,8 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-20 | dopo 28dfb49 | app aperte con la trasmissione accesa (`lampo-test`, dito finto) | 11 su 11; ufficio con le pile in PSRAM: Posta aperta in 396 ms, PDF 522, Word 219, Excel 253, Presentazioni 254; 18 voci della PMP su 19 | ESP32-P4 v3.2, build `usb-boot,cast`, RAM interna per le app 55 KB; prima della correzione 5 app d'ufficio su 5 rifiutate |
+| 2026-12-20 | dopo 28dfb49 | `rusty-tube`: lingua riconosciuta nei risultati, sistema in italiano | 19/20 ("space documentary"), 17/20 ("documentario spazio", 16 in italiano), 20/20 ("rust programming") | PC, ricerche vere |
 | 2026-12-19 | dopo 10a0189 | `rusty-tube`: ricerca YouTube dal PC (richiesta interna `search`, cliente WEB, solo video) | 20 video a pagina in 0,42–0,53 s; 19–20 su 20 con titolo, canale e visualizzazioni; pagina dopo col gettone | PC i5-12400F, release, TLS di `rusty-tls`; risposta 70 KB in gzip, 590–650 KB aperta |
 | 2026-12-19 | dopo 10a0189 | `rusty-tube`: lettura di una pagina di ricerca (JSON senza copie, un passaggio) | 0,65–0,77 ms per 590–650 KB | PC i5-12400F, release, media di 100 letture |
 | 2026-12-19 | dopo 10a0189 | `rusty-tube`: canale dal feed dei soli video lunghi (UULF) | 15 video in 0,50 s | come sopra |

@@ -705,6 +705,8 @@ struct Image {
     size: usize,
     entry: u32,
     parts: heapless::Vec<(u32, u32, loader::Rights), { loader::MAX_SEGMENTS }>,
+    /// Le due pile in PSRAM, quando nella RAM interna non entrano: pila 2, vuoto, pila 1, subito sotto il programma.
+    piles: Option<rusty_mem::Span>,
 }
 
 /// Dove stanno le app.
@@ -810,19 +812,27 @@ impl Hall {
         }
         let size = elf.size() as usize;
         let (pile, pile_2) = (quota.stack as usize * 1024, quota.helper as usize * 1024);
-        // Almeno un po' di memoria veloce deve restare: `Start` la promette.
-        if pile + pile_2 + GAP + GRAIN > self.fast.len as usize {
-            log::error!("{name}: vuole {} e {} KB di pila, la RAM interna libera è {} KB", quota.stack, quota.helper, self.fast.len / 1024);
-            return Err(Trouble::Memory);
-        }
+        // Almeno un po' di memoria veloce deve restare: `Start` la promette. Se le pile non ci stanno vanno in PSRAM, che
+        // passa dalla cache: le app d'ufficio chiedono 64-80 KB per pila, e con trasmissione, suono e AES la RAM interna
+        // libera è sui 55 KB. Stanno in fondo alla memoria dell'app, sotto il programma: sotto la pila 2 c'è memoria che
+        // l'app non vede, fra le due un vuoto vietato, e la pila 1 tocca il codice, così le due regioni costano una voce
+        // della PMP in meno (col PDF le voci erano finite).
+        let align = elf.align() as usize;
+        let below = if pile + pile_2 + GAP + GRAIN > self.fast.len as usize {
+            info!("{name}: pile da {} e {} KB in PSRAM, la RAM interna libera è {} KB", quota.stack, quota.helper, self.fast.len / 1024);
+            (pile_2 + GAP + pile).next_multiple_of(align.max(GRAIN))
+        } else {
+            0
+        };
         // Chi chiede quasi tutta la memoria si accontenta di quella che c'è, se non manca più di un quarto: quanta ne resta
         // dipende anche da quanto è grande il suo programma. Con l'avvio dal PC i programmi stanno in PSRAM, e basta la metà della metà.
         let least = if cfg!(feature = "usb-boot") { 1 } else { 3 };
-        let (want, align) = (quota.memory as usize * 1024, elf.align() as usize);
-        let room = match self.psram.take(APP, size + want, align) {
-            Err(rusty_mem::Error::Full { largest }) if largest >= size + want / 4 * least + align => {
+        let want = quota.memory as usize * 1024;
+        let size_all = below + size;
+        let whole = match self.psram.take(APP, size_all + want, align) {
+            Err(rusty_mem::Error::Full { largest }) if largest >= size_all + want / 4 * least + align => {
                 let less = (largest - align) & !(GRAIN - 1);
-                info!("{name}: voleva {} KB, ne ha {}", want / 1024, (less - size) / 1024);
+                info!("{name}: voleva {} KB, ne ha {}", want / 1024, (less - size_all) / 1024);
                 self.psram.take(APP, less, align)
             }
             done => done,
@@ -831,6 +841,8 @@ impl Hall {
             log::error!("{name}: memoria, {e:?}");
             Trouble::Memory
         })?;
+        let piles = (below > 0).then(|| rusty_mem::Span { start: whole.start, len: below });
+        let room = rusty_mem::Span { start: whole.start + below, len: whole.len - below };
         // SAFETY: la regione è di questa app, presa adesso da memoria data a `Hall` per sempre, e nessun altro la usa.
         let memory = unsafe { core::slice::from_raw_parts_mut(room.start as *mut u8, room.len) };
         let (image, heap) = memory.split_at_mut(size);
@@ -838,22 +850,32 @@ impl Hall {
         user::publish(image);
         heap.fill(0);
         let entry = loaded.entry().ok_or(Trouble::File)?;
-        Ok(Image { room, size, entry, parts: loaded.regions().collect() })
+        Ok(Image { room, size, entry, parts: loaded.regions().collect(), piles })
     }
 
     #[allow(clippy::too_many_arguments)]
     fn host<'s, E: Mem2MemEngine>(&mut self, begin: u64, name: &'s str, image: Image, quota: Quota, stage: Stage<'s>, note: &Note, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
-        let Image { room, size, entry, parts } = image;
+        let Image { room, size, entry, parts, piles } = image;
         let heap = room.start + size;
         let (pile, pile_2) = (quota.stack as usize * 1024, quota.helper as usize * 1024);
         // SAFETY: la memoria veloce è delle app, e adesso non ce n'è nessuna.
         unsafe { core::slice::from_raw_parts_mut(self.fast.start as *mut u8, self.fast.len as usize) }.fill(0);
 
-        // Dal basso: pila 2, vuoto, pila 1, memoria veloce.
-        let stack_2 = self.fast.start as usize;
-        let stack = stack_2 + pile_2 + GAP;
-        let fast = stack + pile;
+        // Dal basso: pila 2, vuoto, pila 1, memoria veloce. Con le pile in PSRAM la memoria veloce è tutta la RAM interna.
         let fast_end = (self.fast.start + self.fast.len) as usize;
+        let (stack_2, stack, top, fast) = match piles {
+            Some(p) => {
+                // SAFETY: PSRAM dell'app presa in `load` per queste pile; l'app non è ancora partita.
+                unsafe { core::slice::from_raw_parts_mut(p.start as *mut u8, p.len) }.fill(0);
+                let top = p.start + p.len;
+                (p.start, top - pile, top, self.fast.start as usize)
+            }
+            None => {
+                let stack_2 = self.fast.start as usize;
+                let stack = stack_2 + pile_2 + GAP;
+                (stack_2, stack, stack + pile, stack + pile)
+            }
+        };
         let back = stage.panel.back_index();
         let frames = stage.panel.frames();
         // In cima alla memoria libera: `Start`, e ciò che l'app deve trovare.
@@ -907,7 +929,12 @@ impl Hall {
             add(r as usize, r as usize + abi::ROOM, Rights::ReadWrite)?;
         }
         add(stack_2, stack_2 + pile_2, Rights::ReadWrite)?;
-        add(stack, fast_end, Rights::ReadWrite)?;
+        if piles.is_some() {
+            add(stack, top, Rights::ReadWrite)?;
+            add(fast, fast_end, Rights::ReadWrite)?;
+        } else {
+            add(stack, fast_end, Rights::ReadWrite)?;
+        }
         add(self.fonts.start as usize, (self.fonts.start + self.fonts.len) as usize, Rights::Read)?;
         map.sort_unstable_by_key(|r| r.start);
         let memory = Memory(map);
@@ -935,7 +962,7 @@ impl Hall {
             files::open();
         }
         let ready = rt::now();
-        let exit = user::run(&space, entry as usize, fast, card, &mut door);
+        let exit = user::run(&space, entry as usize, top, card, &mut door);
         let over = rt::now();
         OPEN.store(false, Ordering::Release);
         // Il secondo filo finisce prima che la memoria torni libera. Se non era ancora partito non parte più.

@@ -6,6 +6,20 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: le app d'ufficio si riaprono; YouTube mette davanti la lingua del sistema
+
+- **Trovato coi dati** (Tiziano: "tutte le app non giochi danno errore"): un dito finto (`lampo-test`, ora apre tutte le
+  11 app) ha mostrato che Posta, PDF, Word, Excel e Presentazioni chiedevano due pile da 64-80 KB nella RAM interna, e
+  con trasmissione, suono e AES ne restano 55-58 KB. **Corretto**: quando non entrano, le pile vanno in PSRAM, in fondo
+  alla memoria dell'app, sotto il programma; sotto la pila 2 c'è memoria che l'app non vede, fra le due un vuoto
+  vietato, e la pila 1 tocca il codice, così costano una voce della PMP in meno (col PDF erano finite: 20 su 19).
+  Sulla scheda, trasmissione accesa: 11 app su 11 si aprono e si chiudono, l'ufficio con 18 voci della PMP su 19.
+- **YouTube nella lingua del sistema**: la ricerca chiede a YouTube lingua e paese del sistema (cinese con Singapore:
+  col paese CN la ricerca torna vuota, provato), poi mette davanti i video nella lingua del sistema, riconosciuta dal
+  titolo (alfabeto per cinese e russo, parole brevi per le altre). Nelle risposte la lingua non c'è; misurato: lingua
+  riconosciuta in 17-20 video su 20. Limite: alcuni titoli YouTube li traduce da sé (3 su 17 in una prova), e
+  sembrano nella lingua del sistema.
+
 ## 2026-12-19: YouTube senza account, la ricerca (Y0 deciso, Y1a avviato)
 
 - **Y0, decisione di Tiziano**: YouTube si legge dalle richieste interne del sito, come fanno NewPipe e Invidious, sapendo

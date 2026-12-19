@@ -66,3 +66,20 @@ fn richieste() {
     assert_eq!((duration("2:29"), duration("diretta"), duration("12")), (Some(149), None, None));
     assert_eq!((count("Nessuna visualizzazione"), count("1,2 Mln di visualizzazioni")), (None, Some(12)));
 }
+
+#[test]
+fn lingue_del_sistema() {
+    // Numerate come `Start::language`; un numero sconosciuto vale italiano, come nel sistema.
+    let all: alloc::vec::Vec<_> = (0..8).map(locale).collect();
+    assert_eq!(all, [("it", "IT"), ("en", "US"), ("de", "DE"), ("fr", "FR"), ("es", "ES"), ("zh-CN", "SG"), ("ru", "RU"), ("it", "IT")]);
+}
+
+#[test]
+fn prima_la_lingua_del_sistema() {
+    let v = |id: &str, title: &str| Video { id: id.into(), title: title.into(), ..Video::default() };
+    let mut list = [v("1", "How to cook pasta"), v("2", "Come cucinare la pasta perfetta"), v("3", "Pasta 4K"), v("4", "La pasta che non scuoce")];
+    prefer(&mut list, 0);
+    assert_eq!(list.iter().map(|v| v.id.as_str()).collect::<alloc::vec::Vec<_>>(), ["2", "4", "1", "3"]);
+    prefer(&mut list, 1);
+    assert_eq!(list[0].id, "1");
+}

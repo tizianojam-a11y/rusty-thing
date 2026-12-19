@@ -16,6 +16,7 @@
 extern crate alloc;
 
 pub mod json;
+pub mod lang;
 
 use alloc::{format, string::String, vec::Vec};
 use json::Json;
@@ -43,6 +44,15 @@ pub struct Video {
     pub views: Option<u64>,
     /// "3 settimane fa", nella lingua chiesta: YouTube non dà la data in ricerca.
     pub age: String,
+    /// Un pezzo della descrizione, quello che la ricerca mostra.
+    pub snippet: String,
+}
+
+impl Video {
+    /// La lingua più probabile del video, da titolo e descrizione ([`lang::guess`]).
+    pub fn language(&self) -> Option<u32> {
+        lang::guess(&self.title).or_else(|| lang::guess(&self.snippet))
+    }
 }
 
 impl Video {
@@ -117,8 +127,28 @@ fn escape(s: &str) -> String {
     out
 }
 
-/// Cerca: una pagina di circa 20 video.
-pub async fn search(c: &mut impl Connect, query: &str, next: Option<&str>, lang: &str, region: &str) -> Result<Page, Error> {
+/// Lingua (`hl`) e paese (`gl`) da chiedere a YouTube per la lingua del sistema, numerata come `Start::language`
+/// (italiano, inglese, tedesco, francese, spagnolo, cinese, russo). YouTube mette davanti i video in quella lingua e di
+/// quel paese. Nelle risposte non c'è la lingua di ogni video, e titoli e descrizioni arrivano spesso già tradotti
+/// nella lingua chiesta (visto nelle risposte del 2026-12-19): per questo l'ordine resta il suo.
+pub fn locale(language: u32) -> (&'static str, &'static str) {
+    match language {
+        1 => ("en", "US"),
+        2 => ("de", "DE"),
+        3 => ("fr", "FR"),
+        4 => ("es", "ES"),
+        // Col paese CN la ricerca torna vuota (provato il 2026-12-19: YouTube lì non c'è); Singapore usa il cinese
+        // semplificato, come il sistema, e risponde.
+        5 => ("zh-CN", "SG"),
+        6 => ("ru", "RU"),
+        _ => ("it", "IT"),
+    }
+}
+
+/// Cerca: una pagina di circa 20 video, coi video nella lingua del sistema davanti (chiesti a YouTube con
+/// [`locale`], poi riordinati con [`prefer`]).
+pub async fn search(c: &mut impl Connect, query: &str, next: Option<&str>, language: u32) -> Result<Page, Error> {
+    let (lang, region) = locale(language);
     let body = search_body(query, next, lang, region);
     let o = Options { accept: "application/json", ..Options::default() };
     let r = rusty_web::post(c, SEARCH, "application/json", body.as_bytes(), &o).await?;
@@ -126,7 +156,15 @@ pub async fn search(c: &mut impl Connect, query: &str, next: Option<&str>, lang:
         return Err(Error::Strange);
     }
     let text = core::str::from_utf8(&r.body).map_err(|_| Error::Strange)?;
-    Ok(parse_search(text))
+    let mut page = parse_search(text);
+    prefer(&mut page.videos, language);
+    Ok(page)
+}
+
+/// Mette davanti i video nella lingua del sistema; dentro ai due gruppi resta l'ordine di YouTube.
+pub fn prefer(videos: &mut [Video], language: u32) {
+    let language = if language > 6 { 0 } else { language };
+    videos.sort_by_key(|v| v.language() != Some(language));
 }
 
 /// Legge una risposta della ricerca, prima pagina o successive: le voci si cercano ovunque stiano, così un riordino
@@ -179,6 +217,7 @@ fn video(v: Json) -> Option<Video> {
         length: duration(&text(v.get("lengthText"))),
         views: count(&text(v.get("viewCountText"))),
         age: text(v.get("publishedTimeText")),
+        snippet: v.at(&["detailedMetadataSnippets", "0", "snippetText"]).map(|s| text(Some(s))).unwrap_or_default(),
     })
 }
 
@@ -210,7 +249,7 @@ fn lockup(v: Json) -> Option<Video> {
     }
     let mut length = None;
     json::each(v.0, &["thumbnailBadgeViewModel"], |_, b| length = length.or_else(|| duration(&text(b.get("text")))));
-    Some(Video { id, title, channel, channel_id, length, views, age })
+    Some(Video { id, title, channel, channel_id, length, views, age, snippet: String::new() })
 }
 
 /// `20:58` o `1:02:03` in secondi.
