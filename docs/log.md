@@ -33,7 +33,13 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - Quella prova ha trovato un difetto vecchio della home: con il dito tenuto su un'app mentre il gamepad cambiava mondo, si
   apriva la cartella di un'app che nel mondo nuovo non c'è, e lo schermo restava vuoto. Ora la cartella si apre solo se
   l'app c'è ancora, e si chiude se un cambio di mondo la toglie.
-- **Manca**: Wi-Fi e Bluetooth (liste e tastiera), e il controllo scelto che si schiarisce (`Spark::lift`).
+- Il controllo scelto si schiarisce appena (1/15 verso il bianco, testo compreso), quando la pista nuova è accesa. Il
+  controllo si ridisegna solo mentre la scelta cambia (280 ms); mentre la scintilla gira, solo la pista.
+- La prova a caso (anche con 40 semi, 100.000 passi) ha trovato due casi in cui il segno lasciava pixel vecchi: il dito
+  che lo toglie dopo che la zona era già stata segnata, e la zona uguale a quella di prima con il contenuto cambiato.
+  Ora la zona si segna dopo ogni cambio (`sync_spark`, anche dopo i passi del gamepad) e `Spark` sa che la scelta è
+  cambiata (`moved`).
+- **Manca**: Wi-Fi e Bluetooth (liste e tastiera).
 
 ## 2026-12-19: il fuoco comune (J2)
 - `rusty_ui::focus`: ogni schermata dà i rettangoli dei suoi controlli; `nearest` sceglie il più vicino nella direzione

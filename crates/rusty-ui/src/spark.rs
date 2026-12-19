@@ -28,6 +28,9 @@ const LAPS: u64 = 2;
 /// I colori del lampo: il verde della pista e il bianco caldo della scintilla.
 const GREEN: u16 = rgb(0x6CCB12);
 const HOT: u16 = rgb(0xE6FFA0);
+/// Verso dove si schiarisce il controllo scelto, e di quanti quindicesimi al più.
+const LIGHT: u16 = rgb(0xFFFFFF);
+const LIFT: u64 = 1;
 
 const fn rgb(hex: u32) -> u16 {
     ((hex >> 8 & 0xF800) | (hex >> 5 & 0x07E0) | (hex >> 3 & 0x001F)) as u16
@@ -54,6 +57,8 @@ pub struct Spark {
     now: u64,
     /// L'ultima zona disegnata: va ridisegnata anche lei, per spegnere ciò che non c'è più.
     drawn: Option<Rect>,
+    /// La scelta è cambiata e non si è ancora ridisegnato: la zona può essere la stessa di prima, il contenuto no.
+    moved: bool,
 }
 
 /// La pista di un controllo: dove sta, da dove a dove.
@@ -75,7 +80,7 @@ fn union(a: Rect, b: Rect) -> Rect {
 
 impl Spark {
     pub const fn new() -> Self {
-        Self { at: None, from: None, since: 0, now: 0, drawn: None }
+        Self { at: None, from: None, since: 0, now: 0, drawn: None, moved: false }
     }
 
     /// La scelta passa a `r` (`None`: nessun controllo scelto, per esempio quando si torna al dito).
@@ -88,6 +93,7 @@ impl Spark {
         self.at = r;
         self.since = now;
         self.now = now;
+        self.moved = true;
     }
 
     pub fn chosen(&self) -> Option<Rect> {
@@ -107,7 +113,7 @@ impl Spark {
     /// Ancora in movimento, o c'è un segno vecchio da cancellare: chi disegna deve chiamare [`Spark::tick`] anche se
     /// nient'altro cambia.
     pub fn animating(&self) -> bool {
-        (self.at.is_some() && self.age() < TRAVEL + CHARGE + LAPS * LAP) || self.drawn != self.area_now()
+        self.moved || (self.at.is_some() && self.age() < TRAVEL + CHARGE + LAPS * LAP) || self.drawn != self.area_now()
     }
 
     /// Quanto il controllo `r` si schiarisce, in quindicesimi: il controllo scelto si accende appena, quando arriva la
@@ -117,18 +123,31 @@ impl Spark {
             return 0;
         }
         let t = self.age().saturating_sub(TRAVEL).min(CHARGE);
-        (3 * t / CHARGE) as u16
+        (LIFT * t / CHARGE) as u16
     }
 
+    /// La zona del segno in questo istante: la pista; e mentre la scelta cambia, anche il filo e i due controlli, che si
+    /// schiariscono e si spengono. Fermo il segno, solo la pista: il controllo scelto non si ridisegna a ogni giro.
     fn area_now(&self) -> Option<Rect> {
-        let at = self.at.map(track)?;
-        let mut a = at;
-        if let Some(from) = self.from.map(track).filter(|_| self.age() < TRAVEL + CHARGE) {
-            let [p, q, r, s] = route(from, at);
-            let lo = [p, q, r, s].iter().fold(Rect::new(p.0, p.1, 1, 1), |u, &(x, y)| union(u, Rect::new(x, y, 1, 1)));
-            a = union(union(a, from), lo);
+        let grow = |r: Rect| r.inset(-HALO - THICK);
+        let fresh = self.age() < TRAVEL + CHARGE;
+        let mut a = self.at.map(|at| grow(track(at)));
+        let mut add = |r: Rect| a = Some(a.map_or(r, |a| union(a, r)));
+        if fresh {
+            if let Some(at) = self.at {
+                add(at);
+            }
+            if let Some(from) = self.from {
+                add(from);
+                add(grow(track(from)));
+                if let Some(at) = self.at {
+                    let [p, q, r, s] = route(track(from), track(at));
+                    let lo = [p, q, r, s].iter().fold(Rect::new(p.0, p.1, 1, 1), |u, &(x, y)| union(u, Rect::new(x, y, 1, 1)));
+                    add(grow(lo));
+                }
+            }
         }
-        Some(a.inset(-HALO - THICK))
+        a
     }
 
     /// Ciò che va ridisegnato in questo quadro: la zona di ora e quella del quadro prima.
@@ -141,12 +160,23 @@ impl Spark {
 
     /// Da chiamare dopo aver ridisegnato [`Spark::area`] con [`Spark::paint`] sopra.
     pub fn painted(&mut self) {
+        self.moved = false;
         self.drawn = self.area_now();
     }
 
     /// Disegna sopra lo sfondo `under` già dipinto.
     pub fn paint(&self, p: &mut Painter, under: u16) {
-        let Some(at) = self.at.map(track) else { return };
+        let Some(chosen) = self.at else { return };
+        // Il controllo scelto si schiarisce appena: tutto ciò che non è sfondo, testo compreso.
+        let lift = self.lift(chosen);
+        if lift > 0 {
+            p.rows(chosen, |_, _, row| {
+                for px in row.iter_mut().filter(|px| **px != under) {
+                    *px = mix(*px, LIGHT, lift);
+                }
+            });
+        }
+        let at = track(chosen);
         let age = self.age();
         let from = self.from.map(track).filter(|_| age < TRAVEL + CHARGE);
         if let Some(from) = from {
@@ -209,7 +239,6 @@ impl Spark {
                 }
             });
         }
-        let _ = under;
     }
 }
 
@@ -282,6 +311,6 @@ mod tests {
         s.to(Some(a), 0);
         s.to(Some(b), 1_000_000);
         s.tick(1_000_000 + TRAVEL + CHARGE);
-        assert_eq!((s.lift(a), s.lift(b)), (0, 3));
+        assert_eq!((s.lift(a), s.lift(b)), (0, LIFT as u16));
     }
 }

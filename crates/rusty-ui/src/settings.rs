@@ -418,6 +418,13 @@ impl SettingsScreen {
     /// Un passo del gamepad, tranne B che è [`SettingsScreen::back`]: le frecce e la levetta spostano la scelta, A preme il
     /// controllo scelto; su un cursore, destra e sinistra lo spostano.
     pub fn steer(&mut self, step: Step, touch: &TouchState, now: u64) -> Option<Action<'static>> {
+        let action = self.steer_once(step, touch, now);
+        // Se c'è un'azione, in questo quadro `handle` non si chiama: il segno spostato va segnato qui.
+        self.sync_spark();
+        action
+    }
+
+    fn steer_once(&mut self, step: Step, touch: &TouchState, now: u64) -> Option<Action<'static>> {
         self.use_pad(now);
         let c = self.controls();
         let at = self.focus.at().filter(|&i| i < c.len);
@@ -588,12 +595,6 @@ impl SettingsScreen {
             _ => {}
         }
         self.now = now;
-        if self.focus.spark.tick(now) {
-            if let Some(a) = self.focus.spark.area() {
-                self.dirty.mark(a);
-            }
-            self.focus.spark.painted();
-        }
         let mut action = None;
         for g in self.pointer.update(touch, false).into_iter().flatten() {
             if matches!(g, Gesture::Down { .. }) && self.pad {
@@ -610,7 +611,18 @@ impl SettingsScreen {
                 break;
             }
         }
+        self.sync_spark();
         action
+    }
+
+    /// Segna da ridisegnare il segno del fuoco, se è cambiato: va fatto dopo ogni cosa che lo sposta, il dito compreso.
+    fn sync_spark(&mut self) {
+        if self.focus.spark.tick(self.now) {
+            if let Some(a) = self.focus.spark.area() {
+                self.dirty.mark(a);
+            }
+            self.focus.spark.painted();
+        }
     }
 
     fn touch(&mut self, g: Gesture, now: u64) -> Option<Action<'static>> {
