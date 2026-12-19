@@ -17,8 +17,11 @@ use esp32p4::{H264, H264_DMA, HP_SYS_CLKRST};
 
 /// Macroblocchi in larghezza al più: lo schermo è 1024 pixel.
 pub const MB_X: usize = 64;
-/// Il riferimento in memoria interna: tre righe da `MB_X × 16 × 16` (§37.5.2.5, punto 2).
-const REFS: usize = MB_X * 256 * 3;
+/// Il riferimento in memoria interna: tre righe di macroblocchi interi, luma e croma, `MB_X × 16 × (16 + 8)` byte
+/// l'una. Il manuale (§37.5.2.5, punto 2) dà solo la finestra letta da TX1, `16 × 16`; RX5 scrive anche la croma, e
+/// la misura giusta è quella di Espressif (esp-h264-component, `max_refame_buffer_size`). Con `16 × 16` il primo quadro
+/// P scriveva 24 KB oltre la fine e il chip si bloccava tutto: misurato col segnalino [`STEP`], al passo 209.
+const REFS: usize = MB_X * 16 * (16 + 8) * 3;
 /// I dati a metà del deblocco, una riga di macroblocchi (§37.5.2.5, punto 3).
 const DB_TMP: usize = MB_X * (16 * 4 + 8 * 4 * 2);
 
@@ -28,6 +31,15 @@ const DB_TMP: usize = MB_X * (16 * 4 + 8 * 4 * 2);
 static mut REF_ROWS: [u64; REFS / 8] = [0; REFS / 8];
 #[ram(unstable(uncached, zeroed))]
 static mut DB_ROW: [u64; DB_TMP / 8] = [0; DB_TMP / 8];
+
+/// Il passo in corso, in una memoria che resta dopo un riavvio del watchdog: se il chip si blocca tutto, all'avvio si
+/// sa dove. 0 a riposo; 1xx nel quadro chiave, 2xx nel quadro P.
+#[ram(unstable(rtc_fast, persistent))]
+pub static STEP: portable_atomic::AtomicU32 = portable_atomic::AtomicU32::new(0);
+
+fn step(n: u32) {
+    STEP.store(n, Ordering::Relaxed);
+}
 
 /// Un descrittore per canale, quattro parole allineate a 8 byte: TX0..TX4, poi RX0..RX4.
 #[ram(unstable(uncached, zeroed))]
@@ -64,6 +76,8 @@ pub enum Stuck {
     Rec,
     Move,
     Frame,
+    /// Un canale del DMA non si lascia azzerare: in uscita o no, il numero, e il suo registro di stato.
+    Reset { out: bool, ch: u8, state: u32 },
 }
 
 /// Che cosa comprimere.
@@ -136,29 +150,61 @@ impl Encoder {
     }
 
     /// Ferma e azzera tutti i canali, nell'ordine del §37.5.2.4.
-    fn reset_channels(&self) {
-        let d = dma();
+    fn reset_channels(&self) -> Result<(), Stuck> {
         for ch in 0..3 {
-            let o = d.out_ch(ch);
-            o.conf0().modify(|_, w| w.out_cmd_disable().set_bit());
-            while o.state().read().out_reset_avail().bit_is_clear() {}
-            o.conf0().modify(|_, w| w.out_rst().set_bit());
-            o.conf0().modify(|_, w| w.out_rst().clear_bit().out_cmd_disable().clear_bit());
+            Self::reset_out(ch)?;
         }
         for ch in 0..5 {
-            let i = d.in_ch(ch);
-            i.conf0().modify(|_, w| w.in_cmd_disable().set_bit());
-            while i.state().read().in_reset_avail().bit_is_clear() {}
-            i.conf0().modify(|_, w| w.in_rst().set_bit());
-            i.conf0().modify(|_, w| w.in_rst().clear_bit().in_cmd_disable().clear_bit());
+            Self::reset_in(ch)?;
         }
         // TX3, TX4 e RX5 vanno insieme, coi registri del canale 5.
-        let i = d.in_ch5();
+        let i = dma().in_ch5();
         i.conf0().modify(|_, w| w.in_cmd_disable().set_bit());
-        while i.state().read().in_reset_avail().bit_is_clear() {}
+        let since = Instant::now();
+        while i.state().read().in_reset_avail().bit_is_clear() {
+            if since.elapsed().as_micros() > 2_000 {
+                let state = i.state().read().bits();
+                i.conf0().modify(|_, w| w.in_cmd_disable().clear_bit());
+                return Err(Stuck::Reset { out: false, ch: 5, state });
+            }
+        }
         i.conf0().modify(|_, w| w.in_rst().set_bit());
         i.conf0().modify(|_, w| w.in_rst().clear_bit().in_cmd_disable().clear_bit());
         Self::reset_counters(true);
+        Ok(())
+    }
+
+    /// Se il canale non è pronto entro 2 ms lo si dice, invece di aspettare per sempre (il watchdog riavvierebbe la scheda).
+    fn reset_out(ch: usize) -> Result<(), Stuck> {
+        let o = dma().out_ch(ch);
+        o.conf0().modify(|_, w| w.out_cmd_disable().set_bit());
+        let since = Instant::now();
+        while o.state().read().out_reset_avail().bit_is_clear() {
+            if since.elapsed().as_micros() > 2_000 {
+                let state = o.state().read().bits();
+                o.conf0().modify(|_, w| w.out_cmd_disable().clear_bit());
+                return Err(Stuck::Reset { out: true, ch: ch as u8, state });
+            }
+        }
+        o.conf0().modify(|_, w| w.out_rst().set_bit());
+        o.conf0().modify(|_, w| w.out_rst().clear_bit().out_cmd_disable().clear_bit());
+        Ok(())
+    }
+
+    fn reset_in(ch: usize) -> Result<(), Stuck> {
+        let i = dma().in_ch(ch);
+        i.conf0().modify(|_, w| w.in_cmd_disable().set_bit());
+        let since = Instant::now();
+        while i.state().read().in_reset_avail().bit_is_clear() {
+            if since.elapsed().as_micros() > 2_000 {
+                let state = i.state().read().bits();
+                i.conf0().modify(|_, w| w.in_cmd_disable().clear_bit());
+                return Err(Stuck::Reset { out: false, ch: ch as u8, state });
+            }
+        }
+        i.conf0().modify(|_, w| w.in_rst().set_bit());
+        i.conf0().modify(|_, w| w.in_rst().clear_bit().in_cmd_disable().clear_bit());
+        Ok(())
     }
 
     fn reset_counters(all: bool) {
@@ -190,6 +236,16 @@ impl Encoder {
     /// (`rusty_cast::syntax::slice_header`), bit allineati in alto. `rest` si chiama mentre si aspetta la fine del
     /// quadro, i millisecondi lunghi: per esempio un breve sonno, per lasciare il core agli altri.
     pub fn intra(&mut self, source: Source, qp: u8, header: (u64, u32), rest: impl Fn()) -> Result<Done, Stuck> {
+        self.encode(source, qp, header, true, rest)
+    }
+
+    /// Comprime un quadro: `idr` per un quadro chiave, che comincia un GOP nuovo; altrimenti un quadro P, che parte dal
+    /// precedente (il ricostruito resta in PSRAM e i suoi canali, ad anello, continuano da soli: §37.7.1, passo 3). Dopo
+    /// un errore il prossimo dev'essere `idr`. `header` è l'intestazione della fetta del tipo giusto.
+    pub fn encode(&mut self, source: Source, qp: u8, header: (u64, u32), idr: bool, rest: impl Fn()) -> Result<Done, Stuck> {
+        if !idr {
+            return self.predicted(source, qp, header, rest);
+        }
         let since = Instant::now();
         let (mb_x, mb_y) = (self.mb_x, self.mb_y);
         let (db12, db4) = outer_sizes(mb_x, mb_y);
@@ -198,7 +254,7 @@ impl Encoder {
         let stream_len = self.outer.stream.len().min((1 << 28) - 128);
         let lead = self.outer.stream.as_ptr() as u32 + LEAD as u32;
         crate::cache::discard(&mut self.outer.stream[..stream_len]);
-        self.reset_channels();
+        self.reset_channels()?;
 
         let (h, d) = (h264(), dma());
         // Solo indirizzi: la memoria interna è del solo codificatore e il DMA è fermo, appena azzerato.
@@ -244,7 +300,8 @@ impl Encoder {
         // SAFETY: valori dal §37.5.2.5 e §37.7.1; gli indirizzi sono descrittori completi e memoria di questo codificatore.
         unsafe {
             for ch in 0..5 {
-                d.out_ch(ch).conf0().modify(|_, w| w.out_mem_burst_length().bits(4).out_reorder_en().bit(ch == 0));
+                // L'EOF quando il dato è uscito dalla FIFO: come Espressif (`H264_DMA_OUT_CONF0_EOF_EN`) su tutti.
+                d.out_ch(ch).conf0().modify(|_, w| w.out_mem_burst_length().bits(4).out_eof_mode().set_bit().out_reorder_en().bit(ch == 0));
                 d.out_ch(ch).link_addr().write(|w| w.outlink_addr().bits(link(ch)));
             }
             for ch in 0..5 {
@@ -276,23 +333,11 @@ impl Encoder {
             }
 
             h.sys_ctrl().write(|w| w.frame_mode().clear_bit());
-            h.gop_conf().write(|w| w.dual_stream_mode().clear_bit().gop_num().bits(1));
+            // GOP senza fine: il primo quadro I, poi sempre P finché un altro impulso di reset non ricomincia.
+            h.gop_conf().write(|w| w.dual_stream_mode().clear_bit().gop_num().bits(0));
             h.a_sys_mb_res().write(|w| w.a_sys_total_mb_x().bits(mb_x as u8).a_sys_total_mb_y().bits(mb_y as u8));
-            h.a_rc_conf0().write(|w| w.a_qp().bits(qp));
             h.a_db_bypass().write(|w| w.a_bypass_db_filter().clear_bit());
-            // L'intestazione: 32 bit alti, poi gli 8 dopo, poi i bit avanzati (esempio del §37.7.1, passo 2f).
-            let (bits, len) = header;
-            let bytes = len / 8;
-            let remain = len % 8;
-            h.slice_header_byte1().write(|w| w.slice_byte_msb().bits((bits >> 32) as u32));
-            h.slice_header_byte0().write(|w| w.slice_byte_lsb().bits(bits as u32));
-            h.slice_header_byte_length().write(|w| w.slice_byte_length().bits(bytes as u8));
-            h.slice_header_remain().write(|w| {
-                // I bit avanzati stanno in alto nel loro campo da 8: provato sulla scheda, col 17° bit messo in basso il
-                // chip scriveva 0.
-                let last = ((bits >> (64 - len)) as u32 & ((1 << remain) - 1)) << (8 - remain);
-                w.slice_remain_bitlength().bits(remain as u8).slice_remain_bit().bits(last as u8)
-            });
+            Self::slice(qp, header);
 
             // Quadro I (§37.7.1, passo 3).
             d.out_ch(0).link_conf().modify(|_, w| w.outlink_start().set_bit());
@@ -300,6 +345,8 @@ impl Encoder {
                 d.in_ch(ch).link_conf().modify(|_, w| w.inlink_start().set_bit());
             }
             h.int_clr().write(|w| w.bits(u32::MAX));
+            // Il contatore del GOP torna al quadro I; la configurazione resta (come fa Espressif, `h264_hal_reset`).
+            h.sys_ctrl().modify(|_, w| w.sys_rst_pulse().set_bit());
             h.sys_ctrl().modify(|_, w| w.frame_start().set_bit());
         }
         Self::wait(|r| r.db_tmp_ready().bit_is_set(), Stuck::DbTmp, since, || {})?;
@@ -315,8 +362,113 @@ impl Encoder {
         let bytes = h.frame_code_length().read().frame_code_length().bits() as usize;
         let bits = h.rc_status1().read().frame_enc_bits().bits();
         let qp_sum = h.rc_status2().read().frame_qp_sum().bits();
-        self.reset_channels();
+        // Solo i dati intermedi del deblocking (§37.7.1, passi m e n): gli altri canali servono ai quadri P.
+        Self::finish()?;
         crate::cache::discard(&mut self.outer.stream[..stream_len]);
+        Ok(Done { bytes, micros, bits, qp_sum })
+    }
+
+    fn finish() -> Result<(), Stuck> {
+        Self::reset_out(2)?;
+        Self::reset_in(2)?;
+        Self::reset_counters(false);
+        Ok(())
+    }
+
+    /// Le intestazioni della fetta e il QP, prima di ogni quadro.
+    fn slice(qp: u8, (bits, len): (u64, u32)) {
+        let h = h264();
+        // L'intestazione: 32 bit alti, poi gli 8 dopo, poi i bit avanzati (esempio del §37.7.1, passo 2f).
+        let bytes = len / 8;
+        let remain = len % 8;
+        // SAFETY: campi del solo codificatore, valori dentro le loro misure.
+        unsafe {
+            h.a_rc_conf0().write(|w| w.a_qp().bits(qp));
+            h.slice_header_byte1().write(|w| w.slice_byte_msb().bits((bits >> 32) as u32));
+            h.slice_header_byte0().write(|w| w.slice_byte_lsb().bits(bits as u32));
+            h.slice_header_byte_length().write(|w| w.slice_byte_length().bits(bytes as u8));
+            h.slice_header_remain().write(|w| {
+                // I bit avanzati stanno in alto nel loro campo da 8: provato sulla scheda, col 17° bit messo in basso il
+                // chip scriveva 0.
+                let last = ((bits >> (64 - len)) as u32 & ((1 << remain) - 1)) << (8 - remain);
+                w.slice_remain_bitlength().bits(remain as u8).slice_remain_bit().bits(last as u8)
+            });
+        }
+    }
+
+    /// Un quadro P (§37.7.1, passo 3, e la sequenza di Espressif): ripartono l'ingresso e il flusso, che cambiano
+    /// indirizzo, i dati del deblocking, e il DMA intermedio; il riferimento continua da solo.
+    fn predicted(&mut self, source: Source, qp: u8, header: (u64, u32), rest: impl Fn()) -> Result<Done, Stuck> {
+        let since = Instant::now();
+        let (h, d) = (h264(), dma());
+        let stream_len = self.outer.stream.len().min((1 << 28) - 128);
+        let lead = self.outer.stream.as_ptr() as u32 + LEAD as u32;
+        crate::cache::discard(&mut self.outer.stream[..stream_len]);
+        let input = match source {
+            Source::Test { .. } => self.outer.stream.as_ptr() as u32,
+            Source::Rgb565(p) => p as u32,
+        };
+        let hb = match source {
+            Source::Test { .. } => 64,
+            Source::Rgb565(_) => 48,
+        };
+        step(201);
+        for ch in [0, 2] {
+            Self::reset_out(ch)?;
+        }
+        for ch in [0, 1, 2, 4] {
+            Self::reset_in(ch)?;
+        }
+        step(202);
+        Self::reset_counters(false);
+        let links = &raw mut LINKS;
+        // SAFETY: i canali che leggono questi descrittori sono appena stati fermati; gli altri non li toccano.
+        unsafe {
+            for (i, dsc) in [(0, area(input, (self.width, self.mb_y * 16), (hb, 16))), (9, line(lead, stream_len - LEAD, false))] {
+                let at = (&raw mut (*links)[i]).cast::<u32>();
+                for (k, word) in dsc.iter().enumerate() {
+                    at.add(k).write_volatile(*word);
+                }
+                at.add(3).write_volatile(for_dma(at.cast()));
+            }
+        }
+        fence(Ordering::SeqCst);
+        // SAFETY: solo l'indirizzo, nessuna lettura.
+        let link = |i: usize| unsafe { for_dma((&raw const (*links)[i]).cast()) };
+        step(203);
+        Self::slice(qp, header);
+        step(204);
+        // SAFETY: indirizzi di descrittori completi del codificatore.
+        unsafe {
+            d.out_ch(0).link_addr().write(|w| w.outlink_addr().bits(link(0)));
+            d.out_ch(2).link_addr().write(|w| w.outlink_addr().bits(link(2)));
+            for ch in [0usize, 1, 2, 4] {
+                d.in_ch(ch).link_addr().write(|w| w.inlink_addr().bits(link(5 + ch)));
+            }
+        }
+        step(205);
+        d.out_ch(0).link_conf().modify(|_, w| w.outlink_start().set_bit());
+        for ch in [0usize, 1, 2, 4] {
+            d.in_ch(ch).link_conf().modify(|_, w| w.inlink_start().set_bit());
+        }
+        step(206);
+        h.int_clr().write(|w| unsafe { w.bits(u32::MAX) });
+        h.sys_ctrl().modify(|_, w| w.frame_start().set_bit());
+        step(207);
+        Self::wait(|r| r.db_tmp_ready().bit_is_set(), Stuck::DbTmp, since, || {})?;
+        step(208);
+        d.out_ch(2).link_conf().modify(|_, w| w.outlink_start().set_bit());
+        step(209);
+        Self::wait(|r| r.frame_done().bit_is_set(), Stuck::Frame, since, rest)?;
+        step(210);
+        let micros = since.elapsed().as_micros();
+        let bytes = h.frame_code_length().read().frame_code_length().bits() as usize;
+        let bits = h.rc_status1().read().frame_enc_bits().bits();
+        let qp_sum = h.rc_status2().read().frame_qp_sum().bits();
+        step(211);
+        Self::finish()?;
+        crate::cache::discard(&mut self.outer.stream[..stream_len]);
+        step(0);
         Ok(Done { bytes, micros, bits, qp_sum })
     }
 

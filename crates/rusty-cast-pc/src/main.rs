@@ -90,6 +90,9 @@ struct Measures {
     /// Dal primo pacchetto di un quadro alla sua consegna al decodificatore.
     gather: Vec<u64>,
     bad_seal: u64,
+    /// Quadri non mostrati perché dopo un pezzo perso, in attesa del quadro chiave.
+    held: u64,
+    keys: u64,
 }
 
 fn main() {
@@ -129,6 +132,9 @@ fn main() {
     let mut lost = Vec::new();
     let mut buf = [0u8; 2048];
     let mut frame = Vec::with_capacity(256 * 1024);
+    // Dopo un pezzo perso per sempre i quadri P sarebbero rovinati fino al prossimo quadro chiave: si chiede quello e
+    // intanto resta l'ultima immagine buona. Anche all'inizio si aspetta il primo quadro chiave.
+    let (mut need_key, mut asked_key, mut trouble) = (true, 0u64, 0u64);
     eprintln!("in ascolto: saluto {tablet} ogni secondo");
 
     loop {
@@ -174,11 +180,29 @@ fn main() {
             let n = nack::write(RECEIVER, source, chunk, &mut req);
             _ = socket.send_to(&req[..n], tablet);
         }
+        let now_trouble = order.stats.lost + asm.broken;
+        if now_trouble > trouble {
+            need_key = true;
+        }
+        trouble = now_trouble;
+        if need_key && t >= asked_key + 100_000 && found {
+            asked_key = t;
+            _ = socket.send_to(b"RCSI", tablet);
+        }
         while let Some((index, p)) = order.take(t) {
             let Some(h) = Header::read(p) else { continue };
             if let Some((unit, end)) = asm.push(index, h.marker, &p[HEADER..]) {
                 frame.extend_from_slice(unit);
                 if end {
+                    if has_key(&frame) {
+                        need_key = false;
+                        m.keys += 1;
+                    }
+                    if need_key {
+                        m.held += 1;
+                        frame.clear();
+                        continue;
+                    }
                     if let Some(s) = &mut screen
                         && s.write_all(&frame).and_then(|()| s.flush()).is_err()
                     {
@@ -201,6 +225,7 @@ fn main() {
         first_seen.retain(|_, at| t < *at + 1_000_000);
         if t >= reported + 5_000_000 {
             report(&mut m, &mut order, &asm, t - reported);
+            trouble = asm.broken;
             reported = t;
         }
     }
@@ -211,7 +236,7 @@ fn report(m: &mut Measures, order: &mut Order, asm: &Assembler, span: u64) {
     m.gather.sort_unstable();
     let pick = |q: usize| m.gather.get(m.gather.len().saturating_sub(1) * q / 100).copied().unwrap_or(0);
     eprintln!(
-        "{:.1} quadri/s, {} kbit/s; raccolta del quadro mediana {} us, 95% {} us; pacchetti {}, chiesti {}, recuperati {}, persi {}, doppi {}, tardi {}; unità rotte {}, sigilli rifiutati {}",
+        "{:.1} quadri/s, {} kbit/s; raccolta del quadro mediana {} us, 95% {} us; pacchetti {}, chiesti {}, recuperati {}, persi {}, doppi {}, tardi {}; unità rotte {}, sigilli rifiutati {}; quadri chiave {}, quadri tenuti fermi {}",
         m.frames as f64 * 1e6 / span as f64,
         m.bytes * 8_000 / span,
         pick(50),
@@ -223,9 +248,16 @@ fn report(m: &mut Measures, order: &mut Order, asm: &Assembler, span: u64) {
         s.twice,
         s.late,
         asm.broken,
-        m.bad_seal
+        m.bad_seal,
+        m.keys,
+        m.held
     );
     *m = Measures::default();
+}
+
+/// Il quadro contiene un'unità IDR (tipo 5)?
+fn has_key(frame: &[u8]) -> bool {
+    frame.windows(4).any(|w| w[..3] == [0, 0, 1] && w[3] & 0x1f == 5)
 }
 
 fn finish(record: &mut Option<BufWriter<File>>) {

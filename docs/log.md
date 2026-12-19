@@ -6,6 +6,14 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-19: quadri P, la trasmissione scende da 13 a 0,12 Mbit/s
+
+- **Quadri P nel codificatore** (`fw/bsp/src/h264.rs`, `encode`): sequenza del §37.7.1 passo 3 e di Espressif (esp-h264-component, letto e non copiato). Il GOP non finisce mai (`gop_num` 0); un quadro chiave rifà tutto e dà l'impulso `sys_rst_pulse`; un quadro P fa ripartire solo l'ingresso, il flusso, i dati del deblocking e l'intermedio; il riferimento continua da solo, ad anello.
+- **Il blocco al primo quadro P**: il chip si fermava tutto e il watchdog lo riavviava. Un segnalino nella RAM LP (`h264::STEP`, sopravvive al riavvio) ha detto il passo: 209, codificatore al lavoro. La causa: il riferimento in RAM interna era di `3 × 16 × 16` byte per colonna, la finestra che il manuale dà per TX1. Ma RX5 ci scrive luma e croma, `3 × 16 × 24` (misura di Espressif): 24 KB scritti oltre la fine. Ora 72 KB, e il bit EOF sui canali in uscita come Espressif. Le attese di reset dei canali hanno un limite di 2 ms e dicono il canale e il suo stato.
+- **Quadri chiave quando servono**: all'arrivo del ricevitore, quando lui ne chiede uno (`RCSI`, dopo un pezzo perso per sempre), dopo un errore e ogni 5 s. Il ricevitore intanto tiene ferma l'ultima immagine buona, invece di mostrare un quadro rovinato.
+- **Misure** (schermo fermo sulla Home, 30 quadri/s): quadro P 11,3 ms, 460–840 byte; banda 112–200 kbit/s invece di 13 Mbit/s; sigillo 80 us a quadro invece di 7,6 ms; raccolta del quadro sul PC 6 ms di mediana, 14 ms al 95% (prima 18 e 75); 0 persi. 752 quadri P e 7 chiave registrati: ffmpeg li decodifica senza errori e l'immagine è pulita.
+- **Da fare**: misure con lo schermo che si muove (giochi, scorrimento), controllo del bitrate, audio (T5).
+
 ## 2026-12-19: il tablet si vede sul PC (T1 provato, primi pezzi di T2 e T3)
 - **Codificatore provato sulla scheda.** Il quadro di prova (un colore generato dal chip) e lo schermo vero escono H.264 validi: ffprobe li legge come Constrained Baseline 1024×600 livello 4.1, ffmpeg li decodifica senza errori. Schermo in **8,7 ms** a quadro, 47–53 KB a QP 26.
 - **Trovato sulla scheda, un livello alla volta, coi registri grezzi:**

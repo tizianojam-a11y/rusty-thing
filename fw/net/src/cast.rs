@@ -2,7 +2,8 @@
 //! pacchetti RTP sigillati (`rusty-cast`) verso chi guarda.
 //!
 //! Il ricevitore manda `RCST` ogni secondo sulla porta [`PORT`]: da lì la scheda trasmette a lui, finché smette di
-//! chiamare per 3 s. Sulla stessa porta arrivano i NACK (RTCP), e il pacchetto chiesto riparte dall'anello in PSRAM.
+//! chiamare per 3 s. Sulla stessa porta arrivano i NACK (RTCP), e il pacchetto chiesto riparte dall'anello in PSRAM, e
+//! `RCSI` quando il ricevitore ha perso un pezzo per sempre: il prossimo quadro sarà chiave.
 //!
 //! I pacchetti si sigillano tutti nell'anello appena il quadro arriva, poi partono man mano che la presa li accetta:
 //! l'anello fa da coda, e un quadro nuovo si prende solo quando il precedente è partito tutto. Così è il Wi-Fi a dare
@@ -54,6 +55,7 @@ static RING: Mutex<Cell<Option<&'static mut [u8]>>> = Mutex::new(Cell::new(None)
 /// Il quadro offerto: indirizzo, lunghezza, istante a 90 kHz.
 static OFFER: Mutex<Cell<Option<(usize, usize, u32)>>> = Mutex::new(Cell::new(None));
 static WATCHING: AtomicBool = AtomicBool::new(false);
+static REFRESH: AtomicBool = AtomicBool::new(false);
 
 /// La memoria dell'anello: [`MEMORY`] byte, allineati a 8.
 pub fn give_memory(memory: &'static mut [u8]) {
@@ -63,6 +65,11 @@ pub fn give_memory(memory: &'static mut [u8]) {
 /// Qualcuno guarda: senza, il codificatore può dormire.
 pub fn watching() -> bool {
     WATCHING.load(Ordering::Acquire)
+}
+
+/// Il ricevitore ha chiesto un quadro chiave (ha perso un pezzo, o è appena arrivato): lo si dà una volta.
+pub fn take_refresh() -> bool {
+    REFRESH.swap(false, Ordering::AcqRel)
 }
 
 /// Consegna un quadro (unità NAL con il codice d'inizio, come escono dal codificatore) e aspetta che sia sigillato
@@ -106,6 +113,8 @@ struct Stats {
     asked: u32,
     /// Microsecondi spesi a sigillare.
     sealing: u64,
+    /// Quadri chiave chiesti dal ricevitore.
+    refresh: u32,
 }
 
 impl Caster {
@@ -146,10 +155,14 @@ impl Caster {
             if data.starts_with(b"RCST") {
                 if self.to != Some(meta.endpoint) {
                     log::info!("trasmissione: guarda {}", meta.endpoint);
+                    REFRESH.store(true, Ordering::Release);
                     self.stats = Stats { since: now, ..Stats::default() };
                 }
                 (self.to, self.heard, greet) = (Some(meta.endpoint), now, Some(meta.endpoint));
                 WATCHING.store(true, Ordering::Release);
+            } else if Some(meta.endpoint) == self.to && data.starts_with(b"RCSI") {
+                self.stats.refresh += 1;
+                REFRESH.store(true, Ordering::Release);
             } else if Some(meta.endpoint) == self.to {
                 nack::read(data, |seq| _ = asked.push(seq));
             }
@@ -213,7 +226,7 @@ impl Caster {
             let t = (now - self.stats.since).max(1);
             let s = &self.stats;
             log::info!(
-                "trasmissione: {} quadri/s, {} byte l'uno, {} kbit/s, sigillo {} us a quadro, {} pacchetti, {} chiesti di nuovo ({} rimandati), {} quadri troppo grandi",
+                "trasmissione: {} quadri/s, {} byte l'uno, {} kbit/s, sigillo {} us a quadro, {} pacchetti, {} chiesti di nuovo ({} rimandati), {} quadri chiave chiesti, {} quadri troppo grandi",
                 s.frames as u64 * 1_000_000 / t,
                 s.bytes / s.frames.max(1) as u64,
                 s.bytes * 8_000 / t,
@@ -221,6 +234,7 @@ impl Caster {
                 s.packets,
                 s.asked,
                 s.resent,
+                s.refresh,
                 s.skipped
             );
             self.stats = Stats { since: now, ..Stats::default() };
