@@ -47,9 +47,15 @@ const SIZES: [Size; 3] = [
 /// Solo cifre e due punti.
 const CLOCK: Size = Size { name: "CLOCK", doc: "110 px: l'ora nella schermata iniziale. Solo cifre e due punti.", em: 110.0, weight: 500.0, optical: 32.0 };
 
-/// Dopo ASCII e Latin-1, nell'ordine in cui `font.rs` li cerca. Gli ultimi tre stanno nell'area
-/// privata: sono le forme non ambigue di `I`, `l` e `0`, per leggere le password.
-const EXTRA: &str = "€•–—‘’“”…\u{FFFD}\u{E000}\u{E001}\u{E002}";
+/// Dopo ASCII, Latin-1, Latin Extended-A e cirillico, nell'ordine in cui `font.rs` li cerca. Gli ultimi tre stanno
+/// nell'area privata: sono le forme non ambigue di `I`, `l` e `0`, per leggere le password. Dopo di loro le virgolette
+/// basse del tedesco e quelle singole del francese.
+const EXTRA: &str = "€•–—‘’“”…\u{FFFD}\u{E000}\u{E001}\u{E002}„‚‹›";
+
+/// I caratteri del testo, nell'ordine in cui `font.rs` li cerca.
+fn text_chars() -> impl Iterator<Item = char> {
+    (' '..='~').chain('\u{A0}'..='\u{17F}').chain('\u{400}'..='\u{45F}').chain(EXTRA.chars())
+}
 
 fn glyph_id(font: &FontRef, c: char) -> GlyphId {
     match c {
@@ -71,7 +77,12 @@ fn rasterize(font: &FontRef, size: &Size, c: char) -> Glyph {
     }
     let units = font.units_per_em().expect("carattere senza unità per em");
     let id = glyph_id(font, c);
-    assert!(id.0 != 0, "{c:?} manca nel carattere");
+    if id.0 == 0 {
+        // Inter non ha qualche lettera dei blocchi interi, rara o fuori uso (come ŉ): al suo posto il segno di sostituzione.
+        assert!(c >= '\u{100}' && !EXTRA.contains(c), "{c:?} manca nel carattere");
+        println!("{c:?} ({:04X}) manca: segno di sostituzione", c as u32);
+        return replacement(size);
+    }
     let advance = font.h_advance_unscaled(id) * size.em / units;
     let whole = advance.round();
     let scale = size.em * font.height_unscaled() / units;
@@ -122,7 +133,7 @@ fn emit(out: &mut String, dir: &Path, name: &str, doc: &str, cap: i32, first: ch
     writeln!(out, "\n/// {doc}").unwrap();
     writeln!(out, "pub static {name}: Font = Font {{\n    cap: {cap},\n    first: {first:?},\n    bits: include_bytes!(\"{file}\"),\n    glyphs: &[").unwrap();
     for g in glyphs {
-        let at = u16::try_from(bits.len()).expect("più di 64 KB in un corpo");
+        let at = bits.len();
         for row in g.image.px.chunks(g.image.w.max(1)) {
             bits.extend(row.chunks(2).map(|p| p[0] << 4 | p.get(1).copied().unwrap_or(0)));
         }
@@ -142,8 +153,7 @@ fn main() -> std::io::Result<()> {
     );
     for size in &SIZES {
         assert!(font.set_variation(b"wght", size.weight) && font.set_variation(b"opsz", size.optical));
-        let chars = (' '..='~').chain('\u{A0}'..='\u{FF}').chain(EXTRA.chars());
-        let glyphs: Vec<_> = chars.map(|c| rasterize(&font, size, c)).collect();
+        let glyphs: Vec<_> = text_chars().map(|c| rasterize(&font, size, c)).collect();
         // 'H' e 'x' devono occupare righe intere: se non succede, il corpo scelto è sbagliato.
         for c in ['H', 'x'] {
             let g = &glyphs[c as usize - 32];

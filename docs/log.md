@@ -17,6 +17,16 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: le lettere d'Europa e il cirillico nell'interfaccia (L3)
+- `tools/fontgen` disegna anche Latin Extended-A (U+0100-017F), il cirillico U+0400-045F (russo, ucraino, serbo,
+  bulgaro) e le virgolette „ ‚ ‹ ›: 432 glifi per misura invece di 204. Manca solo ŉ, fuori uso, che Inter non ha: al
+  suo posto il segno di sostituzione. Gli indirizzi dei glifi passano a 32 bit (il titolo è 130 KB).
+- Prove: ogni lettera di tedesco, francese, spagnolo, polacco, ceco, ungherese, turco, russo, ucraino e serbo ha la sua
+  immagine nelle tre misure; foto `target/sim/lettere.png` (`sim/tests/letters.rs`).
+- Peso: caratteri dell'interfaccia da 101 a 242 KB; il sistema da 30,3 a 31,1 MB. Le app della scrivania ne portano una
+  copia: File e Posta +152 KB, W0rd +73 KB. **Da fare**: il sistema presta i caratteri dell'interfaccia alle app, una
+  copia sola, come già quelli di `rusty-type` (`Start::fonts`).
+
 ## 2026-12-19: sette lingue nel modello (L1)
 - `rusty_ui::strings::Lang` ha sette voci con un numero fisso: 0 italiano, 1 inglese, 2 tedesco, 3 francese, 4 spagnolo,
   5 cinese, 6 russo. I numeri salvati prima (0 e 1) restano validi; uno sconosciuto vale italiano.

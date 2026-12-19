@@ -3,7 +3,7 @@
 /// Un glifo: dove stanno i suoi pixel e come si appoggia alla riga di base.
 pub struct Glyph {
     /// Primo byte in [`Font::bits`]; due pixel per byte, ogni riga comincia su un byte nuovo.
-    pub at: u16,
+    pub at: u32,
     pub w: u8,
     pub h: u8,
     pub dx: i8,
@@ -21,7 +21,7 @@ pub struct Font {
 }
 
 #[rustfmt::skip]
-const fn g(at: u16, w: u8, h: u8, dx: i8, dy: i8, advance: u8) -> Glyph {
+const fn g(at: u32, w: u8, h: u8, dx: i8, dy: i8, advance: u8) -> Glyph {
     Glyph { at, w, h, dx, dy, advance }
 }
 
@@ -32,9 +32,14 @@ pub const REPLACEMENT: char = '\u{FFFD}';
 pub const ELLIPSIS: char = '…';
 pub const BULLET: char = '•';
 
-/// I caratteri dopo ASCII e Latin-1, nell'ordine di `tools/fontgen`.
-const EXTRA: [char; 13] =
-    ['€', BULLET, '–', '—', '‘', '’', '“', '”', ELLIPSIS, REPLACEMENT, '\u{E000}', '\u{E001}', '\u{E002}'];
+/// I caratteri dopo ASCII, Latin-1, Latin Extended-A e cirillico, nell'ordine di `tools/fontgen`.
+const EXTRA: [char; 17] = [
+    '€', BULLET, '–', '—', '‘', '’', '“', '”', ELLIPSIS, REPLACEMENT, '\u{E000}', '\u{E001}', '\u{E002}', '„', '‚', '‹', '›',
+];
+/// Dove cominciano, fra i glifi, Latin-1 con Latin Extended-A, il cirillico e gli altri.
+const LATIN: usize = 95;
+const CYRILLIC: usize = LATIN + 0x180 - 0xA0;
+const OTHERS: usize = CYRILLIC + 0x60;
 
 /// La forma che non si confonde: `I` con le grazie, `l` con la coda, `0` barrato. Per le password.
 pub fn unambiguous(c: char) -> char {
@@ -51,8 +56,9 @@ impl Font {
     pub fn glyph(&self, c: char) -> &Glyph {
         let i = match c {
             ' '..='~' => c as usize - 0x20,
-            '\u{A0}'..='\u{FF}' => c as usize - 0xA0 + 95,
-            _ => 191 + EXTRA.iter().position(|&e| e == c).unwrap_or(9),
+            '\u{A0}'..='\u{17F}' => c as usize - 0xA0 + LATIN,
+            '\u{400}'..='\u{45F}' => c as usize - 0x400 + CYRILLIC,
+            _ => OTHERS + EXTRA.iter().position(|&e| e == c).unwrap_or(9),
         };
         // Dove manca anche il segno di sostituzione si mostra il primo glifo, e non ci si ferma.
         self.glyphs.get((i + 0x20).wrapping_sub(self.first as usize)).unwrap_or(&self.glyphs[0])
@@ -193,7 +199,7 @@ mod tests {
     #[test]
     fn tables_match_the_generator() {
         for f in [&SMALL, &BODY, &TITLE] {
-            assert_eq!(f.glyphs.len(), 191 + EXTRA.len());
+            assert_eq!(f.glyphs.len(), OTHERS + EXTRA.len());
             // Caratteri diversi, immagini diverse; lo spazio non ha immagine.
             assert_eq!(f.glyph(' ').w, 0);
             assert!(f.glyph('è').h > f.glyph('e').h);
@@ -207,6 +213,25 @@ mod tests {
         for f in [&SMALL, &BODY, &TITLE, &CLOCK, &ICONS] {
             assert!(f.glyphs.iter().all(|g| g.at as usize + (g.w as usize).div_ceil(2) * g.h as usize <= f.bits.len()));
         }
+    }
+
+    /// Le lettere di tedesco, francese, spagnolo e russo (e delle lingue vicine) si disegnano tutte, ognuna con la sua
+    /// immagine.
+    #[test]
+    fn european_alphabets_draw() {
+        let letters = "ÄÖÜäöüẞß„“‚‘ ÀÂÆÇÉÈÊËÎÏÔŒÙÛÜŸàâæçéèêëîïôœùûüÿ«»‹› ÁÉÍÓÚÑÜáéíóúñü¿¡ \
+                       ĄĆĘŁŃŚŹŻąćęłńśźż ČĎĚŇŘŠŤŮŽčďěňřšťůž ŐŰőű ĞİŞğış \
+                       АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдеёжзийклмнопрстуфхцчшщъыьэюя ЄІЇҐєіїґЂЈЉЊЋЏђјљњћџ";
+        for f in [&SMALL, &BODY, &TITLE] {
+            for c in letters.chars().filter(|&c| c != ' ' && c != 'ẞ' && c != 'Ґ' && c != 'ґ') {
+                assert_ne!(f.glyph(c).at, f.glyph(REPLACEMENT).at, "{c:?} non si disegna");
+                assert!(f.glyph(c).w > 0, "{c:?} è vuoto");
+            }
+        }
+        // Lettere diverse, immagini diverse: il conto degli indici non scivola.
+        assert_ne!(BODY.glyph('Я').at, BODY.glyph('я').at);
+        assert_ne!(BODY.glyph('ž').at, BODY.glyph('Ž').at);
+        assert_ne!(BODY.glyph('Ё').at, BODY.glyph('Е').at);
     }
 
     #[test]
