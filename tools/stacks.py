@@ -126,8 +126,8 @@ for f in entries:
     known = " ".join(names.get(g, "") for g in [f, *calls[f], *(h for g in calls[f] for h in calls.get(g, ()))])
     task = next(((t, s) for t, s, body in tasks for c in re.findall(r"([\w:]+)\(", body)
                  if c != "rt::block_on" and re.search(rf"\b{c}\b", known)), None)
-    # Questi due il compilatore li fonde con la funzione che li crea: si riconoscono da ciò che chiamano.
-    for name, sign in (("aiuto", "rusty_gfx::work"), ("rete", "rusty_net::service::run")):
+    # Questi il compilatore li fonde con la funzione che li crea: si riconoscono da ciò che chiamano.
+    for name, sign in (("aiuto", "rusty_gfx::work"), ("rete", "rusty_net::service::run"), ("lampo", "rusty_system::lampo::spawn::{closure")):
         if not task and any(sign in names.get(g, "") for g in reach):
             task = next((t, s) for t, s, _ in tasks if t == name)
     if not task:

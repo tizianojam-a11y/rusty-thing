@@ -178,3 +178,8 @@ Nota: fw/hello, fw/display, fw/audit e fw/audio usano `Config::default()`, che s
 | 2026-12-19 | dopo a02c75e | Rusty-Cat, partita al livello 1 / 2 (giocata col gamepad) | disegno 10,1-10,4 ms di media, 14,2 al più; un quadro ogni 19,7-20,2 ms | 994 passi su 3983 recuperati: il quadro non sta nei 16,7 ms, da capire |
 | 2026-12-19 | dopo a02c75e | Rusty-Cat, disegni all'avvio: sfondi / oggetti / personaggi | 3184 / 83 / 2461 ms, **5,9 s** in tutto | un core, `libm` in software |
 | 2026-12-19 | questo | lo stesso con `fsqrt.s` del chip, seno a polinomio, personaggi sull'altro core | 1482 / 32 / 1630 ms, **1,68 s** in tutto | sul PC gli sfondi costano 29 ms: il tablet è 50 volte più lento, come i due processori |
+| 2026-12-19 | lampo dell'apertura | quadri del lampo mentre un'app si apre (Rusty-Cat, Rustis, Rusty-troopers) | **60 quadri/s, nessuna fermata** (prima: fermo da 0,4 a 1,7 s quando a schermo c'era il primo dei tre buffer) | ESP32-P4 v3.2 a 400 MHz, `--features lampo-test`, 5 aperture col dito finto |
+| 2026-12-19 | lampo dell'apertura | costo di un quadro del nucleo che pulsa (righe 226..375) | **6,9 ms** (luce 4,7, posa in PSRAM 2,2, cache 0,1); prima 11,5 ms | come sopra; sul PC 0,24 ms (prima 0,51) |
+| 2026-12-19 | lampo dell'apertura | quadro più caro del lampo (scoppio e onda) | 36 ms di cui 29 di disegno; prima 67 ms | come sopra |
+| 2026-12-19 | lampo dell'apertura | Rusty-Cat dal tocco al primo quadro, col lampo | 3,1 s (5,4 s con il lampo a 11,5 ms per quadro) | come sopra: il lampo prende tempo al caricamento del gatto, sullo stesso core |
+| 2026-12-19 | lampo dell'apertura | copia della home pulita col DMA | 12,2 ms (righe 40..561); prima 13,9 ms (tutte le 600) | come sopra |

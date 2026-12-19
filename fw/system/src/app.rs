@@ -205,6 +205,10 @@ impl Front<'_> {
                 warn!("camera: l'anteprima non arriva all'app");
             }
         }
+        // Il primo quadro prende il posto del lampo dell'apertura, che deve lasciare il buffer a schermo.
+        if self.frames == 0 {
+            crate::lampo::stop(false);
+        }
         // Aspetta, lasciando il core, finché il quadro di prima è a schermo.
         if rt::block_on_until(self.stage.panel.shown(), rt::now() + 100_000).is_none() || self.stage.panel.present().is_err() {
             return Err(Error::Device);

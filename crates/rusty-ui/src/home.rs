@@ -612,6 +612,18 @@ impl HomeScreen {
     }
 
     /// L'icona dell'ultimo programma avviato: centro e raggio, in pixel.
+    /// Porta nel fuoco il mondo `world` (il nome italiano) e l'app `id`, e dice dove toccarla. Per le prove col dito finto.
+    pub fn aim(&mut self, world: &str, id: &str) -> Option<(i32, i32)> {
+        let w = self.worlds.iter().position(|w| w.as_ref().is_some_and(|w| w.name(Lang::It) == world))?;
+        self.left.load(self.worlds.iter().flatten().count(), w);
+        self.load_world(w);
+        let app = self.apps.iter().position(|a| matches!(a, Some(Shown::App(a)) if a.manifest.id == id))?;
+        self.right.load(self.apps.iter().flatten().count(), app);
+        self.invalidate();
+        let at = self.right.point(0, RADIUS);
+        Some((at.0 >> 4, at.1 >> 4))
+    }
+
     pub fn launched_from(&self) -> Option<(i32, i32, i32)> {
         self.launched
     }
@@ -933,13 +945,7 @@ mod tests {
         let mut home = HomeScreen::new(Lang::It, 80);
         home.set_items(&SYSTEM);
         let mut now = 0;
-        let world = home.worlds.iter().position(|w| w.as_ref().is_some_and(|w| w.name(Lang::It) == "Giochi")).unwrap();
-        home.left.load(SYSTEM.len(), world);
-        home.load_world(world);
-        let app = home.apps.iter().position(|a| matches!(a, Some(Shown::App(a)) if a.manifest.id == TRY)).unwrap();
-        home.right.load(home.apps.iter().flatten().count(), app);
-        let at = home.right.point(0, RADIUS);
-        let at = (at.0 >> 4, at.1 >> 4);
+        let at = home.aim("Giochi", TRY).expect("Rustis nei Giochi");
         // Senza il programma si guarda la cartella.
         assert_eq!(tap(&mut home, at, &mut now), None);
         assert!(matches!(home.view(), View::Folder(_)));

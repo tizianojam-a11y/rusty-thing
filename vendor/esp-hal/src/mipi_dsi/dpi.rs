@@ -179,6 +179,19 @@ fn vdma_block_done_isr() {
     WAKER.wake();
 }
 
+/// The VDMA channel that streams the frame buffers, for [`scan_address`].
+static SCAN_CHANNEL: atomic::AtomicU8 = atomic::AtomicU8::new(u8::MAX);
+
+/// The PSRAM address the VDMA reads now, in the frame buffer on screen, or `None` before
+/// [`MipiDsi::dpi`] started it.
+///
+/// Read-only, from any core: someone who draws straight into the buffer on screen can stay
+/// behind the scan and never show a half-drawn region.
+pub fn scan_address() -> Option<u32> {
+    let id = SCAN_CHANNEL.load(atomic::Ordering::Acquire);
+    (id != u8::MAX).then(|| super::vdma::source_address_of(id))
+}
+
 /// Frame blocks that the VDMA completed, counted by `vdma_block_done_isr`.
 static FRAMES_DONE: atomic::AtomicU32 = atomic::AtomicU32::new(0);
 
@@ -422,6 +435,7 @@ impl<'d> DsiDpi<'d> {
         interrupt::bind_handler(Interrupt::DMA, vdma_block_done_isr);
 
         let mut channel = VdmaChannel::new(vdma_channel_id);
+        SCAN_CHANNEL.store(vdma_channel_id, atomic::Ordering::Release);
         LLI_STORAGE.with(|storage| channel.start(&storage.get_mut()[0]));
 
         // ── Enable video mode ──────────────────────────────────────────────

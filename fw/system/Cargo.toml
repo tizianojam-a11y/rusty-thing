@@ -16,6 +16,8 @@ speed-test = ["rusty-net/speed-test"]
 touch-test = []
 # Un dito finto apre la camera, muove i cursori, la chiude e la riapre. Nel log solo numeri.
 camera-test = []
+# Un dito finto apre e chiude otto app dalla home: misura il lampo dell'apertura.
+lampo-test = []
 # Legge la microSD senza sosta, a pezzi di varie misure, e ne dice la velocità. Sola lettura.
 sd-test = []
 # **Cancella la microSD inserita**: la formatta, ci scrive dei file e li rilegge. Va una volta sola per accensione.

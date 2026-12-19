@@ -16,6 +16,7 @@ mod files;
 mod fonts;
 #[cfg(feature = "usb-boot")]
 mod keep;
+mod lampo;
 mod memory;
 mod programs;
 mod storage;
@@ -243,7 +244,7 @@ fn touch_task(mut touch: Gt911, screen: Task) -> ! {
         if state != last {
             last = state;
             // Durante la prova comanda solo il dito finto: uno vero falserebbe le misure.
-            if cfg!(any(feature = "touch-test", feature = "camera-test", feature = "app-test")) {
+            if cfg!(any(feature = "touch-test", feature = "camera-test", feature = "app-test", feature = "lampo-test")) {
                 continue;
             }
             put_fingers(state, at);
@@ -541,6 +542,47 @@ fn robot(screen: Task) -> ! {
 
 /// Un dito finto nella pagina della camera: ogni cursore da un capo all'altro, ripristino, chiusura e
 /// riapertura. Nel log solo numeri.
+/// Un dito finto per il lampo: apre e chiude tre volte Rusty-Cat, l'app più pesante, e una volta Rustis e Rusty-troopers.
+/// Nel log restano le misure del lampo.
+#[cfg(feature = "lampo-test")]
+fn robot(screen: Task) -> ! {
+    let put = |at: Option<(i32, i32)>| {
+        let mut t = TouchState::default();
+        if let Some((x, y)) = at {
+            t.points[0] = rusty_hal::TouchPoint { id: 0, x: x as u16, y: y as u16 };
+            t.count = 1;
+        }
+        put_fingers(t, rt::now());
+        screen.unpark();
+        rt::sleep(10_000);
+    };
+    rt::sleep(12_000_000);
+    for id in ["rusty.games.cat", "rusty.games.cat", "rusty.games.cat", "rusty.games.rustis", "rusty.games.troopers"] {
+        critical_section::with(|cs| AIM.borrow(cs).set(Some((id, None))));
+        screen.unpark();
+        rt::sleep(1_500_000);
+        let Some((_, Some(at))) = critical_section::with(|cs| AIM.borrow(cs).take()) else {
+            info!("robot: {id} non si trova");
+            continue;
+        };
+        info!("robot: apre {id}");
+        (0..5).for_each(|_| put(Some(at)));
+        put(None);
+        rt::sleep(9_000_000);
+        rusty_rt::user::kill();
+        rt::sleep(3_000_000);
+    }
+    info!("robot: finito");
+    loop {
+        rt::park();
+    }
+}
+
+/// L'app che il dito finto del lampo vuole nel fuoco, e dove toccarla quando c'è.
+#[cfg(feature = "lampo-test")]
+static AIM: critical_section::Mutex<core::cell::Cell<Option<(&'static str, Option<(i32, i32)>)>>> =
+    critical_section::Mutex::new(core::cell::Cell::new(None));
+
 #[cfg(feature = "camera-test")]
 fn robot(screen: Task) -> ! {
     let put = |at: Option<(i32, i32)>| {
@@ -897,6 +939,7 @@ fn main() -> ! {
     let space = psram.split_off_mut(..storage::SPACE).expect("PSRAM finita");
     let halves = psram.split_off_mut(..2 * catalog::HALF).and_then(|m| m.try_into().ok()).expect("PSRAM finita");
     let halves = catalog::Halves::new(halves);
+    lampo::spawn(psram.split_off_mut(..lampo::LIT_BYTES).expect("PSRAM finita"));
     let trip = trip::Trip::new(psram.split_off_mut(..trip::ROOM).expect("PSRAM finita"));
     let wires = psram.split_off_mut(..rusty_net::sockets::MEMORY).expect("PSRAM finita");
     let vault = psram.split_off_mut(..memory::ROOM.next_multiple_of(128)).expect("PSRAM finita");
@@ -975,7 +1018,7 @@ fn main() -> ! {
         rt::spawn("sonda", 30, core, STACKS[i].take(), move || latency(i));
     }
 
-    #[cfg(any(feature = "touch-test", feature = "camera-test", feature = "app-test"))]
+    #[cfg(any(feature = "touch-test", feature = "camera-test", feature = "app-test", feature = "lampo-test"))]
     {
         static ROBOT: ConstStaticCell<Stack<6144>> = ConstStaticCell::new(Stack::new());
         let screen = Task::current();
@@ -1218,14 +1261,28 @@ fn main() -> ! {
         for tap in screen.take_taps().into_iter().flatten() {
             info!("home: {tap:?}");
         }
+        #[cfg(feature = "lampo-test")]
+        critical_section::with(|cs| {
+            let aim = AIM.borrow(cs);
+            if let Some((id, None)) = aim.get() {
+                aim.set(Some((id, screen.aim("Giochi", id))));
+            }
+        });
         if let Some(action) = screen.handle(&fingers, rt::now()) {
             match action {
                 settings::Action::Restart => restart = Some(rt::now() + RESTART_US),
                 settings::Action::Launch(first) => {
                     camera::want(None);
                     storage::watch(false, false);
+                    // Subito un segno del tocco, sopra all'ultimo quadro della home, finché l'app non mostra il suo.
+                    if let Some(icon) = screen.launched_from()
+                        && rt::block_on_until(panel.shown(), rt::now() + 100_000).is_some()
+                    {
+                        lampo::start(&mut panel, &mut lane, icon);
+                    }
                     let mut hosts = Hosts { hall: &mut hall, trip: &mut *trip, panel: &mut panel, light: &mut light, idle: &mut idle, lane: &mut lane, helper, preview: &mut preview };
                     let (id, fell) = hosts.travel(first, PROGRAMS, screen);
+                    lampo::stop(true);
                     flush_fingers();
                     screen.returned(id, fell, &fingers_now());
                     report = Report::default();

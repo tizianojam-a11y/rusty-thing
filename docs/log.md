@@ -17,6 +17,32 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: il lampo dell'apertura, veloce; Home Assistant nel piano
+- **Il lampo**: al tocco su un'icona parte un fulmine verso il centro, uno scoppio con l'onda, poi un nucleo che pulsa
+  finché l'app non mostra il suo primo quadro. Il disegno è `rusty_ui::bolt`, puro e provato sul PC; il compito
+  `fw/system/src/lampo.rs` lo dipinge sul quadro della home a schermo, a fasce di 20 righe, dietro al pannello che legge.
+  Tiziano: «le aperture ora sono PERFETTE».
+- Misurato quadro per quadro sulla scheda, un livello alla volta (numeri in [bench](bench/bench.md)):
+  - **Fermate di 0,4-1,7 s**, anche con Rustis: fra due quadri l'indirizzo del DMA del pannello resta vicino all'inizio del
+    primo buffer, e il lampo aspettava una riga 600 che non arrivava. Ora conta i giri del pannello (`Scan`): un giro nuovo
+    solo passando dalla metà di sotto a quella di sopra. Un quadro per giro, e una fascia solo se il pannello non la
+    raggiunge mentre si disegna.
+  - **Disegno lento** (11,5 ms il nucleo, 67 ms il quadro più caro): la luce si accumula in un buffer di un byte per pixel
+    nella RAM interna (20 KB), e la PSRAM si tocca una volta per pixel; si rimette pulito solo dove la luce non c'è più;
+    ogni figura scrive una riga intera di buffer per volta, senza controlli per pixel; le linee visitano solo i pixel
+    dell'alone (la capsula tagliata riga per riga, provata contro il calcolo pixel per pixel su 1000 tratti); gli archi
+    sono 4 corde invece di 12; l'onda arriva a 220 pixel invece di 300. Ora il nucleo costa 6,9 ms, il quadro più caro 36.
+  - Il risultato è identico pixel per pixel a prima del buffer di luce: la rampa cresce in ogni canale, quindi sommare la
+    luce più forte è lo stesso che tenere la somma più chiara.
+- Nuova prova `--features lampo-test`: un dito finto mette nel fuoco Rusty-Cat, Rustis e Rusty-troopers
+  (`HomeScreen::aim`) e li apre e chiude; nel log restano i quadri del lampo.
+- `tools/stacks.py` riconosce il compito del lampo; pila del lampo da 8 a 4 KB (ne usa 1,7). Rusty-troopers: pila da 24 a
+  32 KB, perché ne usava 21,9 e il sistema avvisava.
+- **Home Assistant** nel piano (sotto-piano H in [piano-lingue-notizie-youtube.md](piano-lingue-notizie-youtube.md)): il
+  server di casa di Tiziano risponde in rete locale; WebSocket, accesso col login di Home Assistant, mDNS, stati e comandi.
+- Resta: Rusty-Cat si apre in 3,1 s col lampo, perché il lampo divide il core col caricamento del gatto. Per scendere
+  ancora: la posa in PSRAM e le figure con le istruzioni vettoriali del chip (PIE), come la PPU.
+
 ## 2026-12-19: piano per controller, lingue, Notizie e YouTube
 - [piano-lingue-notizie-youtube.md](piano-lingue-notizie-youtube.md): il controller in tutte le app, sette lingue (italiano,
   inglese, tedesco, francese, spagnolo, cinese, russo), un lettore RSS e un'app YouTube. Per YouTube due vie da scegliere: l'API

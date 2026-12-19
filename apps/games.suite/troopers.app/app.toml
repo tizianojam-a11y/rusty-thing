@@ -2,5 +2,5 @@ id = rusty.games.troopers
 name = Rusty-troopers
 version = 0.1.0
 main = bin/troopers
-# La PPU tiene 13 KB di conti sulla pila.
-stack = 24
+# La PPU tiene 13 KB di conti sulla pila; misurati 21.916 byte usati il 2026-12-19, sopra la soglia d'avviso.
+stack = 32

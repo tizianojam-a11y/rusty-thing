@@ -152,6 +152,11 @@ impl VdmaLinkItem {
 }
 
 /// Handles for a single VDMA channel dedicated to the DSI bridge.
+/// The source address channel `channel_id` reads now: a register read, without side effects.
+pub(super) fn source_address_of(channel_id: u8) -> u32 {
+    VDMA::regs().ch(channel_id as usize).sar0().read().bits()
+}
+
 pub(super) struct VdmaChannel {
     channel_id: u8,
 }
@@ -243,11 +248,7 @@ impl VdmaChannel {
 
     /// Returns the address that the channel reads next (`SAR`).
     pub(super) fn source_address(&self) -> u32 {
-        VDMA::regs()
-            .ch(self.channel_id as usize)
-            .sar0()
-            .read()
-            .bits()
+        source_address_of(self.channel_id)
     }
 
     fn is_enabled(&self) -> bool {
