@@ -136,6 +136,11 @@ sincronizzazione. Valutazione, acceleratori e tredici compiti: **[suite-office.m
 Il controller in tutte le app (J), sette lingue con i loro caratteri e tastiere (L), un lettore di notizie RSS (N) e un'app
 YouTube nostra (Y): passi, criteri e decisioni in **[piano-lingue-notizie-youtube.md](piano-lingue-notizie-youtube.md)**.
 
+### T. Lo schermo e il suono del tablet, trasmessi
+
+Il tablet trasmesso su Fire TV e PC, audio e video, con app di ricezione nostre che mostrano a schermo intero e registrano: H.264
+dal chip, UDP cifrato, latenza sotto i 40 ms. Viene prima di YouTube. Passi in **[piano-trasmissione.md](piano-trasmissione.md)**.
+
 ### I mondi della schermata iniziale: da che cosa dipendono
 
 | Mondo | Che cosa c'è | Che cosa serve ancora | Passi |
