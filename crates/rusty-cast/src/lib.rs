@@ -1,7 +1,7 @@
 //! La trasmissione dello schermo e del suono del tablet (piano T, `docs/piano-trasmissione.md`).
 //!
 //! Il tablet manda pacchetti RTP (RFC 3550) su UDP: il video H.264 a pezzi (RFC 6184), il suono L16 senza compressione
-//! (RFC 3551). Ogni pacchetto è sigillato con ChaCha20-Poly1305: l'intestazione resta leggibile ma non si può cambiare, il
+//! (RFC 3551). Ogni pacchetto è sigillato con AES-256-GCM (sulla scheda dall'AES del chip): l'intestazione resta leggibile ma non si può cambiare, il
 //! contenuto è cifrato. Il tablet tiene gli ultimi pacchetti per rimandare quelli persi; il ricevitore li rimette in ordine,
 //! chiede quelli che mancano (RFC 4585) e, se non arrivano in tempo, va avanti senza aspettare.
 //!

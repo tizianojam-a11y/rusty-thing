@@ -27,6 +27,7 @@ si è arrivati, gli [ADR](#le-decisioni-adr) perché.
 | [suite-office.md](suite-office.md) | Valutazione e compiti della suite Office (Rusty-M4il, Rusty-PDF, Rusty-W0rd, Rusty-Xc3l, Rusty-Pr3z) |
 | [driver.md](driver.md) | Piano per staccare i driver del P4 (JPEG, PPU, camera, PPA) in crate indipendenti e pubblicarli |
 | [posta.md](posta.md) | Collegare Rusty-M4il a Gmail, Outlook o a un qualunque server IMAP |
+| [studio-accelerazioni-audio.md](studio-accelerazioni-audio.md) | Le accelerazioni del P4 per suono e trasmissione: che cosa offre il chip, che cosa conviene, misure |
 | [bench/bench.md](bench/bench.md) | Tutte le misure, una riga per misura: data, commit, che cosa, valore, condizioni |
 | [bench/](bench/) | Immagini di riferimento del simulatore e dell'interfaccia |
 

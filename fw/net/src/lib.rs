@@ -8,6 +8,8 @@
 
 #[cfg(feature = "cast")]
 pub mod cast;
+#[cfg(feature = "cast")]
+pub mod seal;
 pub mod ip;
 pub mod link;
 pub mod service;

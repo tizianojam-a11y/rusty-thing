@@ -27,6 +27,7 @@ use smoltcp::{
 };
 use static_cell::ConstStaticCell;
 
+use crate::seal::Hard;
 use crate::service;
 
 pub const PORT: u16 = 5004;
@@ -135,9 +136,9 @@ pub fn send(frame: &[u8], micros: u64) {
 
 pub struct Caster {
     socket: SocketHandle,
-    sender: Sender<'static, SLOTS>,
+    sender: Sender<'static, SLOTS, Hard>,
     /// Il suono: un altro flusso, con la sua sorgente e il suo anello.
-    voice: Sender<'static, VOICE_SLOTS>,
+    voice: Sender<'static, VOICE_SLOTS, Hard>,
     sources: (u32, u32),
     /// Il prossimo blocco è il primo dopo un silenzio (il bit `marker` di RTP).
     voice_starts: bool,
@@ -192,9 +193,13 @@ impl Caster {
         }
         log::info!("trasmissione: porta {PORT}, chiave di prova {}", Hex(&key));
         let first = random() as u16 & 0x7fff;
-        let sources = (random() as u32, random() as u32);
-        let sender = Sender::new(sources.0, kind::H264, &key, first, ring);
-        let voice = Sender::new(sources.1, kind::L16, &key, random() as u16 & 0x7fff, voice);
+        let mut sources = (random() as u32, random() as u32);
+        // I due flussi non devono avere lo stesso numero: è metà del numero usato una volta del sigillo.
+        if sources.1 == sources.0 {
+            sources.1 ^= 1;
+        }
+        let sender = Sender::new(sources.0, kind::H264, Hard::new(&key), first, ring);
+        let voice = Sender::new(sources.1, kind::L16, Hard::new(&key), random() as u16 & 0x7fff, voice);
         let (rx, tx) = (udp::PacketBuffer::new(&mut RX.take()[..], &mut rx[..IN_BYTES]), udp::PacketBuffer::new(&mut TX.take()[..], tx));
         let mut socket = udp::Socket::new(rx, tx);
         socket.bind(PORT).expect("porta della trasmissione");
@@ -325,13 +330,17 @@ impl Caster {
         }
         if now >= self.stats.since + 5_000_000 {
             let t = (now - self.stats.since).max(1);
+            let (video, voice) = (self.sender.seal_mut().take(), self.voice.seal_mut().take());
+            let (chip, chip_us) = (video.0 + voice.0, video.1 + voice.1);
             let s = &self.stats;
             log::info!(
-                "trasmissione: {} quadri/s, {} byte l'uno, {} kbit/s, sigillo {} us a quadro, {} pacchetti, {} chiesti di nuovo ({} rimandati), {} quadri chiave chiesti, {} quadri troppo grandi; suono {} blocchi, {} chiesti di nuovo, {} us a blocco; rete {} giri, {} us a giro",
+                "trasmissione: {} quadri/s, {} byte l'uno, {} kbit/s, sigillo {} us a quadro ({} pacchetti nell'AES del chip, {} us l'uno), {} pacchetti, {} chiesti di nuovo ({} rimandati), {} quadri chiave chiesti, {} quadri troppo grandi; suono {} blocchi, {} chiesti di nuovo, {} us a blocco; rete {} giri, {} us a giro",
                 s.frames as u64 * 1_000_000 / t,
                 s.bytes / s.frames.max(1) as u64,
                 s.bytes * 8_000 / t,
                 s.sealing / s.frames.max(1) as u64,
+                chip,
+                chip_us / chip.max(1) as u64,
                 s.packets,
                 s.asked,
                 s.resent,

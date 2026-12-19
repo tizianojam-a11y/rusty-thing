@@ -41,7 +41,7 @@ mixer audio (48 kHz) ───────────────────�
   impostazioni se trasmettere in LAN o no (spento di serie).
 - **Sicurezza.** Lo schermo mostra posta, reti, impostazioni. La trasmissione si accende solo dalle impostazioni; il tablet
   mostra un segno finché è accesa; il ricevitore si abbina con un **codice di 4 cifre** che compare sul tablet, e da lì ogni
-  pacchetto è **cifrato** (ChaCha20-Poly1305, già in `rusty-tls`).
+  pacchetto è **cifrato** (AES-256-GCM, fatto dall'AES del chip: [studio](studio-accelerazioni-audio.md)).
 - **La camera resta sul tablet.** Regola di Tiziano: le immagini della camera non lasciano mai la scheda. Nella
   trasmissione la finestra della camera è **sempre nera**.
 - **Trovarsi.** mDNS (`_rusty-cast._udp`): le app vedono il tablet da sole. Lo stesso mDNS serve a Home Assistant (H2).

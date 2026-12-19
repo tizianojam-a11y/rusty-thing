@@ -42,6 +42,8 @@ usb-boot = ["rusty-bsp/usb-boot"]
 bluetooth-trace = ["rusty-hosted/trace"]
 # Il codificatore H.264: un quadro di prova e uno dello schermo, il flusso nel log in esadecimale (tools/h264dump.py).
 h264-test = ["dep:rusty-cast"]
+# Prova dell'AES-GCM del chip contro ChaCha20 software (fw/system/src/aes_test.rs).
+aes-test = ["dep:rusty-cast"]
 # La trasmissione dello schermo a un ricevitore in LAN (piano T): tools/cast o crates/rusty-cast-pc.
 cast = ["dep:rusty-cast", "rusty-net/cast"]
 

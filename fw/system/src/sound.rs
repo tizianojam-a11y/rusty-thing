@@ -3,7 +3,7 @@
 //!
 //! Mentre suona, l'orologio è il DMA dell'I2S: un anello di 4 blocchi (`rusty_bsp::ring`) che gira da solo; si calcola
 //! un blocco quando il DMA ne ha liberato uno, e la cassa non va mai né avanti né indietro rispetto al codec. Davanti al
-//! DMA restano 2 blocchi scritti: 10–15 ms tra il calcolo e la cassa. Nel silenzio non si calcola e non si spedisce
+//! DMA restano 2 blocchi scritti: 10–20 ms tra il calcolo e la cassa. Nel silenzio non si calcola e non si spedisce
 //! niente (DTX): sigillare e spedire un blocco costa circa 140 us e un giro della rete (misurato), e il sistema sta zitto
 //! quasi sempre. Dopo mezzo secondo di silenzio il DMA si ferma e l'amplificatore si spegne; al suono dopo ripartono,
 //! con l'anello pieno di zeri davanti perché l'amplificatore si accenda senza schiocco.
@@ -36,7 +36,8 @@ const SAMPLES: usize = 2 * BLOCK;
 const BYTES: usize = SAMPLES * 2;
 /// L'anello: un descrittore per blocco.
 const DMA_BYTES: usize = BLOCKS * BYTES;
-/// Blocchi scritti davanti a quello del DMA.
+/// Blocchi scritti davanti a quello pre-letto dal DMA (BF0). Il blocco prima di BF0 può essere ancora in uscita: con 4
+/// blocchi restano fuori BF0 e quello prima, si scrivono i 2 dopo. Dal calcolo alla cassa 10–20 ms.
 const AHEAD: u64 = 2;
 /// La PSRAM passa dalla cache L2, con righe da 128 byte per esp-hal: indirizzo e misura del buffer ne sono multipli.
 const LINE: usize = 128;
@@ -90,8 +91,8 @@ struct Speaker {
     last: usize,
     moved: u64,
     looked: u64,
-    /// Appena partito, `OUT_DSCR` dice ancora il descrittore della volta prima: si aspetta di vederlo sul blocco 0 o 1
-    /// (i primi 10 ms li suona di sicuro).
+    /// Appena partito, `OUT_DSCR_BF0` dice ancora il descrittore della volta prima: si aspetta di vederlo sul blocco 0 o
+    /// 1 (i primi 10 ms li suona di sicuro).
     fresh: bool,
     starts: u32,
     /// Volte in cui il DMA è arrivato a un blocco non scritto (il task in ritardo), e il ritardo peggiore.
@@ -149,7 +150,8 @@ impl Speaker {
         if self.written <= self.dma || away > (BLOCKS as u64 - 1) * PERIOD {
             self.underruns += 1;
             self.late = self.late.max(away);
-            for i in (1..BLOCKS).map(|k| (self.last + k) % BLOCKS) {
+            // Si azzerano i blocchi dopo BF0, non quello prima (BF1): può essere ancora in uscita.
+            for i in (1..BLOCKS - 1).map(|k| (self.last + k) % BLOCKS) {
                 t.block(i).fill(0);
             }
             t.done();

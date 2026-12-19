@@ -94,7 +94,7 @@ struct Run {
 /// Manda `frames` a 60 quadri al secondo; il ricevitore chiede i persi se `ask`.
 fn run(seed: u64, loss: u64, ask: bool, first: u16, frames: &[Vec<Vec<u8>>]) -> Run {
     let mut ring = Box::new(History::<128>::new());
-    let mut sender = Sender::new(VIDEO, kind::H264, &KEY, first, &mut ring);
+    let mut sender = Sender::new(VIDEO, kind::H264, Seal::new(&KEY), first, &mut ring);
     let open = Seal::new(&KEY);
     let mut there = Net { rng: Rng(seed), loss, queue: BTreeMap::new(), serial: 0 };
     let mut back = Net { rng: Rng(seed ^ 0x9e37_79b9), loss, queue: BTreeMap::new(), serial: 0 };
@@ -185,7 +185,7 @@ fn senza_richieste_si_perde_ma_non_si_rompe_niente() {
 #[test]
 fn i_pacchetti_estranei_o_toccati_non_entrano() {
     let mut ring = History::<16>::new();
-    let mut sender = Sender::new(VIDEO, kind::L16, &KEY, 9, &mut ring);
+    let mut sender = Sender::new(VIDEO, kind::L16, Seal::new(&KEY), 9, &mut ring);
     let mut sent = Vec::new();
     let samples: Vec<i16> = (0..2 * audio::BLOCK as i16).map(|i| i * 37).collect();
     sender.sound(&samples, 480, true, &mut |p| sent.push(p.to_vec()));

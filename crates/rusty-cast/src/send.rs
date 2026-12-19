@@ -6,23 +6,29 @@
 use crate::h264::fragments;
 use crate::history::History;
 use crate::rtp::{HEADER, Header};
-use crate::seal::Seal;
+use crate::seal::Close;
 use crate::{ROOM, audio};
 
-/// L'anello è preso in prestito: sulla scheda sta in PSRAM ([`History::zeroed`]).
-pub struct Sender<'h, const SLOTS: usize> {
+/// L'anello è preso in prestito: sulla scheda sta in PSRAM ([`History::zeroed`]). `C` sigilla: in software
+/// ([`crate::seal::Seal`]) o con l'AES del chip.
+pub struct Sender<'h, const SLOTS: usize, C: Close> {
     pub source: u32,
     kind: u8,
-    seal: Seal,
+    seal: C,
     /// L'indice del prossimo pacchetto.
     next: u64,
     history: &'h mut History<SLOTS>,
 }
 
-impl<'h, const SLOTS: usize> Sender<'h, SLOTS> {
+impl<'h, const SLOTS: usize, C: Close> Sender<'h, SLOTS, C> {
     /// `first` è l'indice del primo pacchetto: a caso, come chiede RFC 3550, ma sotto i 2^32 perché non finisca mai.
-    pub fn new(source: u32, kind: u8, key: &[u8; 32], first: u16, history: &'h mut History<SLOTS>) -> Self {
-        Sender { source, kind, seal: Seal::new(key), next: first as u64, history }
+    pub fn new(source: u32, kind: u8, seal: C, first: u16, history: &'h mut History<SLOTS>) -> Self {
+        Sender { source, kind, seal, next: first as u64, history }
+    }
+
+    /// Chi sigilla, per leggerne i conti.
+    pub fn seal_mut(&mut self) -> &mut C {
+        &mut self.seal
     }
 
     /// L'ultimo indice spedito.

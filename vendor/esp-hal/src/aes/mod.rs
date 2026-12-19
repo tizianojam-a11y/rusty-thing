@@ -827,6 +827,9 @@ pub mod dma {
 
         #[cfg(aes_dma_mode_gcm)]
         gcm: InternalMemory<gcm::GcmDma>,
+
+        /// Whether the backend runs without its interrupt, see [`Self::set_polled`].
+        polled: bool,
     }
 
     // The DMA descriptors prevent auto-implementing Sync and Send, but they can be treated as Send
@@ -871,7 +874,23 @@ pub mod dma {
 
                 #[cfg(aes_dma_mode_gcm)]
                 gcm: InternalMemory::new(gcm::GcmDma::new()),
+                polled: false,
             }
+        }
+
+        /// Runs the backend without its interrupt, and keeps the driver between operations.
+        ///
+        /// The backend sees that an operation is done by reading the peripheral's state register, so
+        /// [`Handle::wait_blocking`](crate::work_queue::Handle::wait_blocking) and `poll` complete an
+        /// operation without the interrupt. Without the interrupt, no part of an operation runs in an
+        /// interrupt handler on the stack of whatever task it interrupts; an async `wait` is then
+        /// never woken by the hardware. The driver also stays initialized when the queue empties, so
+        /// the next operation does not reset the peripheral and set up the DMA channel again.
+        ///
+        /// Takes effect when the backend next creates its driver: call it before [`Self::start`].
+        #[instability::unstable]
+        pub fn set_polled(&mut self, polled: bool) {
+            self.polled = polled;
         }
 
         /// Sets the DMA configuration that the backend uses for its DMA channel.
@@ -929,7 +948,9 @@ pub mod dma {
                     let driver =
                         AesDma::new_with_dma_config(super::Aes::new(peri), dma, &self.dma_config);
 
-                    driver.aes.aes.bind_peri_interrupt(interrupt_handler);
+                    if !self.polled {
+                        driver.aes.aes.bind_peri_interrupt(interrupt_handler);
+                    }
 
                     driver
                 }
@@ -1152,6 +1173,11 @@ pub mod dma {
         }
 
         fn deinitialize(&mut self) {
+            // A polled backend keeps its idle driver (`set_polled`). A driver in a transfer is never
+            // kept: the work queue stops the backend only between operations, or when it is dropped.
+            if self.polled && matches!(self.state, DriverState::Idle(_)) {
+                return;
+            }
             self.state = DriverState::None;
         }
     }

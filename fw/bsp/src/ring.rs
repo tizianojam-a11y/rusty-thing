@@ -5,9 +5,12 @@
 //! (`DmaTxStreamBuf`) invece ripassa i descrittori a ogni blocco: con la cache del P4 la riga riscritta dalla CPU
 //! cancellava il "finito" che il DMA aveva appena scritto sui vicini, e il suono si fermava (misurato sulla scheda).
 //!
-//! Dove è il DMA lo dice `OUT_DSCR` del canale ("Current transmit descriptor address", PAC `ahb_dma::ch::OUT_DSCR`).
-//! Chi scrive riempie i blocchi davanti, mai quello indicato né quello prima (il DMA può aver già letto il descrittore
-//! dopo, mentre suona ancora quello).
+//! Dove è il DMA lo dice il manuale (TRM v1.0, registri del GDMA-AHB): `OUT_DSCR_BF0` è il descrittore "pre-letto
+//! adesso", `OUT_DSCR_BF1` quello pre-letto prima, `OUT_DSCR` il successivo di quello adesso. Il DMA può pre-leggere un
+//! descrittore mentre sposta ancora i dati del precedente: i dati in uscita sono di BF0 o di BF1. Chi scrive riempie
+//! solo i due blocchi dopo BF0, mai BF0 né BF1. (La descrizione corta del PAC, "Current transmit descriptor address",
+//! per `OUT_DSCR` non basta: è il manuale a dire che è il successivo.) Letti sulla scheda ogni 1,7 ms, i tre registri
+//! sono sempre tre blocchi di fila (BF1, BF0, OUT_DSCR = 2, 3, 0 e poi 3, 0, 1): il manuale è confermato.
 
 use esp_hal::dma::{BurstSize, DmaDescriptor, DmaTxBuffer, Owner, Preparation, aligned::DmaAlignedMut};
 
@@ -40,10 +43,11 @@ impl Ring {
         self.data.writeback();
     }
 
-    /// Il blocco del descrittore che il DMA sta usando, se è uno dei nostri.
+    /// Il blocco del descrittore pre-letto adesso (`OUT_DSCR_BF0`), se è uno dei nostri. I dati in uscita sono suoi o
+    /// del blocco prima.
     pub fn at(&self) -> Option<usize> {
         // SAFETY: lettura di un registro di sola lettura del canale 0, che usa solo l'uscita del suono.
-        let dscr = unsafe { (*esp32p4::AHB_DMA::ptr()).ch(0).out_dscr().read().bits() } as usize;
+        let dscr = unsafe { (*esp32p4::AHB_DMA::ptr()).ch(0).out_dscr_bf0().read().bits() } as usize;
         self.links.iter().position(|d| core::ptr::from_ref(d) as usize == dscr)
     }
 }

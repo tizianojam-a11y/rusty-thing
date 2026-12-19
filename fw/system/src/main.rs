@@ -26,6 +26,8 @@ mod trip;
 mod cast;
 #[cfg(feature = "h264-test")]
 mod cast_test;
+#[cfg(feature = "aes-test")]
+mod aes_test;
 
 use core::mem::MaybeUninit;
 use critical_section::Mutex;
@@ -944,6 +946,18 @@ fn main() -> ! {
     let stamp = Stamp::new(p.DMA2D_TX_CH1, p.DMA2D_RX_CH1, &shrink);
     rusty_bsp::jpeg::install(p.JPEG, p.DMA2D_TX_CH0, p.DMA2D_RX_CH0);
     let (camera, mut preview) = eye::new(bus, p.VDMA_CH1, shrink, stamp, &mut psram);
+    // Il motore AES del chip (sigillo AES-GCM della trasmissione, fw/net/src/seal.rs): parte qui e non si ferma più.
+    // Chi sigilla manda le operazioni alla sua coda; il canale 2 del DMA AXI è libero (0 e 1 sono delle corsie).
+    #[cfg(any(feature = "cast", feature = "aes-test"))]
+    {
+        static AES: StaticCell<esp_hal::aes::dma::AesDmaBackend<'static>> = StaticCell::new();
+        let aes = AES.init(esp_hal::aes::dma::AesDmaBackend::new(p.AES, p.DMA_AXI_CH2));
+        // Senza interruzione: niente lavoro dell'AES sulla pila di un task interrotto, e il driver resta pronto.
+        aes.set_polled(true);
+        // Lasciare il motore iscritto per sempre: il motore è statico, la coda non lo perde mai.
+        core::mem::forget(aes.start());
+    }
+
     let mut lane = Lane::new(ROOM0.take(), MEM0.take(), p.DMA_AXI_CH0).expect("DMA del core 0");
     let mut other = Lane::new(ROOM1.take(), MEM1.take(), p.DMA_AXI_CH1).expect("DMA del core 1");
 
@@ -966,6 +980,8 @@ fn main() -> ! {
     let vault = psram.split_off_mut(..memory::ROOM.next_multiple_of(128)).expect("PSRAM finita");
     #[cfg(feature = "h264-test")]
     let cast_memory = psram.split_off_mut(..cast_test::ROOM.next_multiple_of(128)).expect("PSRAM finita");
+    #[cfg(feature = "aes-test")]
+    let aes_memory = psram.split_off_mut(..aes_test::MEMORY).expect("PSRAM finita");
     #[cfg(feature = "cast")]
     let encoder_memory = {
         rusty_net::cast::give_memory(psram.split_off_mut(..rusty_net::cast::MEMORY.next_multiple_of(128)).expect("PSRAM finita"));
@@ -1071,6 +1087,17 @@ fn main() -> ! {
         rt::spawn("trasmissione", PRIO_CAST, Cpu::ProCpu, CAST.take(), move || cast::run(encoder_memory));
     }
 
+    #[cfg(feature = "aes-test")]
+    {
+        static AES_STACK: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new());
+        rt::spawn("aes", PRIO_LOG, Cpu::AppCpu, AES_STACK.take(), move || {
+            aes_test::run(aes_memory);
+            loop {
+                rt::sleep(1_000_000);
+            }
+        });
+    }
+
     #[cfg(feature = "h264-test")]
     {
         static CAST: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new());
@@ -1080,7 +1107,8 @@ fn main() -> ! {
 
     #[cfg(any(feature = "touch-test", feature = "camera-test", feature = "app-test", feature = "lampo-test"))]
     {
-        static ROBOT: ConstStaticCell<Stack<6144>> = ConstStaticCell::new(Stack::new());
+        // Usa meno di 0,5 KB (tools/stacks.py): 3 KB lasciano la RAM interna alle app anche col motore AES.
+        static ROBOT: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
         let screen = Task::current();
         rt::spawn("robot", PRIO_TOUCH, Cpu::AppCpu, ROBOT.take(), move || robot(screen));
     }

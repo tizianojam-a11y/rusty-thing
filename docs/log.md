@@ -6,6 +6,34 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-19: l'AES del chip sigilla la trasmissione; l'anello della cassa letto come dice il manuale
+
+Prima lo studio, poi il codice: [studio-accelerazioni-audio.md](studio-accelerazioni-audio.md) passa in rassegna
+l'AES (TRM cap. 28), le istruzioni vettoriali PIE (cap. 4), l'I2S (cap. 51) e i registri del DMA AHB, con le fonti.
+
+- **Sigillo AES-256-GCM dal chip.** Il P4 fa GCM tutto in hardware, GHASH compreso. Il sigillo della trasmissione passa
+  da ChaCha20-Poly1305 ad AES-256-GCM: sulla scheda l'AES del chip (`fw/net/src/seal.rs`, driver di esp-hal), sul PC
+  `aes-gcm` in software (`rusty-cast`, tratto `Close`). Il numero usato una volta resta flusso + indice; i due flussi
+  ora hanno per forza numeri diversi. Pacchetto pieno 63 us contro 165, blocco di suono 57 contro 116. Chip e software
+  danno byte identici su 600 pacchetti, il vettore noto (McGrew e Viega, caso 14) è giusto sia sul chip sia nella prova
+  di `rusty-cast`. Dalla scheda al PC 0 sigilli rifiutati.
+- **Trovato coi dati: l'interruzione dell'AES lavorava sulla pila degli altri.** Facendo dormire il task della rete
+  mentre il chip sigillava, il task del disegno ha finito la pila tre volte (riavvio prudente). Nel codice di esp-hal il
+  gestore chiude e apre le operazioni dentro l'interruzione: oltre 850 byte, più la ROM della cache. Corretto in
+  `vendor/esp-hal` con `AesDmaBackend::set_polled`: nessun gestore, la fine si legge dal registro di stato, e il driver
+  resta pronto invece di rinascere a ogni pacchetto (costo fisso da 39 a 32 us). L'attesa ora gira nel task della rete,
+  che ha 2,5 KB di margine. Dopo: 90 s col robot, nessun errore.
+- **L'anello della cassa** (`fw/bsp/src/ring.rs`): per il manuale `OUT_DSCR` è il descrittore *successivo*, non il
+  corrente (lo è `OUT_DSCR_BF0`, `OUT_DSCR_BF1` il precedente). Letti sulla scheda, i tre sono sempre tre blocchi di
+  fila. Ora la posizione è BF0 e si scrivono solo i due blocchi dopo. Prima si poteva scrivere su BF1, forse ancora in
+  uscita: un errore che senza cassa non si sentiva. Anche dopo un buco si azzerano solo quei due.
+- **Misure**: suono nella trasmissione 82–93 us a blocco (prima 137–200); Rusty-Cat 254–306 quadri in 8,9 s (prima
+  247), Rustis 250. Il motore AES occupa 1,4 KB di RAM interna. Nella build di prova il robot passa da 6 a 3 KB di pila
+  (ne usa 0,4), così Rusty-Cat ha ancora i suoi 52 KB.
+- **Non adesso**: PIE per il mix (il sintetizzatore è in virgola mobile, il guadagno sarebbe l'1–2% di un core mentre
+  suona); il DSP dell'ES8311 (serve il datasheet, da scaricare col permesso). Prossimo passo di nucleo: una pila propria
+  per le interruzioni, che toglierebbe il KB di riserva da ogni task e permetterebbe di dormire durante il sigillo.
+
 ## 2026-12-19: la cassa (tappa E): ES8311 a 48 kHz su un anello DMA
 
 - **Il codec** (`fw/bsp/src/es8311.rs`): la sequenza di `fw/audio`, già provata sulla scheda a 16 kHz, portata a 48 kHz
