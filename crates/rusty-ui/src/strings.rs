@@ -64,153 +64,180 @@ impl Lang {
     }
 }
 
-macro_rules! strings {
-    ($($key:ident: $it:literal, $en:literal;)*) => {
-        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-        pub enum Text { $($key),* }
-
-        impl Text {
-            pub const ALL: &[Self] = &[$(Self::$key),*];
-
-            pub const fn get(self, lang: Lang) -> &'static str {
-                match (self, lang.words()) {
-                    $((Self::$key, Lang::It) => $it, (Self::$key, _) => $en,)*
-                }
-            }
-        }
-    };
+/// Le voci di testo dell'interfaccia. Le parole stanno in un file per lingua (`strings/`): italiano e inglese hanno ogni
+/// voce, e il compilatore lo controlla; le altre lingue arrivano voce per voce, e finché una manca si legge in inglese.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Text {
+    Settings,
+    Brightness,
+    Language,
+    Wifi,
+    Screen,
+    Clock,
+    ZoneCentral,
+    ZoneWestern,
+    ZoneEastern,
+    ZoneUtc,
+    ZoneNote,
+    SummerTime,
+    TimeUnknown,
+    TimeNeedsWifi,
+    TimeAsking,
+    TimeNoAnswer,
+    TimeAgain,
+    Sound,
+    Camera,
+    Power,
+    Controls,
+    Privacy,
+    Wired,
+    Developer,
+    Storage,
+    CardLooking,
+    CardMissing,
+    CardFaulty,
+    CardOut,
+    CardRemove,
+    CardUse,
+    CardEmpty,
+    CardNote,
+    CardHome,
+    CardFormat,
+    CardFormatting,
+    CardUnfinished,
+    CardKeepIn,
+    CardFormatAgain,
+    CardErase,
+    CardEraseAll,
+    EraseAll,
+    CardInsert,
+    CardTryAgain,
+    FreeOf,
+    FormatUnreadable,
+    FormatUnknown,
+    VolumeBroken,
+    CameraLight,
+    Contrast,
+    ColorAmount,
+    Warmth,
+    Mirror,
+    Restore,
+    Exposure,
+    Gain,
+    LightSeen,
+    CameraStarting,
+    CameraMissing,
+    CameraNote,
+    Ready,
+    Fell,
+    FlawNoCard,
+    FlawCard,
+    FlawNoProgram,
+    FlawTwin,
+    ToBuild,
+    NeedsDriver,
+    NeedsSpeaker,
+    NeedsBattery,
+    System,
+    ScreenOff,
+    ScreenOffNote,
+    Never,
+    Processor,
+    Memory,
+    Address,
+    UpTime,
+    AfterError,
+    Restart,
+    RestartSure,
+    Restarting,
+    Open,
+    Version,
+    Contents,
+    Suite,
+    InSystem,
+    NotYet,
+    Networks,
+    NoNetworks,
+    Scan,
+    Scanning,
+    NotConnected,
+    PickOne,
+    Connecting,
+    Connected,
+    Failed,
+    WrongPassword,
+    NotFound,
+    NoAnswer,
+    OtherFailure,
+    Disconnect,
+    Forget,
+    Cancel,
+    PasswordFor,
+    MinLength,
+    Connect,
+    Rename,
+    Next,
+    NewLine,
+    Space,
+    Bluetooth,
+    Nearby,
+    Devices,
+    Nameless,
+    PickGamepad,
+    TurnOn,
+    PadSilent,
+    PairingFailed,
+    Retry,
+    RadioSilent,
+    Keyboard,
+    Mouse,
+    Gamepad,
+    InputDevice,
+    Audio,
+    Watch,
+    Phone,
+    Computer,
 }
 
-strings! {
-    Settings: "Impostazioni", "Settings";
-    Brightness: "Luminosità", "Brightness";
-    Language: "Lingua", "Language";
-    Wifi: "Wi-Fi", "Wi-Fi";
-    Screen: "Schermo", "Display";
-    Clock: "Data e ora", "Date and time";
-    ZoneCentral: "Europa centrale", "Central Europe";
-    ZoneWestern: "Regno Unito e Portogallo", "UK and Portugal";
-    ZoneEastern: "Europa orientale", "Eastern Europe";
-    ZoneUtc: "Tempo universale", "Universal time";
-    ZoneNote: "L'ora legale cambia da sola.", "Summer time changes by itself.";
-    SummerTime: "ora legale", "summer time";
-    TimeUnknown: "Ora non ancora nota", "Time not known yet";
-    TimeNeedsWifi: "Serve il Wi-Fi: l'ora la dà internet", "Needs Wi-Fi: the internet gives the time";
-    TimeAsking: "Si chiede l'ora a internet...", "Asking the internet for the time...";
-    TimeNoAnswer: "Internet non ha risposto: riprova", "The internet did not answer: try again";
-    TimeAgain: "Riprendi l'ora", "Get the time again";
-    Sound: "Suono", "Sound";
-    Camera: "Camera", "Camera";
-    Power: "Energia", "Power";
-    Controls: "Comandi", "Controls";
-    Privacy: "Riservatezza", "Privacy";
-    Wired: "Rete via cavo", "Wired network";
-    Developer: "Sviluppo", "Developer";
-    Storage: "Memoria e SD", "Storage and SD";
-    CardLooking: "Si legge...", "Reading...";
-    CardMissing: "Nessuna scheda", "No card";
-    CardFaulty: "Non si riesce a leggere", "Cannot be read";
-    CardOut: "Ora puoi toglierla", "You can take it out";
-    CardRemove: "Rimuovi", "Remove";
-    CardUse: "Usa di nuovo", "Use again";
-    CardEmpty: "Nessun volume", "No volumes";
-    CardNote: "I file si guardano con Sfoglia, nella suite SD.", "Look at the files with Browse, in the SD suite.";
-    CardHome: "Il tablet si avvia da questa scheda: lasciala dentro.", "The tablet starts from this card: leave it in.";
-    CardFormat: "Formatta", "Format";
-    CardFormatting: "Si formatta...", "Formatting...";
-    CardUnfinished: "Non formattata", "Not formatted";
-    CardKeepIn: "Non toglierla adesso.", "Do not take it out now.";
-    CardFormatAgain: "Qualcosa è andato storto: va formattata di nuovo.", "Something went wrong: it has to be formatted again.";
-    CardErase: "Cancellare tutta la scheda?", "Erase the whole card?";
-    CardEraseAll: "Tutto ciò che contiene va perso, e non si può annullare.", "Everything on it will be lost, and this cannot be undone.";
-    EraseAll: "Cancella tutto", "Erase all";
-    CardInsert: "Inseriscila: si riconosce da sola.", "Insert one: it is recognized by itself.";
-    CardTryAgain: "Prova a toglierla e a rimetterla.", "Try taking it out and putting it back.";
-    FreeOf: "liberi di", "free of";
-    FormatUnreadable: "Formato che non si legge", "This format cannot be read";
-    FormatUnknown: "Formato sconosciuto", "Unknown format";
-    VolumeBroken: "Contenuto rovinato", "Damaged contents";
-    CameraLight: "Luce", "Light";
-    Contrast: "Contrasto", "Contrast";
-    ColorAmount: "Colore", "Color";
-    Warmth: "Calore", "Warmth";
-    Mirror: "Specchio", "Mirror";
-    Restore: "Ripristina", "Reset";
-    Exposure: "Posa", "Exposure";
-    Gain: "Guadagno", "Gain";
-    LightSeen: "Luce", "Light";
-    CameraStarting: "Si accende...", "Starting...";
-    CameraMissing: "La camera non risponde", "The camera does not answer";
-    CameraNote: "Accesa solo qui. L'immagine resta sulla scheda.", "On only here. The image stays on the board.";
-    Ready: "Pronta", "Ready";
-    Fell: "Si è chiusa per un errore", "It stopped after an error";
-    FlawNoCard: "Manca app.toml", "app.toml is missing";
-    FlawCard: "app.toml non si legge", "app.toml cannot be read";
-    FlawNoProgram: "Manca il programma", "The program is missing";
-    FlawTwin: "C'è già un'app con lo stesso id", "Another app has the same id";
-    ToBuild: "Da costruire", "To be built";
-    NeedsDriver: "Manca il driver", "Needs a driver";
-    NeedsSpeaker: "Serve la cassa", "Needs a speaker";
-    NeedsBattery: "Serve la batteria", "Needs a battery";
-    System: "Sistema", "System";
-    ScreenOff: "Si spegne dopo", "Turns off after";
-    ScreenOffNote: "Prima di spegnersi si abbassa. Un tocco lo riaccende, senza premere niente.", "It dims before turning off. A touch wakes it without pressing anything.";
-    Never: "Mai", "Never";
-    Processor: "Processore", "Processor";
-    Memory: "Memoria", "Memory";
-    Address: "Indirizzo di rete", "Network address";
-    UpTime: "Acceso da", "Running for";
-    AfterError: "dopo un errore", "after an error";
-    Restart: "Riavvia", "Restart";
-    RestartSure: "Tocca ancora per riavviare", "Tap again to restart";
-    Restarting: "Riavvio…", "Restarting…";
-    Open: "Apri", "Open";
-    Version: "Versione", "Version";
-    Contents: "Contenuto della cartella", "Folder contents";
-    Suite: "Suite", "Suite";
-    InSystem: "Programma del sistema", "System program";
-    NotYet: "Non si può ancora avviare", "Cannot be started yet";
-    Networks: "Reti disponibili", "Available networks";
-    NoNetworks: "Nessuna rete trovata", "No networks found";
-    Scan: "Cerca reti", "Scan";
-    Scanning: "Ricerca…", "Scanning…";
-    NotConnected: "Non connesso", "Not connected";
-    PickOne: "Scegli una rete", "Choose a network";
-    Connecting: "Connessione…", "Connecting…";
-    Connected: "Connesso", "Connected";
-    Failed: "Non riuscita", "Failed";
-    WrongPassword: "Password errata", "Wrong password";
-    NotFound: "Rete non trovata", "Network not found";
-    NoAnswer: "La rete non risponde", "Network not responding";
-    OtherFailure: "Errore di connessione", "Connection error";
-    Disconnect: "Disconnetti", "Disconnect";
-    Forget: "Dimentica", "Forget";
-    Cancel: "Annulla", "Cancel";
-    PasswordFor: "Password di", "Password for";
-    MinLength: "Almeno 8 caratteri", "At least 8 characters";
-    Connect: "Connetti", "Connect";
-    Rename: "Rinomina", "Rename";
-    Next: "Avanti", "Next";
-    NewLine: "A capo", "Return";
-    Space: "spazio", "space";
-    Bluetooth: "Bluetooth", "Bluetooth";
-    Nearby: "Dispositivi vicini", "Nearby devices";
-    Devices: "Dispositivi", "Devices";
-    Nameless: "Senza nome", "Unnamed";
-    PickGamepad: "Tocca un gamepad per usarlo", "Tap a gamepad to use it";
-    TurnOn: "Accendi il tuo gamepad", "Turn on your gamepad";
-    PadSilent: "Il gamepad non risponde", "Gamepad not responding";
-    PairingFailed: "Abbinamento non riuscito", "Pairing failed";
-    Retry: "Riprova", "Retry";
-    RadioSilent: "Il Bluetooth non risponde", "Bluetooth not responding";
-    Keyboard: "Tastiera", "Keyboard";
-    Mouse: "Mouse", "Mouse";
-    Gamepad: "Gamepad", "Gamepad";
-    InputDevice: "Tastiera o mouse", "Keyboard or mouse";
-    Audio: "Audio", "Audio";
-    Watch: "Orologio", "Watch";
-    Phone: "Telefono", "Phone";
-    Computer: "Computer", "Computer";
+mod it;
+mod en;
+mod de;
+mod fr;
+mod es;
+mod zh;
+mod ru;
+
+impl Text {
+    pub const ALL: &[Self] = &[Self::Settings, Self::Brightness, Self::Language, Self::Wifi, Self::Screen, Self::Clock, Self::ZoneCentral, Self::ZoneWestern, Self::ZoneEastern, Self::ZoneUtc, Self::ZoneNote, Self::SummerTime, Self::TimeUnknown, Self::TimeNeedsWifi, Self::TimeAsking, Self::TimeNoAnswer, Self::TimeAgain, Self::Sound, Self::Camera, Self::Power, Self::Controls, Self::Privacy, Self::Wired, Self::Developer, Self::Storage, Self::CardLooking, Self::CardMissing, Self::CardFaulty, Self::CardOut, Self::CardRemove, Self::CardUse, Self::CardEmpty, Self::CardNote, Self::CardHome, Self::CardFormat, Self::CardFormatting, Self::CardUnfinished, Self::CardKeepIn, Self::CardFormatAgain, Self::CardErase, Self::CardEraseAll, Self::EraseAll, Self::CardInsert, Self::CardTryAgain, Self::FreeOf, Self::FormatUnreadable, Self::FormatUnknown, Self::VolumeBroken, Self::CameraLight, Self::Contrast, Self::ColorAmount, Self::Warmth, Self::Mirror, Self::Restore, Self::Exposure, Self::Gain, Self::LightSeen, Self::CameraStarting, Self::CameraMissing, Self::CameraNote, Self::Ready, Self::Fell, Self::FlawNoCard, Self::FlawCard, Self::FlawNoProgram, Self::FlawTwin, Self::ToBuild, Self::NeedsDriver, Self::NeedsSpeaker, Self::NeedsBattery, Self::System, Self::ScreenOff, Self::ScreenOffNote, Self::Never, Self::Processor, Self::Memory, Self::Address, Self::UpTime, Self::AfterError, Self::Restart, Self::RestartSure, Self::Restarting, Self::Open, Self::Version, Self::Contents, Self::Suite, Self::InSystem, Self::NotYet, Self::Networks, Self::NoNetworks, Self::Scan, Self::Scanning, Self::NotConnected, Self::PickOne, Self::Connecting, Self::Connected, Self::Failed, Self::WrongPassword, Self::NotFound, Self::NoAnswer, Self::OtherFailure, Self::Disconnect, Self::Forget, Self::Cancel, Self::PasswordFor, Self::MinLength, Self::Connect, Self::Rename, Self::Next, Self::NewLine, Self::Space, Self::Bluetooth, Self::Nearby, Self::Devices, Self::Nameless, Self::PickGamepad, Self::TurnOn, Self::PadSilent, Self::PairingFailed, Self::Retry, Self::RadioSilent, Self::Keyboard, Self::Mouse, Self::Gamepad, Self::InputDevice, Self::Audio, Self::Watch, Self::Phone, Self::Computer];
+
+    pub const fn get(self, lang: Lang) -> &'static str {
+        let other = match lang {
+            Lang::It => return it::word(self),
+            Lang::En => return en::word(self),
+            Lang::De => de::word(self),
+            Lang::Fr => fr::word(self),
+            Lang::Es => es::word(self),
+            Lang::Zh => zh::word(self),
+            Lang::Ru => ru::word(self),
+        };
+        match other {
+            Some(w) => w,
+            None => en::word(self),
+        }
+    }
+
+    /// La parola nella lingua, se c'è già: senza ripiegare sull'inglese.
+    pub const fn translated(self, lang: Lang) -> Option<&'static str> {
+        match lang {
+            Lang::It => Some(it::word(self)),
+            Lang::En => Some(en::word(self)),
+            Lang::De => de::word(self),
+            Lang::Fr => fr::word(self),
+            Lang::Es => es::word(self),
+            Lang::Zh => zh::word(self),
+            Lang::Ru => ru::word(self),
+        }
+    }
 }
 
 /// Per lingua delle parole ([`Lang::words`]), dal lunedì.
@@ -229,6 +256,16 @@ pub const MONTHS: [[&str; 12]; 2] = [
 mod tests {
     use super::*;
     use crate::font::{BODY, REPLACEMENT};
+
+    /// Le lingue che si scelgono hanno ogni voce nelle loro parole; per le altre si dice quante ne mancano.
+    #[test]
+    fn le_lingue_pronte_hanno_tutte_le_voci() {
+        for lang in Lang::ALL {
+            let missing = Text::ALL.iter().filter(|t| t.translated(lang).is_none()).count();
+            assert!(missing == 0 || !Lang::READY.contains(&lang), "{lang:?}: mancano {missing} voci");
+            std::println!("{}: {} voci su {}", lang.name(), Text::ALL.len() - missing, Text::ALL.len());
+        }
+    }
 
     #[test]
     fn i_numeri_delle_lingue_non_cambiano() {

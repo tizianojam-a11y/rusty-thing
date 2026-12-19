@@ -17,6 +17,15 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: le parole in un file per lingua (L2)
+- Le 129 voci dell'interfaccia non sono più coppie italiano-inglese: `Text` è solo l'elenco, e le parole stanno in
+  `crates/rusty-ui/src/strings/`, un file per lingua. Italiano e inglese hanno ogni voce, e il compilatore controlla che
+  non ne manchi una. Tedesco, francese, spagnolo, cinese e russo arrivano voce per voce (L5); finché una manca, si legge
+  in inglese (`Text::get`), e `Text::translated` dice se c'è già.
+- Prove: una lingua di `Lang::READY` non può avere voci mancanti; per le altre la prova stampa quante ne hanno (oggi 0
+  su 129). La prova di prima, che ogni parola si disegna, ora passa per ogni lingua.
+- Le stesse parole di prima in italiano e inglese: nessuna schermata cambia.
+
 ## 2026-12-19: le lettere d'Europa e il cirillico nell'interfaccia (L3)
 - `tools/fontgen` disegna anche Latin Extended-A (U+0100-017F), il cirillico U+0400-045F (russo, ucraino, serbo,
   bulgaro) e le virgolette „ ‚ ‹ ›: 432 glifi per misura invece di 204. Manca solo ŉ, fuori uso, che Inter non ha: al
