@@ -21,6 +21,8 @@ mod memory;
 mod programs;
 mod storage;
 mod trip;
+#[cfg(feature = "h264-test")]
+mod cast_test;
 
 use core::mem::MaybeUninit;
 use critical_section::Mutex;
@@ -943,6 +945,8 @@ fn main() -> ! {
     let trip = trip::Trip::new(psram.split_off_mut(..trip::ROOM).expect("PSRAM finita"));
     let wires = psram.split_off_mut(..rusty_net::sockets::MEMORY).expect("PSRAM finita");
     let vault = psram.split_off_mut(..memory::ROOM.next_multiple_of(128)).expect("PSRAM finita");
+    #[cfg(feature = "h264-test")]
+    let cast_memory = psram.split_off_mut(..cast_test::ROOM.next_multiple_of(128)).expect("PSRAM finita");
     memory::give(vault);
     let screen = Task::current();
     // Il driver del controller si crea dentro il task: le sue interruzioni sono del core che lo usa.
@@ -1016,6 +1020,13 @@ fn main() -> ! {
     for (i, core) in [Cpu::ProCpu, Cpu::AppCpu].into_iter().enumerate() {
         static STACKS: [ConstStaticCell<Stack<3072>>; 2] = [const { ConstStaticCell::new(Stack::new()) }; 2];
         rt::spawn("sonda", 30, core, STACKS[i].take(), move || latency(i));
+    }
+
+    #[cfg(feature = "h264-test")]
+    {
+        static CAST: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new());
+        let screen = panel.frames();
+        rt::spawn("h264", PRIO_LOG, Cpu::ProCpu, CAST.take(), move || cast_test::run(cast_memory, screen));
     }
 
     #[cfg(any(feature = "touch-test", feature = "camera-test", feature = "app-test", feature = "lampo-test"))]

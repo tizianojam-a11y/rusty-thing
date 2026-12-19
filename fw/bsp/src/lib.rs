@@ -13,6 +13,7 @@ pub mod diag;
 pub mod dice;
 pub mod fate;
 pub mod gt911;
+pub mod h264;
 pub mod jd9165;
 pub mod panel;
 pub mod pc;

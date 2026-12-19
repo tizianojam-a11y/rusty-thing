@@ -203,3 +203,15 @@ fn i_pacchetti_estranei_o_toccati_non_entrano() {
     }
     assert_eq!(Seal::new(&[1; 32]).open(9, &mut p.clone()), None);
 }
+
+/// SPS e PPS dello schermo, in `target/sim/parametri.h264`: `ffprobe` li deve leggere come 1024 × 600, Baseline vincolato 4.1.
+#[test]
+fn i_parametri_per_ffprobe() {
+    use rusty_cast::syntax::{Shape, pps, sps};
+    let mut out = vec![0u8; 64];
+    let n = sps(Shape { width: 1024, height: 600 }, &mut out);
+    let m = pps(26, &mut out[n..]);
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/sim");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("parametri.h264"), &out[..n + m]).unwrap();
+}

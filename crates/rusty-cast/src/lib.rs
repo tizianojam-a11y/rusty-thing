@@ -19,6 +19,7 @@ pub mod nack;
 pub mod rtp;
 pub mod seal;
 pub mod send;
+pub mod syntax;
 
 #[cfg(feature = "receive")]
 pub mod assemble;

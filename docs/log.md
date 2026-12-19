@@ -6,6 +6,13 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-19: il codificatore H.264 nostro, scritto (T1, da provare sulla scheda)
+- **Intestazioni nostre** (`rusty-cast::syntax`): SPS, PPS, intestazione della fetta, exp-Golomb, byte anti-emulazione. Baseline vincolato 4.1, un solo riferimento, `pic_order_cnt_type` 2, `frame_num` su 4 bit, 8 righe tagliate in fondo per 1024×600. 4 prove; `ffmpeg` legge SPS e PPS senza errori.
+- **Driver** (`fw/bsp/src/h264.rs`), dai registri del manuale, senza la libreria di Espressif: orologio dal PLL a 240 MHz, finestre di memoria del DMA, 9 canali coi descrittori a 4 parole (figura 37.5-3 estratta dal PDF: il testo non dà la posizione dei bit), sequenza del quadro I del §37.7.1, attese che dicono dove si ferma, registri grezzi in caso di blocco.
+- **Scoperta**: il codificatore accetta anche RGB565 (`A_ORI_COLOR_SPACE` = 1, nel PAC ma non nel riassunto del manuale): lo schermo entra senza la PPA e senza copie. E il canale TX0 ha un modo di prova che genera un colore: primo collaudo senza toccare la memoria.
+- **Prova** `h264-test` (fw/system): un quadro di prova e uno dello schermo, il flusso nel log in esadecimale; `tools/h264dump.py` lo rimette in file e lo passa a ffprobe.
+- **Da fare**: la scheda non era collegata al PC; prova, poi quadri P, poi la misura del tempo per quadro.
+
 ## 2026-12-19: la trasmissione, il protocollo (piano T, parte di T2)
 - **Piano T** ([piano-trasmissione.md](piano-trasmissione.md)): il tablet trasmesso su Fire TV e PC, audio e video, con app di ricezione nostre (schermo intero, registrazione). Strada scelta: H.264 dal codificatore del chip, suono senza compressione, UDP cifrato, latenza sotto i 40 ms. Prima a 1024×600; il disegno in scala (1536×900 trasmesso, la PPA che rimpicciolisce per lo schermo del tablet) viene dopo.
 - **Verifica iniziale di T0**: il manuale del chip (revisione 1.3) ha il capitolo 37 sul codificatore H.264, coi registri; il driver si può scrivere senza la libreria di Espressif. Secondo le note di `esp_h264`, sul P4 non si forza un quadro chiave: la ripresa dopo le perdite va cercata nei registri. Il manuale non è ancora scaricato: serve il permesso.

@@ -40,6 +40,8 @@ latency-test = ["rusty-rt/latency"]
 usb-boot = ["rusty-bsp/usb-boot"]
 # Scrive nel log ogni pacchetto scambiato col dispositivo Bluetooth.
 bluetooth-trace = ["rusty-hosted/trace"]
+# Il codificatore H.264: un quadro di prova e uno dello schermo, il flusso nel log in esadecimale (tools/h264dump.py).
+h264-test = ["dep:rusty-cast"]
 
 [dependencies]
 rusty-abi = { path = "../../crates/rusty-abi" }
@@ -61,6 +63,7 @@ rusty-hosted = { path = "../../crates/rusty-hosted" }
 rusty-hal = { path = "../../crates/rusty-hal" }
 rusty-time = { path = "../../crates/rusty-time" }
 rusty-ui = { path = "../../crates/rusty-ui" }
+rusty-cast = { path = "../../crates/rusty-cast", default-features = false, optional = true }
 esp-hal = { version = "1.3.0", features = ["esp32p4", "log-04", "unstable"] }
 esp-backtrace = { version = "0.21.0", features = ["esp32p4", "log-04"] }
 esp-bootloader-esp-idf = { version = "0.7.0", features = ["esp32p4"] }
