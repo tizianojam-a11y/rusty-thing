@@ -1,0 +1,11 @@
+[package]
+name = "rusty-cast-pc"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "Il ricevitore della trasmissione dello schermo del tablet, per il PC: riordino, persi chiesti di nuovo, finestra e registrazione."
+
+[dependencies]
+rusty-cast = { path = "../rusty-cast" }

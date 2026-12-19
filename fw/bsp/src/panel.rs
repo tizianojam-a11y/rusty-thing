@@ -5,6 +5,7 @@ use core::{
     future::poll_fn,
     pin::pin,
     ptr::null,
+    sync::atomic::{AtomicUsize, Ordering},
     task::{Context, RawWaker, RawWakerVTable, Waker},
 };
 use critical_section::Mutex;
@@ -29,6 +30,10 @@ pub const H: usize = jd9165::HEIGHT;
 pub const FB_BYTES: usize = W * H * 2;
 /// Uno a schermo, uno in attesa del vsync, uno in cui disegnare: la PPU non aspetta mai.
 pub const BUFFERS: usize = 3;
+
+/// L'indirizzo del framebuffer sullo schermo, per chi lo legge senza disegnarci (la trasmissione). Col terzo buffer
+/// non lo si ridisegna prima di due [`present`](Display::present): a 60 Hz, 33 ms.
+pub static FRONT: AtomicUsize = AtomicUsize::new(0);
 
 /// Chi aspetta che un quadro sia a schermo.
 static WAITING: Mutex<RefCell<Option<Waker>>> = Mutex::new(RefCell::new(None));
@@ -123,6 +128,7 @@ pub fn init(
         )
         .expect("configurazione DPI rifiutata");
     dpi.wait_for_vsync();
+    FRONT.store(first, Ordering::Release);
     (Panel { first, dpi }, rest)
 }
 
@@ -174,7 +180,9 @@ impl Display for Panel {
     /// il DMA sta leggendo.
     fn present(&mut self) -> Result<(), CommitTimeout> {
         self.dpi.wait_for_commit(Duration::from_millis(100))?;
+        let shown = self.dpi.framebuffer_mut().as_ptr() as usize;
         self.dpi.commit();
+        FRONT.store(shown, Ordering::Release);
         Ok(())
     }
 }

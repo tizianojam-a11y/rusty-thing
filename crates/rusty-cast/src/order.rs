@@ -47,6 +47,8 @@ pub struct Order {
     next: Option<u64>,
     /// L'indice più alto arrivato.
     top: u64,
+    /// Prima del primo pacchetto: vicino a quale indice sta il flusso (lo dice il tablet rispondendo al saluto).
+    near: u64,
     pub wait: u64,
     pub retry: u64,
     pub patience: u64,
@@ -62,12 +64,17 @@ pub enum Put {
 impl Order {
     pub fn new(wait: u64, retry: u64, patience: u64) -> Self {
         let slots = (0..SLOTS).map(|_| Slot { index: u64::MAX, state: State::Empty, data: Vec::new() }).collect();
-        Order { slots, next: None, top: 0, wait, retry, patience, stats: Stats::default() }
+        Order { slots, next: None, top: 0, near: 0, wait, retry, patience, stats: Stats::default() }
     }
 
     /// L'indice intero di un numero appena arrivato, da usare per aprire il sigillo prima di `put`.
     pub fn index(&self, seq: u16) -> u64 {
-        if self.next.is_some() { crate::extend(self.top, seq) } else { seq as u64 }
+        crate::extend(if self.next.is_some() { self.top } else { self.near }, seq)
+    }
+
+    /// Il flusso sta vicino a `index`: serve prima del primo pacchetto, se il tablet trasmette da più di 65 536.
+    pub fn expect_near(&mut self, index: u64) {
+        self.near = index;
     }
 
     fn slot(&mut self, index: u64) -> &mut Slot {

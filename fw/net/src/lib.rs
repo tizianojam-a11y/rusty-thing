@@ -6,6 +6,8 @@
 
 #![no_std]
 
+#[cfg(feature = "cast")]
+pub mod cast;
 pub mod ip;
 pub mod link;
 pub mod service;

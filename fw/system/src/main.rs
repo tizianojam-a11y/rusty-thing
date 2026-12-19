@@ -21,6 +21,8 @@ mod memory;
 mod programs;
 mod storage;
 mod trip;
+#[cfg(feature = "cast")]
+mod cast;
 #[cfg(feature = "h264-test")]
 mod cast_test;
 
@@ -947,6 +949,11 @@ fn main() -> ! {
     let vault = psram.split_off_mut(..memory::ROOM.next_multiple_of(128)).expect("PSRAM finita");
     #[cfg(feature = "h264-test")]
     let cast_memory = psram.split_off_mut(..cast_test::ROOM.next_multiple_of(128)).expect("PSRAM finita");
+    #[cfg(feature = "cast")]
+    let encoder_memory = {
+        rusty_net::cast::give_memory(psram.split_off_mut(..rusty_net::cast::MEMORY.next_multiple_of(128)).expect("PSRAM finita"));
+        psram.split_off_mut(..cast::ROOM.next_multiple_of(128)).expect("PSRAM finita")
+    };
     memory::give(vault);
     let screen = Task::current();
     // Il driver del controller si crea dentro il task: le sue interruzioni sono del core che lo usa.
@@ -1020,6 +1027,12 @@ fn main() -> ! {
     for (i, core) in [Cpu::ProCpu, Cpu::AppCpu].into_iter().enumerate() {
         static STACKS: [ConstStaticCell<Stack<3072>>; 2] = [const { ConstStaticCell::new(Stack::new()) }; 2];
         rt::spawn("sonda", 30, core, STACKS[i].take(), move || latency(i));
+    }
+
+    #[cfg(feature = "cast")]
+    {
+        static CAST: ConstStaticCell<Stack<8192>> = ConstStaticCell::new(Stack::new());
+        rt::spawn("trasmissione", PRIO_LOG, Cpu::ProCpu, CAST.take(), move || cast::run(encoder_memory));
     }
 
     #[cfg(feature = "h264-test")]

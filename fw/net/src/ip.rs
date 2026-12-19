@@ -26,7 +26,7 @@ const OUTGOING: usize = 8;
 /// Pausa fra due tentativi mentre il chip chiede di rallentare.
 const SLOW_REST: u64 = 20_000;
 /// Prese di rete: indirizzo, nomi, ora, due per la prova di velocità, e quelle delle app.
-const SOCKETS: usize = 5 + sockets::MOST;
+const SOCKETS: usize = 6 + sockets::MOST;
 
 const TIME_SERVER: &str = "pool.ntp.org";
 /// L'ora si ricontrolla ogni sei ore; se fallisce si riprova dopo un minuto abbondante.
@@ -182,6 +182,8 @@ pub struct Ip {
     apps: Sockets,
     #[cfg(feature = "speed-test")]
     speed: crate::speed::Server,
+    #[cfg(feature = "cast")]
+    cast: crate::cast::Caster,
     /// Entrati in una rete: senza, non si spedisce niente.
     up: bool,
 }
@@ -207,8 +209,12 @@ impl Ip {
         dhcp.set_retry_config(retry);
         #[cfg(feature = "speed-test")]
         let speed = crate::speed::Server::new(&mut sockets);
+        #[cfg(feature = "cast")]
+        let cast = crate::cast::Caster::new(&mut sockets, random);
         let apps = Sockets::new(&mut sockets, space);
         Self {
+            #[cfg(feature = "cast")]
+            cast,
             #[cfg(feature = "speed-test")]
             speed,
             apps,
@@ -261,6 +267,8 @@ impl Ip {
             self.follow_apps();
             #[cfg(feature = "speed-test")]
             self.speed.follow(&mut self.sockets, wire);
+            #[cfg(feature = "cast")]
+            self.cast.follow(&mut self.sockets);
             let mut port = Port { arrived: None, outgoing: &mut self.outgoing };
             self.iface.poll(instant(), &mut port, &mut self.sockets);
             self.follow_apps();
@@ -279,6 +287,8 @@ impl Ip {
         };
         #[cfg(feature = "speed-test")]
         let time = time.min(self.speed.due());
+        #[cfg(feature = "cast")]
+        let time = time.min(self.cast.due());
         // Con l'anello fermo i protocolli chiedono di essere richiamati subito: si girerebbe a vuoto.
         // Quando il chip si libera chiama lui.
         let soonest = if wire.slow { rt::now() + SLOW_REST } else { 0 };

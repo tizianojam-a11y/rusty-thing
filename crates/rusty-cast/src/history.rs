@@ -6,6 +6,8 @@
 
 use crate::PACKET;
 
+// `repr(C)` e soli interi: tutti i byte a zero sono un anello valido, vedi `zeroed`.
+#[repr(C)]
 pub struct History<const SLOTS: usize> {
     data: [[u8; PACKET]; SLOTS],
     len: [u16; SLOTS],
@@ -16,6 +18,21 @@ pub struct History<const SLOTS: usize> {
 impl<const SLOTS: usize> History<SLOTS> {
     pub const fn new() -> Self {
         History { data: [[0; PACKET]; SLOTS], len: [0; SLOTS], index: [u64::MAX; SLOTS] }
+    }
+
+    /// Un anello costruito sul posto in `memory`, senza passare dalla pila (sulla scheda è troppo grande): `None` se la
+    /// memoria è corta o non allineata a 8.
+    pub fn zeroed(memory: &mut [u8]) -> Option<&mut Self> {
+        let size = core::mem::size_of::<Self>();
+        if memory.len() < size || !(memory.as_ptr() as usize).is_multiple_of(core::mem::align_of::<Self>()) {
+            return None;
+        }
+        memory[..size].fill(0);
+        // SAFETY: memoria lunga e allineata quanto serve, presa in prestito in esclusiva per la stessa durata; i campi
+        // sono solo array di interi, per cui ogni byte a zero è un valore valido.
+        let history = unsafe { &mut *memory.as_mut_ptr().cast::<Self>() };
+        history.index.fill(u64::MAX);
+        Some(history)
     }
 
     /// Il posto dove scrivere il pacchetto `index`: quello che c'era prima è dimenticato.
@@ -49,6 +66,19 @@ impl<const SLOTS: usize> Default for History<SLOTS> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn costruito_sul_posto_e_vuoto() {
+        let mut memory = alloc::vec![0xAAu64; core::mem::size_of::<History<8>>() / 8 + 1];
+        // SAFETY: u64 in byte: stessa memoria, più corta nel tipo, allineata.
+        let bytes = unsafe { core::slice::from_raw_parts_mut(memory.as_mut_ptr().cast::<u8>(), memory.len() * 8) };
+        let h = History::<8>::zeroed(bytes).expect("allineata e lunga");
+        assert!(h.get(0, 7).is_none());
+        h.slot(3)[0] = 9;
+        h.keep(3, 1);
+        assert_eq!(h.get(3, 3), Some(&[9u8][..]));
+        assert!(History::<8>::zeroed(&mut bytes[1..]).is_none(), "non allineata");
+    }
 
     #[test]
     fn si_ritrovano_solo_gli_ultimi() {

@@ -36,6 +36,9 @@ mixer audio (48 kHz) ───────────────────�
 - **Trasporto.** UDP con pacchetti come RTP (RFC 3550; video H.264 come RFC 6184, audio L16 come RFC 3551), così anche
   ffplay e VLC li leggono, per le prove. Pacchetti distribuiti nel tempo, non a raffica. Un pacchetto perso si richiede
   (NACK, il tablet tiene gli ultimi 100 ms); se se ne perdono troppi, il ricevitore chiede un rinfresco.
+- **Cosa si trasmette: tutto.** Lo schermo intero, sistema operativo compreso (home, impostazioni, app, giochi): il
+  codificatore legge il quadro finito dello schermo, quindi in rete va esattamente quello che si vede. Si sceglie dalle
+  impostazioni se trasmettere in LAN o no (spento di serie).
 - **Sicurezza.** Lo schermo mostra posta, reti, impostazioni. La trasmissione si accende solo dalle impostazioni; il tablet
   mostra un segno finché è accesa; il ricevitore si abbina con un **codice di 4 cifre** che compare sul tablet, e da lì ogni
   pacchetto è **cifrato** (ChaCha20-Poly1305, già in `rusty-tls`).
@@ -60,14 +63,14 @@ mixer audio (48 kHz) ───────────────────�
 | Passo | Che cosa | Chiuso quando |
 | --- | --- | --- |
 | T0 | 🔶 **Verifiche prima del codice** (manuale letto: [verifica-h264.md](verifica-h264.md); il chip regge 1024×608 a 60 quadri, il 60% della sua capacità; restano le prove sulla scheda e la Fire TV): il codificatore H.264 del P4 è descritto nel manuale del chip (registri) o solo nella libreria di Espressif (`esp_h264`, permessa da [ADR 0001](adr/0001-kernel-in-rust-no_std.md) dietro un tratto Rust)? La PPA scrive YUV 4:2:0 adatto al codificatore? Modello e versione di Fire TV OS (Android 9 o 11: cambia la bassa latenza di MediaCodec) | pagina di verifica con le fonti |
-| T1 | **Codificatore**: driver, PPA → YUV, fette, rinfresco intra, controllo del bitrate. Prova: 600 quadri del tablet salvati in `.h264`, si guardano in VLC | tempo di codifica per quadro misurato, bitrate misurato, testo nitido nella foto |
+| T1 | 🔶 **Codificatore** (quadri I provati sulla scheda: 8,7 ms per lo schermo; mancano quadri P, fette, bitrate): driver, PPA → YUV, fette, rinfresco intra, controllo del bitrate. Prova: 600 quadri del tablet salvati in `.h264`, si guardano in VLC | tempo di codifica per quadro misurato, bitrate misurato, testo nitido nella foto |
 | T2 | **Rete**: UDP distribuito nel tempo, pacchetti RTP, NACK, controllo TCP, abbinamento col codice, cifratura, mDNS | prova sul PC con perdite simulate: niente si rompe; ffplay legge il flusso di prova |
-| T3 | **App per PC**: ricezione, decodifica in hardware, schermo intero, statistiche | il tablet si vede sul PC a 60 quadri |
+| T3 | 🔶 **App per PC** (`crates/rusty-cast-pc`: riceve, riordina, chiede i persi, mostra con ffplay, registra): ricezione, decodifica in hardware, schermo intero, statistiche | il tablet si vede sul PC a 60 quadri |
 | T4 | **Latenza**: fette, buffer contro i ritardi della rete adattivo (5-20 ms), orologi allineati; misura vetro a vetro (il tablet mostra un contatore, il PC rimanda quando l'ha mostrato) | sotto i 40 ms, scritto in `docs/bench/bench.md` |
 | T5 | **Audio**: il mixer del sistema (`rusty-audio`, parte della tappa E) con la trasmissione come prima uscita, la cassa dopo; audio e video a tempo; i primi suoni (giochi, interfaccia) | audio e video a tempo entro 10 ms |
 | T6 | **App per Fire TV** | il tablet si vede e si sente sulla Fire TV |
 | T7 | **Registrazione** nelle due app, senza ricodificare | un'ora registrata, si apre in VLC |
-| T8 | **Impostazioni**: pagina "Trasmissione" (accesa/spenta, codice, qualità), segno a schermo, camera nera | idea approvata, poi sulla scheda |
+| T8 | **Impostazioni**: pagina "Trasmissione" (trasmetti in LAN sì/no, codice, qualità), segno a schermo, camera nera | idea approvata, poi sulla scheda |
 | T9 | **Prove lunghe**: un'ora di fila, Wi-Fi disturbato, microSD al lavoro, giochi a 60 quadri | nessuno scatto oltre quelli misurati; memoria e CPU in bench |
 
 ## Decisioni aperte di Tiziano

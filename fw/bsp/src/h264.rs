@@ -46,6 +46,10 @@ pub const fn outer_sizes(mb_x: usize, mb_y: usize) -> (usize, usize) {
     (db12.next_multiple_of(128), db4.next_multiple_of(128))
 }
 
+/// Il flusso comincia tanto dopo l'inizio di `Outer::stream`: lo spazio prima è per le intestazioni nostre
+/// ([`Encoder::framed`]), su una riga di cache tutta sua.
+pub const LEAD: usize = 128;
+
 /// Le memorie in PSRAM: il ricostruito (12 e 4 righe) e il flusso. Inizi e misure a righe di cache intere.
 pub struct Outer {
     pub db12: &'static mut [u8],
@@ -127,19 +131,7 @@ impl Encoder {
             c.hp_rst_en2().modify(|_, w| w.rst_en_h264().clear_bit());
         }
         h264().conf().modify(|_, w| w.clk_en().set_bit());
-        // SAFETY: le finestre in cui il DMA può leggere e scrivere: tutta la memoria interna (0x4FF0_0000, 768 KB) e
-        // tutta la PSRAM (0x4800_0000, 32 MB). Fuori, il chip rifiuta l'accesso invece di rovinare altro.
-        unsafe {
-            let d = dma();
-            d.inter_mem_start_addr0().write(|w| w.bits(0x4FF0_0000));
-            d.inter_mem_end_addr0().write(|w| w.bits(0x4FFC_0000 - 1));
-            d.inter_mem_start_addr1().write(|w| w.bits(0x4FF0_0000));
-            d.inter_mem_end_addr1().write(|w| w.bits(0x4FFC_0000 - 1));
-            d.exter_mem_start_addr0().write(|w| w.bits(0x4800_0000));
-            d.exter_mem_end_addr0().write(|w| w.bits(0x4A00_0000 - 1));
-            d.exter_mem_start_addr1().write(|w| w.bits(0x4800_0000));
-            d.exter_mem_end_addr1().write(|w| w.bits(0x4A00_0000 - 1));
-        }
+        // Le finestre del DMA restano quelle d'avvio: da 0x3010_0000 a 0x8FFF_FFFF, memoria interna e PSRAM.
         Encoder { mb_x, mb_y, width, outer }
     }
 
@@ -184,8 +176,9 @@ impl Encoder {
         });
     }
 
-    fn wait(what: impl Fn(&esp32p4::h264::int_raw::R) -> bool, stuck: Stuck, since: Instant) -> Result<(), Stuck> {
+    fn wait(what: impl Fn(&esp32p4::h264::int_raw::R) -> bool, stuck: Stuck, since: Instant, rest: impl Fn()) -> Result<(), Stuck> {
         while !what(&h264().int_raw().read()) {
+            rest();
             if since.elapsed().as_millis() > 200 {
                 return Err(stuck);
             }
@@ -194,14 +187,16 @@ impl Encoder {
     }
 
     /// Comprime un quadro chiave (GOP di un quadro: ognuno è I). `qp` da 10 a 51; `header` è l'intestazione della fetta
-    /// (`rusty_cast::syntax::slice_header`), bit allineati in alto.
-    pub fn intra(&mut self, source: Source, qp: u8, header: (u64, u32)) -> Result<Done, Stuck> {
+    /// (`rusty_cast::syntax::slice_header`), bit allineati in alto. `rest` si chiama mentre si aspetta la fine del
+    /// quadro, i millisecondi lunghi: per esempio un breve sonno, per lasciare il core agli altri.
+    pub fn intra(&mut self, source: Source, qp: u8, header: (u64, u32), rest: impl Fn()) -> Result<Done, Stuck> {
         let since = Instant::now();
         let (mb_x, mb_y) = (self.mb_x, self.mb_y);
         let (db12, db4) = outer_sizes(mb_x, mb_y);
         crate::cache::discard(&mut self.outer.db12[..db12]);
         crate::cache::discard(&mut self.outer.db4[..db4]);
         let stream_len = self.outer.stream.len().min((1 << 28) - 128);
+        let lead = self.outer.stream.as_ptr() as u32 + LEAD as u32;
         crate::cache::discard(&mut self.outer.stream[..stream_len]);
         self.reset_channels();
 
@@ -209,12 +204,19 @@ impl Encoder {
         // Solo indirizzi: la memoria interna è del solo codificatore e il DMA è fermo, appena azzerato.
         let (refs, db_tmp, links) = (for_dma((&raw const REF_ROWS).cast()), for_dma((&raw const DB_ROW).cast()), &raw mut LINKS);
         let input = match source {
-            Source::Test { .. } => refs, // non si legge: basta un indirizzo valido
+            // Non si legge, ma il canale accetta solo indirizzi della PSRAM.
+            Source::Test { .. } => self.outer.stream.as_ptr() as u32,
             Source::Rgb565(p) => p as u32,
         };
         let db_tmp_len = mb_x * (16 * 4 + 8 * 4 * 2);
+        let hb = match source {
+            Source::Test { .. } => 64,
+            Source::Rgb565(_) => 48,
+        };
         let descriptors: [[u32; 4]; 10] = [
-            area(input, (self.width, mb_y * 16), (16 * 4, 16)),
+            // Il blocco del riordino è largo 96 byte: HB = 96 / byte per pixel, 64 per YUV420 (il "16 × 4" del manuale),
+            // 48 per RGB565 (dal codice aperto di Espressif, esp-h264-component). Con 64 e RGB565 il quadro non finisce.
+            area(input, (self.width, mb_y * 16), (hb, 16)),
             area(refs, (mb_x * 256, 3), (256, 3)),
             line(db_tmp, db_tmp_len, true),
             line(self.outer.db12.as_ptr() as u32, db12, true),
@@ -223,7 +225,7 @@ impl Encoder {
             line(self.outer.db4.as_ptr() as u32, db4, false),
             line(db_tmp, db_tmp_len, false),
             [0; 4], // RX3: i vettori di moto, spenti
-            line(self.outer.stream.as_ptr() as u32, stream_len, false),
+            line(lead, stream_len - LEAD, false),
         ];
         // SAFETY: i descrittori sono letti solo dal DMA fermo; ognuno punta a sé stesso, anelli di uno.
         unsafe {
@@ -261,10 +263,15 @@ impl Encoder {
                     d.out_ch(0).mode_yuv().write(|w| w.out_test_y_value().bits(y).out_test_u_value().bits(u).out_test_v_value().bits(v));
                     d.out_ch(0).mode_enable().write(|w| w.out_test_mode_enable().set_bit());
                     h.a_ori_conf().write(|w| w.a_ori_color_space().bits(4));
+                    // 1,5 byte per pixel, il valore d'avvio.
+                    d.pbyte().write(|w| w.ori_pbyte().bits(2));
                 }
                 Source::Rgb565(_) => {
                     d.out_ch(0).mode_enable().write(|w| w.out_test_mode_enable().clear_bit());
                     h.a_ori_conf().write(|w| w.a_ori_color_space().bits(1));
+                    // 2 byte per pixel (`H264_DMA_PBYTE`, nel PAC ma non nel manuale): col valore d'avvio, 1,5, il DMA
+                    // leggeva l'RGB565 a righe sfalsate.
+                    d.pbyte().write(|w| w.ori_pbyte().bits(3));
                 }
             }
 
@@ -281,7 +288,10 @@ impl Encoder {
             h.slice_header_byte0().write(|w| w.slice_byte_lsb().bits(bits as u32));
             h.slice_header_byte_length().write(|w| w.slice_byte_length().bits(bytes as u8));
             h.slice_header_remain().write(|w| {
-                w.slice_remain_bitlength().bits(remain as u8).slice_remain_bit().bits((bits >> (64 - len)) as u8 & ((1 << remain) - 1))
+                // I bit avanzati stanno in alto nel loro campo da 8: provato sulla scheda, col 17° bit messo in basso il
+                // chip scriveva 0.
+                let last = ((bits >> (64 - len)) as u32 & ((1 << remain) - 1)) << (8 - remain);
+                w.slice_remain_bitlength().bits(remain as u8).slice_remain_bit().bits(last as u8)
             });
 
             // Quadro I (§37.7.1, passo 3).
@@ -292,15 +302,15 @@ impl Encoder {
             h.int_clr().write(|w| w.bits(u32::MAX));
             h.sys_ctrl().modify(|_, w| w.frame_start().set_bit());
         }
-        Self::wait(|r| r.db_tmp_ready().bit_is_set(), Stuck::DbTmp, since)?;
+        Self::wait(|r| r.db_tmp_ready().bit_is_set(), Stuck::DbTmp, since, || {})?;
         d.out_ch(2).link_conf().modify(|_, w| w.outlink_start().set_bit());
-        Self::wait(|r| r.rec_ready().bit_is_set(), Stuck::Rec, since)?;
+        Self::wait(|r| r.rec_ready().bit_is_set(), Stuck::Rec, since, || {})?;
         d.out_ch(3).link_conf().modify(|_, w| w.outlink_start().set_bit());
         d.out_ch(4).link_conf().modify(|_, w| w.outlink_start().set_bit());
         h.sys_ctrl().modify(|_, w| w.dma_move_start().set_bit());
-        Self::wait(|r| r.dma_move_2mb_line_done().bit_is_set(), Stuck::Move, since)?;
+        Self::wait(|r| r.dma_move_2mb_line_done().bit_is_set(), Stuck::Move, since, || {})?;
         d.out_ch(1).link_conf().modify(|_, w| w.outlink_start().set_bit());
-        Self::wait(|r| r.frame_done().bit_is_set(), Stuck::Frame, since)?;
+        Self::wait(|r| r.frame_done().bit_is_set(), Stuck::Frame, since, rest)?;
         let micros = since.elapsed().as_micros();
         let bytes = h.frame_code_length().read().frame_code_length().bits() as usize;
         let bits = h.rc_status1().read().frame_enc_bits().bits();
@@ -312,7 +322,17 @@ impl Encoder {
 
     /// Il flusso dell'ultimo quadro.
     pub fn stream(&self, bytes: usize) -> &[u8] {
-        &self.outer.stream[..bytes.min(self.outer.stream.len())]
+        &self.outer.stream[LEAD..(LEAD + bytes).min(self.outer.stream.len())]
+    }
+
+    /// Il quadro intero e contiguo, senza copie: `head` (al più [`LEAD`] byte: SPS, PPS, codice d'inizio e intestazione
+    /// NAL, che il chip non scrive) appena prima del flusso.
+    pub fn framed(&mut self, head: &[u8], bytes: usize) -> &[u8] {
+        let from = LEAD - head.len();
+        // La riga di cache del capo è solo della CPU: il DMA scrive da LEAD in poi, e `intra` la scarta prima di
+        // cominciare.
+        self.outer.stream[from..LEAD].copy_from_slice(head);
+        &self.outer.stream[from..(LEAD + bytes).min(self.outer.stream.len())]
     }
 }
 
@@ -330,4 +350,30 @@ pub fn snapshot() -> [u32; 14] {
     }
     s[13] = d.in_ch5().int_raw().read().bits();
     s
+}
+
+/// I descrittori come li vede il DMA, e le finestre di memoria rilette dai registri: per la diagnosi.
+pub fn descriptors() -> ([[u32; 4]; 10], [u32; 8]) {
+    let mut out = [[0; 4]; 10];
+    // SAFETY: si leggono soltanto, dalla porta senza cache.
+    unsafe {
+        for (i, d) in out.iter_mut().enumerate() {
+            let at = (&raw const LINKS[i]).cast::<u32>();
+            for (k, w) in d.iter_mut().enumerate() {
+                *w = at.add(k).read_volatile();
+            }
+        }
+    }
+    let d = dma();
+    let windows = [
+        d.inter_mem_start_addr0().read().bits(),
+        d.inter_mem_end_addr0().read().bits(),
+        d.inter_mem_start_addr1().read().bits(),
+        d.inter_mem_end_addr1().read().bits(),
+        d.exter_mem_start_addr0().read().bits(),
+        d.exter_mem_end_addr0().read().bits(),
+        d.exter_mem_start_addr1().read().bits(),
+        d.exter_mem_end_addr1().read().bits(),
+    ];
+    (out, windows)
 }

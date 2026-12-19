@@ -1,7 +1,8 @@
 """Rimette in file il flusso H.264 che la prova `h264-test` scrive nel log in esadecimale.
 
 Uso: python tools/h264dump.py log.txt cartella
-Per ogni quadro scrive `<nome>.raw` (il flusso del chip così com'è) e `<nome>.h264` (SPS e PPS nostri, poi il flusso),
+Per ogni quadro scrive `<nome>.raw` (il flusso del chip così com'è) e `<nome>.h264` (SPS, PPS, codice d'inizio e
+intestazione NAL nostri, poi il flusso del chip, che comincia dall'intestazione di fetta),
 e prova a darli a ffprobe se c'è.
 """
 import re

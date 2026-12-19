@@ -6,6 +6,21 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-19: il tablet si vede sul PC (T1 provato, primi pezzi di T2 e T3)
+- **Codificatore provato sulla scheda.** Il quadro di prova (un colore generato dal chip) e lo schermo vero escono H.264 validi: ffprobe li legge come Constrained Baseline 1024×600 livello 4.1, ffmpeg li decodifica senza errori. Schermo in **8,7 ms** a quadro, 47–53 KB a QP 26.
+- **Trovato sulla scheda, un livello alla volta, coi registri grezzi:**
+  - il chip non scrive né il codice d'inizio né l'intestazione NAL: comincia dall'intestazione di fetta. I byte anti-emulazione invece li mette lui;
+  - i bit avanzati dell'intestazione (`SLICE_REMAIN_BIT`) stanno in alto nel loro campo da 8: col 17° bit messo in basso il chip scriveva 0;
+  - `H264_DMA_PBYTE` (nel PAC, non nel manuale) dice i byte per pixel: col valore d'avvio (1,5) l'RGB565 si leggeva a righe sfalsate;
+  - HB del canale TX0 è 96 / byte per pixel: 48 per RGB565, non il "16 × 4" del manuale (che vale per YUV420). Con 64 il quadro non finiva. Confermato dal codice aperto di Espressif (esp-h264-component, Apache-2.0), letto e non copiato;
+  - le finestre di memoria del DMA restano ai valori d'avvio (tutta la memoria). Con quelle scritte da noi i descrittori erano rifiutati; la causa esatta non è isolata.
+- **Trasmissione** (`fw/net/src/cast.rs`, feature `cast`): il ricevitore saluta sulla porta 5004, la scheda codifica il quadro sullo schermo (`panel::FRONT`, nuovo) e lo spedisce sigillato. L'anello di 512 pacchetti in PSRAM fa da coda e da memoria per i NACK, e un quadro nuovo parte solo quando il precedente è uscito tutto. Al saluto la scheda risponde con l'indice attuale, così un ricevitore arrivato tardi apre i sigilli.
+- **Ricevitore per PC** (`crates/rusty-cast-pc`): riordino, NACK, ricomposizione, ffplay a schermo intero in bassa latenza, registrazione `.h264`, misure ogni 5 s. Per ora la chiave di prova si legge nel log seriale; l'abbinamento col codice la sostituirà.
+- **Misure** in bench: 30 quadri/s, 12,6 Mbit/s, raccolta del quadro 17 ms (mediana). A tratti perdite e cali (6–22 quadri/s): con solo quadri I da 52 KB il Wi-Fi è al limite. Prossimo: quadri P.
+- **Il ritardo che cresceva** (visto sul PC: "funziona ma iperlagga"): il flusso grezzo non porta i tempi, ffplay lo mostrava a 25 quadri/s (ffprobe: `avg_frame_rate=25`) mentre ne arrivavano 30, e la coda cresceva di 5 quadri ogni secondo. Ora `setpts=0`: ogni quadro appena decodificato. E la scheda spedisce un pacchetto ogni 450 us invece che a raffica: da 4–30 quadri/s con fino a 933 persi in 5 s, a 28–30 quadri/s stabili con 0–73 persi.
+- **Rete:** dietro un ripetitore Wi-Fi il PC non raggiunge la scheda (ARP irrisolto); sulla rete principale sì.
+- Deciso: si trasmette tutto lo schermo, sistema compreso; un interruttore nelle impostazioni sceglie se trasmettere in LAN.
+
 ## 2026-12-19: il codificatore H.264 nostro, scritto (T1, da provare sulla scheda)
 - **Intestazioni nostre** (`rusty-cast::syntax`): SPS, PPS, intestazione della fetta, exp-Golomb, byte anti-emulazione. Baseline vincolato 4.1, un solo riferimento, `pic_order_cnt_type` 2, `frame_num` su 4 bit, 8 righe tagliate in fondo per 1024×600. 4 prove; `ffmpeg` legge SPS e PPS senza errori.
 - **Driver** (`fw/bsp/src/h264.rs`), dai registri del manuale, senza la libreria di Espressif: orologio dal PLL a 240 MHz, finestre di memoria del DMA, 9 canali coi descrittori a 4 parole (figura 37.5-3 estratta dal PDF: il testo non dà la posizione dei bit), sequenza del quadro I del §37.7.1, attese che dicono dove si ferma, registri grezzi in caso di blocco.

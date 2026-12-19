@@ -6,6 +6,7 @@ use rusty_cast::assemble::Assembler;
 use rusty_cast::order::Order;
 use rusty_cast::rtp::{HEADER, Header};
 use rusty_cast::seal::{Seal, TAG};
+use rusty_cast::history::History;
 use rusty_cast::send::Sender;
 use rusty_cast::{audio, kind, nack};
 
@@ -92,7 +93,8 @@ struct Run {
 
 /// Manda `frames` a 60 quadri al secondo; il ricevitore chiede i persi se `ask`.
 fn run(seed: u64, loss: u64, ask: bool, first: u16, frames: &[Vec<Vec<u8>>]) -> Run {
-    let mut sender = Sender::<128>::new(VIDEO, kind::H264, &KEY, first);
+    let mut ring = Box::new(History::<128>::new());
+    let mut sender = Sender::new(VIDEO, kind::H264, &KEY, first, &mut ring);
     let open = Seal::new(&KEY);
     let mut there = Net { rng: Rng(seed), loss, queue: BTreeMap::new(), serial: 0 };
     let mut back = Net { rng: Rng(seed ^ 0x9e37_79b9), loss, queue: BTreeMap::new(), serial: 0 };
@@ -182,7 +184,8 @@ fn senza_richieste_si_perde_ma_non_si_rompe_niente() {
 
 #[test]
 fn i_pacchetti_estranei_o_toccati_non_entrano() {
-    let mut sender = Sender::<16>::new(VIDEO, kind::L16, &KEY, 9);
+    let mut ring = History::<16>::new();
+    let mut sender = Sender::new(VIDEO, kind::L16, &KEY, 9, &mut ring);
     let mut sent = Vec::new();
     let samples: Vec<i16> = (0..2 * audio::BLOCK as i16).map(|i| i * 37).collect();
     sender.sound(&samples, 480, true, &mut |p| sent.push(p.to_vec()));

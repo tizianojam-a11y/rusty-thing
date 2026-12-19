@@ -592,6 +592,8 @@ impl Service<'_> {
             log::info!("wifi: indirizzo ricevuto");
             #[cfg(feature = "speed-test")]
             log::info!("wifi: per tools/netspeed.py: {:?}", self.ip.address());
+            #[cfg(feature = "cast")]
+            log::info!("trasmissione: il ricevitore saluta {:?} porta {}", self.ip.address(), crate::cast::PORT);
             publish(|v| v.phase = phase);
         }
         Ok(())

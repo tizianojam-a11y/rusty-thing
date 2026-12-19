@@ -9,19 +9,20 @@ use crate::rtp::{HEADER, Header};
 use crate::seal::Seal;
 use crate::{ROOM, audio};
 
-pub struct Sender<const SLOTS: usize> {
+/// L'anello è preso in prestito: sulla scheda sta in PSRAM ([`History::zeroed`]).
+pub struct Sender<'h, const SLOTS: usize> {
     pub source: u32,
     kind: u8,
     seal: Seal,
     /// L'indice del prossimo pacchetto.
     next: u64,
-    history: History<SLOTS>,
+    history: &'h mut History<SLOTS>,
 }
 
-impl<const SLOTS: usize> Sender<SLOTS> {
+impl<'h, const SLOTS: usize> Sender<'h, SLOTS> {
     /// `first` è l'indice del primo pacchetto: a caso, come chiede RFC 3550, ma sotto i 2^32 perché non finisca mai.
-    pub fn new(source: u32, kind: u8, key: &[u8; 32], first: u16) -> Self {
-        Sender { source, kind, seal: Seal::new(key), next: first as u64, history: History::new() }
+    pub fn new(source: u32, kind: u8, key: &[u8; 32], first: u16, history: &'h mut History<SLOTS>) -> Self {
+        Sender { source, kind, seal: Seal::new(key), next: first as u64, history }
     }
 
     /// L'ultimo indice spedito.

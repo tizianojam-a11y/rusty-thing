@@ -1414,6 +1414,7 @@ dependencies = [
  "heapless",
  "log",
  "rusty-bsp",
+ "rusty-cast",
  "rusty-hal",
  "rusty-hosted",
  "rusty-kernel",
