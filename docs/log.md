@@ -17,6 +17,11 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - **Prova della camera in buona luce superata** (2026-12-18): 30 quadri al secondo con i due crate, colori buoni ([bench](bench/bench.md)).
 - **Fase 3: pubblicati `ov02c10` 0.1.0 e `esp32p4-isp` 0.1.0** su crates.io (2026-12-18), tag `ov02c10-v0.1.0` e `esp32p4-isp-v0.1.0`.
 
+## 2026-12-19: piano per controller, lingue, Notizie e YouTube
+- [piano-lingue-notizie-youtube.md](piano-lingue-notizie-youtube.md): il controller in tutte le app, sette lingue (italiano,
+  inglese, tedesco, francese, spagnolo, cinese, russo), un lettore RSS e un'app YouTube. Per YouTube due vie da scegliere: l'API
+  ufficiale, che non dà il video, o le pagine del sito, contro le sue condizioni d'uso.
+
 ## 2026-12-19: via la Sandbox e l'officina
 - Il mondo **Sandbox** non c'è più, e con lui Progetti (l'officina), Prova (le scene della PPU) e Pubblica: l'officina
   dipendeva da un PC acceso, e il tablet deve bastare a se stesso. Cancellati anche il build server sul PC

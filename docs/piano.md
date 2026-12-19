@@ -131,6 +131,11 @@ Rusty-M4il (posta), Rusty-PDF, Rusty-W0rd, Rusty-Xc3l e Rusty-Pr3z sono fatti, n
 sincronizzazione. Valutazione, acceleratori e tredici compiti: **[suite-office.md](suite-office.md)**. Come collegare la posta:
 [posta.md](posta.md). I programmi grandi della suite si caricano dalla microSD ([ADR 0025](adr/0025-i-programmi-grandi-sulla-microsd.md)).
 
+### J, L, N, Y. Controller ovunque, sette lingue, Notizie, YouTube
+
+Il controller in tutte le app (J), sette lingue con i loro caratteri e tastiere (L), un lettore di notizie RSS (N) e un'app
+YouTube nostra (Y): passi, criteri e decisioni in **[piano-lingue-notizie-youtube.md](piano-lingue-notizie-youtube.md)**.
+
 ### I mondi della schermata iniziale: da che cosa dipendono
 
 | Mondo | Che cosa c'è | Che cosa serve ancora | Passi |
