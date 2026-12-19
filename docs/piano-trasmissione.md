@@ -59,7 +59,7 @@ mixer audio (48 kHz) ───────────────────�
 
 | Passo | Che cosa | Chiuso quando |
 | --- | --- | --- |
-| T0 | **Verifiche prima del codice**: il codificatore H.264 del P4 è descritto nel manuale del chip (registri) o solo nella libreria di Espressif (`esp_h264`, permessa da [ADR 0001](adr/0001-kernel-in-rust-no_std.md) dietro un tratto Rust)? La PPA scrive YUV 4:2:0 adatto al codificatore? Modello e versione di Fire TV OS (Android 9 o 11: cambia la bassa latenza di MediaCodec) | pagina di verifica con le fonti |
+| T0 | 🔶 **Verifiche prima del codice** (manuale letto: [verifica-h264.md](verifica-h264.md); il chip regge 1024×608 a 60 quadri, il 60% della sua capacità; restano le prove sulla scheda e la Fire TV): il codificatore H.264 del P4 è descritto nel manuale del chip (registri) o solo nella libreria di Espressif (`esp_h264`, permessa da [ADR 0001](adr/0001-kernel-in-rust-no_std.md) dietro un tratto Rust)? La PPA scrive YUV 4:2:0 adatto al codificatore? Modello e versione di Fire TV OS (Android 9 o 11: cambia la bassa latenza di MediaCodec) | pagina di verifica con le fonti |
 | T1 | **Codificatore**: driver, PPA → YUV, fette, rinfresco intra, controllo del bitrate. Prova: 600 quadri del tablet salvati in `.h264`, si guardano in VLC | tempo di codifica per quadro misurato, bitrate misurato, testo nitido nella foto |
 | T2 | **Rete**: UDP distribuito nel tempo, pacchetti RTP, NACK, controllo TCP, abbinamento col codice, cifratura, mDNS | prova sul PC con perdite simulate: niente si rompe; ffplay legge il flusso di prova |
 | T3 | **App per PC**: ricezione, decodifica in hardware, schermo intero, statistiche | il tablet si vede sul PC a 60 quadri |
