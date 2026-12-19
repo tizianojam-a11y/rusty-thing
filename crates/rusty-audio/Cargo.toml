@@ -1,0 +1,11 @@
+[package]
+name = "rusty-audio"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "Il suono del sistema: sintetizzatore chiptune, mixer a 48 kHz, brani a strati ed effetti, senza memoria dinamica."
+
+[dependencies]
+libm = "0.2"

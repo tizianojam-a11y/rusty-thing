@@ -6,6 +6,15 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-19: il suono di Rusty, il motore (tappa E, T5)
+
+- **`crates/rusty-audio`**, senza sistema operativo e senza memoria dinamica: sintetizzatore chiptune con quadra a larghezza variabile e dente di sega corretti con PolyBLEP (niente armoniche che rimbalzano), triangolo, rumore da registro a 15 bit (normale e metallico), forma a tabella da 32 punti; inviluppo ADSR, vibrato con ritardo, arpeggio, glissato, quadra che si allarga. Mixer a 48 kHz stereo a blocchi da 5 ms (quelli della trasmissione), posizione a potenza costante, passa-alto a 10 Hz, saturazione morbida invece del taglio.
+- **Brani a strati** scritti come righe di tracker (`C4`, `.`, `-`, `x`), letti mentre suonano: calma, piena, intensa; il cambio arriva a fine battuta. Gli effetti hanno voci loro (3 insieme, ognuno con uno strato sotto), il più vecchio cede il posto.
+- **I suoni** (`sounds.rs`), approvati a parole: la firma Mi–Si–La–Mi all'accensione e alla trasmissione; tocco, apertura, chiusura, notifica, errore, rete collegata e persa, batteria; tutti in Mi. Il primo tema in Mi minore a 112 bpm, otto tracce su tre strati.
+- **Misure** (`cargo run --release -p rusty-audio --example ascolta -- <cartella>`): 51 s di tema in 73 ms sul PC (0,14% di un core); tema a -13,7 LUFS, picco -2,5 dB; col tema intenso e tutti gli effetti sopra picco -1,7 dB, mai un taglio. 11 prove.
+- **Da fare**: il suono sulla scheda (task, cassa ES8311), nella trasmissione e sul PC; quanto costa sul P4.
+
+
 ## 2026-12-19: la trasmissione coi giochi aperti; due pile su misura per le app
 
 - **Provata in movimento** dal robot del lampo (`--features cast,lampo-test`): apre tre volte Rusty-Cat, poi Rustis e Rusty-troopers, mentre il PC riceve e registra. Prima i giochi non partivano: "Si è chiusa per un errore", perché con il riferimento del codificatore (72 KB) alle app restavano 44 KB di RAM interna, e Rusty-Cat ne chiedeva 2 × 36.

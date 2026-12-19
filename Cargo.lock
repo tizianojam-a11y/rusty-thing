@@ -2004,6 +2004,13 @@ name = "rusty-abi"
 version = "0.0.1"
 
 [[package]]
+name = "rusty-audio"
+version = "0.0.1"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "rusty-boot"
 version = "0.0.1"
 
