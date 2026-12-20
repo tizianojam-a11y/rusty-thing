@@ -108,8 +108,10 @@ I passi si scrivono quando la tappa si avvicina, sui numeri di quel momento.
 
 - **E** 🔶: fatti il sintetizzatore chiptune con brani a strati (`crates/rusty-audio`), i suoni del sistema, l'uscita I2S a
   48 kHz su un anello DMA (`fw/bsp/src/ring.rs`, codec in `es8311.rs`, task in `fw/system/src/sound.rs`) e il suono nella
-  trasmissione. Restano: sentirlo (manca una cassa, [hardware.md](hardware.md)), il volume nelle impostazioni, la musica
-  dei giochi dall'SDK, il microfono.
+  trasmissione; le banche dei suoni delle app (`SOUND/BANK`) e le musiche dei giochi di 32 battute; il microfono
+  (`fw/system/src/mic.rs`) e il nastro per riascoltare (`tape.rs`), ABI 12; il motore del registratore (`apps/src/rec`),
+  provato sulla scheda. Restano, da approvare a parole prima del codice: la schermata del Registratore, il volume nelle
+  impostazioni.
 - **F** 🔶:
   - ✅ camera ([ADR 0012](adr/0012-la-camera-senza-cpu.md)); ✅ JPEG del chip ([ADR 0019](adr/0019-le-foto-le-scioglie-il-chip.md));
     ✅ **Foto e Video**: scatti in JPEG, video MJPEG in AVI sulla microSD, galleria e lettore ([ADR 0026](adr/0026-foto-e-video-sulla-microsd.md)).

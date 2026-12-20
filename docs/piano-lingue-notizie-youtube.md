@@ -136,7 +136,7 @@ Come parla Home Assistant (API documentate e pubbliche):
 
 | Passo | Che cosa | Chiuso quando |
 | --- | --- | --- |
-| H1 | **WebSocket** sopra `rusty-web` (N1): handshake, cornici, ping, senza TLS in rete locale e con TLS fuori | prove contro un server finto sul PC |
+| H1 ✅ | **WebSocket** sopra `rusty-web` (N1), fatto il 2026-12-20 in `crates/rusty-web/src/ws.rs`: handshake, cornici, ping, senza TLS in rete locale e con TLS fuori | prove contro un server finto sul PC |
 | H2 | **Trovare il server** con mDNS, o indirizzo a mano nelle impostazioni | la scheda trova il server di casa da sola |
 | H3 | **Accesso**: flusso di login dalla tastiera del tablet, refresh token sulla microSD, rinnovo da solo, "esci" che lo cancella | si entra una volta e alla riaccensione si è ancora dentro |
 | H4 | **Disegno dell'app**, approvato a parole prima del codice: stanze, preferiti, schede per tipo (luci, prese, clima, tapparelle, sensori, telecamere, scene) | Tiziano approva |

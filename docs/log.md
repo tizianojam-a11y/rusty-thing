@@ -6,6 +6,16 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: WebSocket per Home Assistant (H1); il suono rimisurato
+
+- **`rusty_web::ws`** (passo H1): stretta di mano HTTP con la chiave verificata (SHA-1 e base64 nostri, controllati
+  sull'esempio della RFC 6455), cornici mascherate del client, lunghezze corte, medie e lunghe, messaggi a pezzi
+  rimessi insieme, ping risposti da soli, chiusura educata. Chi legge non si fida: cornici mascherate dal server,
+  codici riservati, comandi spezzati, testo non UTF-8 e messaggi oltre il limite sono errori, mai panico. Quattro prove
+  contro un server finto che consegna un byte alla volta, sette o 4096.
+- **Suono rimisurato** col robot, senza la feature `ram`: 4,6–7,1% di un core, 0 ritardi, Rusty-Cat 248 quadri in
+  8,9 s con la trasmissione accesa (come prima); RAM interna per le app 53 KB.
+
 ## 2026-12-20: il motore del registratore, provato sulla scheda
 
 - **`apps/src/rec`** (la schermata arriva quando il disegno è approvato): `Take` registra il microfono in un WAV mono

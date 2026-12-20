@@ -16,6 +16,7 @@ pub mod body;
 #[cfg(feature = "net")]
 pub mod net;
 pub mod url;
+pub mod ws;
 
 use alloc::{format, string::String, vec, vec::Vec};
 pub use body::Head;
