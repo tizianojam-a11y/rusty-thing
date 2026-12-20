@@ -19,7 +19,9 @@ const FIRST: &str = r#"{"responseContext":{},"estimatedResults":"1000",
  {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"GETTONE1","request":"CONTINUATION_REQUEST_TYPE_SEARCH"}}}}
 ]}}}}}"#;
 
-const NEXT: &str = r#"{"onResponseReceivedCommands":[{"appendContinuationItemsAction":{"continuationItems":[
+const NEXT: &str = r#"{"header":{"searchHeaderRenderer":{"chipBar":{"chipCloudRenderer":{"chips":[{"chipCloudChipRenderer":{
+ "navigationEndpoint":{"continuationCommand":{"token":"FILTRO_SHORTS","request":"CONTINUATION_REQUEST_TYPE_SEARCH"}}}}]}}}},
+ "onResponseReceivedCommands":[{"appendContinuationItemsAction":{"continuationItems":[
  {"itemSectionRenderer":{"contents":[{"videoRenderer":{"videoId":"CCCCCCCCCCC","title":{"runs":[{"text":"Tre"}]},"lengthText":{"simpleText":"1:02:03"},"viewCountText":{"simpleText":"1,234 views"}}}]}},
  {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"GETTONE2"}}}}]}}]}"#;
 

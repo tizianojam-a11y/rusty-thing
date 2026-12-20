@@ -6,6 +6,15 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: la ricerca di YouTube va oltre la seconda pagina
+
+- Dalla seconda pagina in poi YouTube mette nella risposta, prima del gettone della pagina dopo, i gettoni dei filtri
+  ("Shorts", "Più recenti"). Si prendeva il primo: la terza pagina era un'altra ricerca, senza video, e l'app ne
+  chiedeva altre all'infinito, 300-500 kB ciascuna, intasando il Wi-Fi (anche il suono trasmesso al PC perdeva pezzi).
+  Ora conta solo il gettone di `continuationItemRenderer`, e una pagina senza video nuovi chiude la ricerca.
+- Misurato dal PC con `examples/pagine.rs` (stampa solo numeri): prima 20, 20, 0, 0 video; ora 20 a pagina fino alla
+  sesta, un solo doppione. Prova automatica con un filtro scritto a mano davanti al gettone vero.
+
 ## 2026-12-20: il ricevitore sul PC non resta appeso
 
 - `rusty-cast-pc` restava acceso con la finestra ferma quando il tablet smetteva di trasmettere, e la finestra non si

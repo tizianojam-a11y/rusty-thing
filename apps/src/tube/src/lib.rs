@@ -728,8 +728,14 @@ impl Tube {
         if let Some(r) = poll(&mut self.searching) {
             match r {
                 Ok(p) => {
-                    self.results.extend(p.videos);
-                    self.next = p.next;
+                    // Una pagina senza video nuovi chiude la ricerca: altrimenti si chiederebbero pagine all'infinito.
+                    let before = self.results.len();
+                    for v in p.videos {
+                        if !self.results.iter().any(|r| r.id == v.id) {
+                            self.results.push(v);
+                        }
+                    }
+                    self.next = if self.results.len() > before { p.next } else { None };
                 }
                 Err(_) => {
                     if self.face.page == Page::Search {

@@ -172,14 +172,18 @@ pub fn prefer(videos: &mut [Video], language: u32) {
 
 /// Legge una risposta della ricerca, prima pagina o successive: le voci si cercano ovunque stiano, così un riordino
 /// delle sezioni non rompe niente.
+///
+/// Il gettone della pagina dopo è solo quello di `continuationItemRenderer`, in fondo alla lista: dalla seconda pagina
+/// in poi YouTube mette prima altri `continuationCommand`, quelli dei filtri ("Shorts", "Più recenti"), che portano a
+/// un'altra ricerca. Seguendo quelli la terza pagina non aveva video, e l'app ne chiedeva all'infinito.
 pub fn parse_search(text: &str) -> Page {
     let mut page = Page::default();
-    json::each(text, &["videoRenderer", "lockupViewModel", "continuationCommand"], |key, v| match key {
+    json::each(text, &["videoRenderer", "lockupViewModel", "continuationItemRenderer"], |key, v| match key {
         "videoRenderer" => page.videos.extend(video(v)),
         "lockupViewModel" => page.videos.extend(lockup(v)),
         _ => {
-            if page.next.is_none() {
-                page.next = v.get("token").and_then(Json::str).map(|t| t.into_owned());
+            if let Some(t) = v.at(&["continuationEndpoint", "continuationCommand", "token"]).and_then(Json::str) {
+                page.next = Some(t.into_owned());
             }
         }
     });
