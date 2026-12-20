@@ -3,7 +3,12 @@
 //! Saluta il tablet sulla porta 5004 ogni secondo (`RCST`), riceve i pacchetti sigillati, li rimette in ordine, chiede
 //! di nuovo quelli persi (NACK), ricompone le unità H.264 e le passa a `ffplay` a schermo intero, e se richiesto le
 //! registra. Il suono (L16, un altro flusso) va a un secondo `ffplay` senza finestra; registrato, sta accanto al video in
-//! `<file>.s16be`. Ogni 5 secondi scrive le misure.
+//! `<file>.s16be`. Ogni 5 secondi scrive le misure, se arriva qualcosa.
+//!
+//! La finestra si apre al primo quadro chiave. Se il tablet tace per 2 secondi (quando qualcuno guarda manda quadri di
+//! continuo) le si chiude l'ingresso e se ne va da sola: `ffplay` fermo a leggere un ingresso vuoto non si lascia chiudere.
+//! Quando il tablet riprende se ne apre un'altra. Chiudere la finestra chiude il ricevitore, e il ricevitore che esce
+//! chiude sempre i suoi `ffplay`.
 //!
 //! Uso: `rusty-cast-pc --chiave <64 cifre esadecimali> [--tablet <indirizzo>] [--registra <file.h264>] [--finestra]
 //! [--senza-video] [--senza-audio]`. Senza `--tablet` il saluto va a tutta la rete locale e si usa chi risponde.
@@ -15,6 +20,9 @@ use std::io::{BufWriter, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::{Duration, Instant};
+
+/// Dopo quanto silenzio del tablet si chiude la finestra.
+const SILENCE: u64 = 2_000_000;
 
 use rusty_cast::assemble::Assembler;
 use rusty_cast::nack;
@@ -79,7 +87,7 @@ fn player(window: bool) -> std::io::Result<Child> {
     c.args(["-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "32", "-analyzeduration", "0"]);
     // Il flusso grezzo non porta i tempi: ffplay li inventerebbe a 25 quadri al secondo, e con 30 in arrivo la coda
     // crescerebbe di 5 quadri ogni secondo (misurato). Con tutti i tempi a zero ogni quadro si mostra appena decodificato.
-    c.args(["-framedrop", "-sync", "ext", "-vf", "setpts=0"]);
+    c.args(["-framedrop", "-sync", "ext", "-vf", "setpts=0", "-autoexit"]);
     if !window {
         c.arg("-fs");
     }
@@ -90,9 +98,42 @@ fn player(window: bool) -> std::io::Result<Child> {
 /// Il suono, L16 a 48 kHz stereo, col byte alto prima: com'è nei pacchetti, senza conversioni.
 fn speaker() -> std::io::Result<Child> {
     let mut c = Command::new("ffplay");
-    c.args(["-hide_banner", "-loglevel", "error", "-nodisp", "-fflags", "nobuffer", "-flags", "low_delay"]);
+    c.args(["-hide_banner", "-loglevel", "error", "-nodisp", "-autoexit", "-fflags", "nobuffer", "-flags", "low_delay"]);
     c.args(["-probesize", "32", "-analyzeduration", "0", "-f", "s16be", "-ar", "48000", "-ch_layout", "stereo", "-i", "-"]);
     c.stdin(Stdio::piped()).spawn()
+}
+
+/// Un `ffplay` con il suo ingresso. Quando si butta, se è ancora vivo lo si chiude: niente resta acceso di nascosto.
+struct Player {
+    child: Child,
+    input: Option<ChildStdin>,
+}
+
+impl Player {
+    fn new(mut child: Child) -> Self {
+        let input = child.stdin.take();
+        Self { child, input }
+    }
+
+    /// Scrive; `false` se `ffplay` non c'è più.
+    fn write(&mut self, data: &[u8]) -> bool {
+        self.input.as_mut().is_some_and(|s| s.write_all(data).and_then(|()| s.flush()).is_ok())
+    }
+
+    /// Finito da solo (o chiuso da chi guarda)?
+    fn gone(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.input = None;
+        if !self.gone() {
+            _ = self.child.kill();
+        }
+        _ = self.child.wait();
+    }
 }
 
 #[derive(Default)]
@@ -122,9 +163,10 @@ fn main() {
     };
     // Il saluto a tutta la rete esce dalla scheda a cui è legata la presa: si lega a quella che porta verso internet
     // (Windows con VMware o VPN ne ha altre, e il saluto finirebbe lì). `connect` su UDP non spedisce niente.
-    let lan = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+    // Con un tablet su questo PC (il finto, `examples/finto.rs`) si resta sull'indirizzo locale.
+    let lan = if o.tablet.is_some_and(|t| t.is_loopback()) { Ok(IpAddr::V4(Ipv4Addr::LOCALHOST)) } else { UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
         .and_then(|s| s.connect((Ipv4Addr::new(8, 8, 8, 8), 53)).and_then(|()| s.local_addr()))
-        .map(|a| a.ip())
+        .map(|a| a.ip()) }
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     let socket = UdpSocket::bind((lan, 0)).expect("presa UDP");
     socket.set_broadcast(true).expect("saluto a tutta la rete");
@@ -132,12 +174,13 @@ fn main() {
     let mut tablet: SocketAddr = (o.tablet.unwrap_or(IpAddr::V4(Ipv4Addr::BROADCAST)), PORT).into();
     let mut found = o.tablet.is_some();
 
-    let mut play = if o.video { Some(player(o.window).expect("ffplay non parte: è installato e nel PATH?")) } else { None };
-    let mut screen: Option<ChildStdin> = play.as_mut().and_then(|p| p.stdin.take());
+    // La finestra di adesso, e quelle a cui si è chiuso l'ingresso e che stanno finendo.
+    let mut screen: Option<Player> = None;
+    let mut closing: Vec<Player> = Vec::new();
+    let (mut last_frame, mut checked) = (0u64, 0u64);
     let mut record = o.record.as_ref().map(|f| BufWriter::new(File::create(f).expect("file della registrazione")));
     let mut record_sound = o.record.as_ref().map(|f| BufWriter::new(File::create(format!("{f}.s16be")).expect("file del suono")));
-    let mut ears = if o.sound { Some(speaker().expect("ffplay non parte: è installato e nel PATH?")) } else { None };
-    let mut sound_out: Option<ChildStdin> = ears.as_mut().and_then(|p| p.stdin.take());
+    let mut sound_out = if o.sound { Some(Player::new(speaker().expect("ffplay non parte: è installato e nel PATH?"))) } else { None };
     let mut voice = Order::new(WAIT, RETRY, PATIENCE);
     let (mut voice_source, mut voice_started, mut voice_last) = (0u32, false, None::<(u64, u32)>);
 
@@ -159,7 +202,7 @@ fn main() {
     let (mut need_key, mut asked_key, mut trouble) = (true, 0u64, 0u64);
     eprintln!("in ascolto: saluto {tablet} ogni secondo");
 
-    loop {
+'run: loop {
         let t = now();
         if t >= greeted + 1_000_000 {
             greeted = t;
@@ -243,9 +286,7 @@ fn main() {
             m.sound += 1;
             m.silence += lost_blocks;
             m.pauses += h.marker as u64;
-            if let Some(s) = &mut sound_out
-                && s.write_all(&pcm).and_then(|()| s.flush()).is_err()
-            {
+            if sound_out.as_mut().is_some_and(|s| !s.write(&pcm)) {
                 sound_out = None;
             }
             if let Some(r) = &mut record_sound {
@@ -275,12 +316,19 @@ fn main() {
                         frame.clear();
                         continue;
                     }
-                    if let Some(s) = &mut screen
-                        && s.write_all(&frame).and_then(|()| s.flush()).is_err()
-                    {
+                    if o.video && screen.is_none() {
+                        match player(o.window) {
+                            Ok(p) => screen = Some(Player::new(p)),
+                            Err(e) => {
+                                eprintln!("ffplay non parte ({e}): è installato e nel PATH?");
+                                break 'run;
+                            }
+                        }
+                    }
+                    last_frame = t;
+                    if screen.as_mut().is_some_and(|s| !s.write(&frame)) {
                         eprintln!("la finestra è chiusa");
-                        finish(&mut record);
-                        return;
+                        break 'run;
                     }
                     if let Some(r) = &mut record {
                         r.write_all(&frame).expect("registrazione");
@@ -295,12 +343,38 @@ fn main() {
             }
         }
         first_seen.retain(|_, at| t < *at + 1_000_000);
+        // Ogni 100 ms: la finestra c'è ancora? Il tablet trasmette ancora?
+        if t >= checked + 100_000 {
+            checked = t;
+            closing.retain_mut(|p| !p.gone());
+            if screen.as_mut().is_some_and(Player::gone) {
+                eprintln!("la finestra è chiusa");
+                break 'run;
+            }
+            if screen.is_some() && t > last_frame + SILENCE {
+                eprintln!("il tablet non trasmette più: chiudo la finestra e aspetto");
+                let mut p = screen.take().unwrap();
+                p.input = None;
+                closing.push(p);
+                // Quando riprende, la nuova finestra comincia da un quadro chiave.
+                need_key = true;
+            }
+            if sound_out.as_mut().is_some_and(Player::gone) {
+                sound_out = None;
+            }
+        }
         if t >= reported + 5_000_000 {
-            report(&mut m, &mut order, &mut voice, &asm, t - reported);
+            if m.frames > 0 || m.sound > 0 || order.stats.received > 0 {
+                report(&mut m, &mut order, &mut voice, &asm, t - reported);
+            } else {
+                m = Measures::default();
+            }
             trouble = asm.broken;
             reported = t;
         }
     }
+    // Le finestre e il suono si chiudono buttandoli (`Player`).
+    finish(&mut record);
 }
 
 fn report(m: &mut Measures, order: &mut Order, voice: &mut Order, asm: &Assembler, span: u64) {

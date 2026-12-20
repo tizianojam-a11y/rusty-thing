@@ -6,6 +6,16 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: il ricevitore sul PC non resta appeso
+
+- `rusty-cast-pc` restava acceso con la finestra ferma quando il tablet smetteva di trasmettere, e la finestra non si
+  chiudeva: `ffplay` fermo a leggere un ingresso vuoto non esce. Ora la finestra si apre al primo quadro chiave, si chiude
+  da sola dopo 2 s di silenzio del tablet (che, quando qualcuno guarda, manda quadri di continuo) e se ne apre un'altra
+  quando riprende. Chiudere la finestra chiude il ricevitore, che chiude sempre anche il `ffplay` del suono (prima restava
+  acceso senza finestra). Le misure si scrivono solo quando arriva qualcosa.
+- `examples/finto.rs`: un finto tablet sul PC (clip H.264, chiave di prova). Provato: trasmissione 5 s, silenzio, finestra
+  chiusa dopo 2 s, ripresa con finestra nuova, chiusura con la X: ricevitore uscito in 0,1 s, nessun `ffplay` rimasto.
+
 ## 2026-12-20: il decodificatore H.264 e il lettore MP4
 
 - **`rusty-h264`**: decodificatore H.264 scritto da zero, senza `std`, per il profilo Main a quadri interi col CABAC
