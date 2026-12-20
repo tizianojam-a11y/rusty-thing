@@ -48,6 +48,8 @@ aes-test = ["dep:rusty-cast"]
 cassa-test = []
 # Il microfono acceso per 12 s all'avvio, coi dati grezzi nel registro ogni secondo.
 mic-test = []
+# Il registratore senza schermata: registra 6 s in `rusty-prova/Registrazioni`, taglia, normalizza e riascolta.
+rec-test = []
 # La trasmissione dello schermo a un ricevitore in LAN (piano T): tools/cast o crates/rusty-cast-pc.
 cast = ["dep:rusty-cast", "rusty-net/cast"]
 

@@ -46,6 +46,26 @@ pub fn header(format: Format, bytes: u32) -> [u8; HEADER] {
     h
 }
 
+/// Byte del blocco d'intestazione di [`block_header`]: il suono comincia lì, allineato ai settori della scheda.
+pub const HEADER_BLOCK: usize = 512;
+
+/// L'intestazione in un blocco da 512 byte: quella di [`header`] con un pezzo `JUNK` che riempie fino al suono. Chi
+/// registra la scrive prima a zero e la riscrive alla fine, quando sa quanto è lungo, senza toccare il suono.
+pub fn block_header(format: Format, bytes: u32) -> [u8; HEADER_BLOCK] {
+    let mut b = [0; HEADER_BLOCK];
+    let h = header(format, bytes);
+    // RIFF e fmt come sempre, poi `JUNK` lungo quanto manca, poi `data`.
+    b[..36].copy_from_slice(&h[..36]);
+    let junk = (HEADER_BLOCK - 36 - 8 - 8) as u32;
+    b[36..40].copy_from_slice(b"JUNK");
+    b[40..44].copy_from_slice(&junk.to_le_bytes());
+    let data = HEADER_BLOCK - 8;
+    b[data..data + 4].copy_from_slice(b"data");
+    b[data + 4..].copy_from_slice(&bytes.to_le_bytes());
+    b[4..8].copy_from_slice(&((HEADER_BLOCK - 8) as u32 + bytes).to_le_bytes());
+    b
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Error {
     /// Non è un WAV.
@@ -254,6 +274,71 @@ pub fn fade(samples: &mut [i16], len: usize, entering: bool) {
     }
 }
 
+/// Durata delle dissolvenze dove si taglia: 5 ms.
+pub const FADE: usize = 240;
+
+/// Il taglio: porta i byte di un pezzo di file a campioni mono 48 kHz ([`Reader`]), li moltiplica per un guadagno
+/// ([`normalize_gain`]) e sfuma i primi e gli ultimi [`FADE`]. Gli ultimi li tiene indietro finché non sa che sono gli
+/// ultimi: escono con [`Cutter::finish`].
+pub struct Cutter {
+    reader: Reader,
+    gain: u32,
+    /// Campioni usciti, per la dissolvenza d'entrata.
+    out: usize,
+    held: [i16; FADE],
+    kept: usize,
+}
+
+impl Cutter {
+    pub fn new(format: Format, gain: u32) -> Self {
+        Self { reader: Reader::new(format), gain, out: 0, held: [0; FADE], kept: 0 }
+    }
+
+    /// Converte `bytes` e mette i campioni pronti in `out`; dice quanti byte ha preso e quanti campioni ha scritto. Come
+    /// [`Reader::convert`]: con `out` pieno prende meno byte, e si richiama col resto.
+    pub fn feed(&mut self, bytes: &[u8], out: &mut [i16]) -> (usize, usize) {
+        // Si converte in un pezzo a parte, lasciando in `out` il posto per ciò che esce dalla coda.
+        let mut scratch = [0i16; 512];
+        let room = out.len().min(scratch.len());
+        let (took, got) = self.reader.convert(bytes, &mut scratch[..room]);
+        let mut wrote = 0;
+        for &s in &scratch[..got] {
+            let s = ((s as i64 * self.gain as i64 + (1 << 15)) >> 16).clamp(i16::MIN as i64, i16::MAX as i64) as i16;
+            // La coda è piena: il più vecchio esce, e al suo posto entra questo.
+            if self.kept == FADE {
+                let i = self.out % FADE;
+                let mut old = self.held[i];
+                if self.out < FADE {
+                    old = (old as i32 * self.out as i32 / FADE as i32) as i16;
+                }
+                out[wrote] = old;
+                wrote += 1;
+                self.out += 1;
+                self.held[i] = s;
+            } else {
+                self.held[(self.out + self.kept) % FADE] = s;
+                self.kept += 1;
+            }
+        }
+        (took, wrote)
+    }
+
+    /// Gli ultimi campioni, sfumati fino a zero: al più [`FADE`].
+    pub fn finish(&mut self, out: &mut [i16; FADE]) -> usize {
+        let n = self.kept;
+        for k in 0..n {
+            let mut s = self.held[(self.out + k) % FADE] as i32;
+            if self.out + k < FADE {
+                s = s * (self.out + k) as i32 / FADE as i32;
+            }
+            out[k] = (s * (n - k) as i32 / n.max(1) as i32) as i16;
+        }
+        self.out += n;
+        self.kept = 0;
+        n
+    }
+}
+
 /// La forma dell'onda per lo schermo: per ognuna delle colonne di `out`, il picco della sua parte di `samples`, da 0 a
 /// 32768. Si chiama a pezzi: `from` è il campione da cui comincia il pezzo e `total` quanti ne ha il suono intero.
 pub fn overview(samples: &[i16], from: u64, total: u64, out: &mut [u16]) {
@@ -401,6 +486,55 @@ mod tests {
         let mut s = [1000i16; 10];
         fade(&mut s, 4, false);
         assert_eq!(&s[5..], &[1000, 750, 500, 250, 0]);
+    }
+
+    #[test]
+    fn the_block_header_reads_back_with_the_sound_at_512() {
+        let mut file = block_header(Format::MIC, 960).to_vec();
+        file.extend((0..960u32).map(|i| i as u8));
+        let l = parse(&file, file.len() as u64).unwrap();
+        assert_eq!(l, Layout { format: Format::MIC, start: 512, bytes: 960 });
+        assert_eq!(u32::from_le_bytes(file[4..8].try_into().unwrap()) as usize, file.len() - 8);
+    }
+
+    fn cut_all(format: Format, data: &[u8], gain: u32, piece: usize) -> Vec<i16> {
+        let mut c = Cutter::new(format, gain);
+        let mut out = Vec::new();
+        let mut buf = [0i16; 100];
+        for mut chunk in data.chunks(piece) {
+            while !chunk.is_empty() {
+                let (took, wrote) = c.feed(chunk, &mut buf);
+                out.extend_from_slice(&buf[..wrote]);
+                chunk = &chunk[took..];
+            }
+        }
+        let mut tail = [0i16; FADE];
+        let n = c.finish(&mut tail);
+        out.extend_from_slice(&tail[..n]);
+        out
+    }
+
+    #[test]
+    fn a_cut_keeps_every_sample_with_fades_and_gain() {
+        let data: Vec<u8> = (0..4800).flat_map(|_| 1000i16.to_le_bytes()).collect();
+        let out = cut_all(Format::MIC, &data, 2 << 16, 333);
+        // Il primo campione d'entrata fa solo da partenza all'interpolazione: ne escono 4799.
+        assert_eq!(out.len(), 4799);
+        assert_eq!(out[0], 0);
+        assert_eq!(out[FADE / 2], 1000);
+        assert_eq!(out[2000], 2000);
+        assert_eq!(*out.last().unwrap(), 2000 / FADE as i16);
+        assert!(out[out.len() - FADE / 2] < 1100 && out[out.len() - FADE / 2] > 900);
+        assert_eq!(out, cut_all(Format::MIC, &data, 2 << 16, data.len()));
+    }
+
+    #[test]
+    fn a_tiny_cut_still_ends_at_zero() {
+        let data: Vec<u8> = (0..50).flat_map(|_| 8000i16.to_le_bytes()).collect();
+        let out = cut_all(Format::MIC, &data, 1 << 16, 7);
+        assert_eq!(out.len(), 49);
+        assert_eq!(out[0], 0);
+        assert!(out.iter().all(|s| (0..8000).contains(s)));
     }
 
     #[test]

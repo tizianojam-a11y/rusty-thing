@@ -24,3 +24,5 @@ rusty-calc = { path = "../../../crates/rusty-calc" }
 xcel = { path = "../xcel" }
 rusty-show = { path = "../../../crates/rusty-show" }
 prez = { path = "../prez" }
+rec = { path = "../rec" }
+rusty-audio = { path = "../../../crates/rusty-audio" }

@@ -1,6 +1,7 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-20 | dopo a6632a0 | registratore (`rec-test`): 6 s di microfono su microSD, taglio normalizzato, riascolto | salvataggio 27–42 ms; passo dell'app al più 0,2 ms; taglio di 4 s normalizzato in 259–290 ms (due passate); riascolto 3999 ms in 4022 ms, ritardo d'ascolto ~24 ms; 0 blocchi persi | build `usb-boot,cast,rec-test` |
 | 2026-12-20 | dopo ede49f5 | musiche di 32 battute (banche RSB2) | banche: Rusty-Cat 24214 byte, Rustis 10030, Troopers 9411; un giro 58 / 77 / 71 s (gatto), 55 s (Rustis), 64 s (Troopers); picco 21376–25886 su 32767, 0 campioni tagliati | PC, `ascolta` |
 | 2026-12-20 | dopo 6a76d1e | microfono (ES8311 → I2S0 RX, anello DMA di 8 blocchi da 5 ms) | **200 blocchi al secondo, 0 persi** in 12 s; rumore di fondo 76–171 di media, picchi 300–900 (stanza quieta), 7676 a un colpo | build `usb-boot,cast,mic-test` |
 | 2026-12-20 | dopo 6a76d1e | sintetizzatore e eco nella RAM interna (feature `ram`, poi tolta) | suono 287 / 305 / 352 us a blocco (gatto, Rustis, Troopers), ~4% in meno; RAM interna per le app da 58 a 50 KB, pile dei giochi in PSRAM | robot `lampo-test` |

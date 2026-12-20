@@ -6,6 +6,21 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: il motore del registratore, provato sulla scheda
+
+- **`apps/src/rec`** (la schermata arriva quando il disegno è approvato): `Take` registra il microfono in un WAV mono
+  48 kHz 16 bit, a pezzi da 64 KB scritti mentre si continua ad ascoltare, col passa-alto contro la corrente continua;
+  l'intestazione sta in un blocco da 512 byte (`wav::block_header`, un pezzo `JUNK` riempie) e si riscrive alla fine
+  senza toccare il suono; se il nome c'è già diventa "nome 2". `cut` tiene un pezzo, lo porta a mono 48 kHz, lo
+  normalizza a -1 dB (guadagno al più ×64: il silenzio resta silenzio) e sfuma 5 ms ai tagli, in un file nuovo o al
+  posto del vecchio (o resta il vecchio, o c'è il nuovo). `Player` riascolta qualunque WAV PCM dal nastro del sistema e
+  dice che istante si sente.
+- **Provato sulla scheda** (`rec-test`, app di prova `voice`): 6 s registrati in `rusty-prova/Registrazioni`, salvati in
+  27–42 ms, il passo più lungo dell'app 0,2 ms; taglio normalizzato di 4 s in 259–290 ms, picco esatto 29204; riascolto
+  di 3999 ms in 4022 ms, il punto d'ascolto 24 ms dietro al tempo.
+- **Trovato coi dati**: il primo riascolto finiva 637 ms prima. Lo stop del nastro, visto dal sistema solo al blocco
+  dopo, buttava anche i primi pezzi arrivati subito dopo. Ora butta solo ciò che c'era quando è stato chiesto.
+
 ## 2026-12-20: musiche lunghe, scritte con le tecniche dei chip
 
 - **Perché non i MIDI dei classici**: le musiche dei giochi NES e Game Boy hanno ancora i diritti dei loro autori, e i

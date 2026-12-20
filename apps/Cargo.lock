@@ -1153,6 +1153,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rec"
+version = "0.1.0"
+dependencies = [
+ "rusty-audio",
+ "rusty-sdk",
+]
+
+[[package]]
 name = "rfc6979"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1754,6 +1762,8 @@ dependencies = [
  "files",
  "mail",
  "prez",
+ "rec",
+ "rusty-audio",
  "rusty-calc",
  "rusty-desk",
  "rusty-image",

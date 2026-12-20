@@ -1256,6 +1256,14 @@ fn main() -> ! {
         };
         info!("carico: {:?}", hall.open("rusty.carico", program!("carico"), quota, stage, note, &mut lane, helper));
     }
+    #[cfg(feature = "rec-test")]
+    {
+        let quota = rusty_bundle::Quota { stack: 24, helper: 24, memory: 4 << 10, card: true, camera: false, mic: true, net: false };
+        trip.start(rusty_bundle::Launch { id: "voice", quota, place: "", file: "" });
+        let (_, note, baton) = trip.now();
+        let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, language: 0, opener: &|_| None, baton, preview: None, look: Default::default() };
+        info!("registratore: {:?}", hall.open("voice", program!("voice"), quota, stage, note, &mut lane, helper));
+    }
     #[cfg(feature = "app-test")]
     {
         // Un'app installata copiandone la cartella: la si trova, apre un file per conto di un'altra, e si torna indietro.
