@@ -211,6 +211,10 @@ fn max_dpb_mbs(level: u8) -> u32 {
     }
 }
 
+/// Quanti quadri finiti si tengono da riusare. Abbastanza da non liberarne mai durante un video: liberati e riallocati,
+/// i blocchi grandi si spezzano fra le allocazioni piccole e la memoria si frammenta (misurato sulla scheda).
+const POOL: usize = 10;
+
 pub struct Decoder {
     sps: Vec<Option<Sps>>,
     pps: Vec<Option<Pps>>,
@@ -220,13 +224,18 @@ pub struct Decoder {
     jobs: VecDeque<Job>,
     /// Memoria di quadri finiti, da riusare: piani e macroblocchi. Riusarla evita di allocare e azzerare mezzo MB a
     /// quadro, e di svuotare la cache.
-    pool: Vec<([Plane; 3], Vec<Mb>, Option<packed::Packed>)>,
+    pool: Vec<([Plane; 3], Vec<Mb>)>,
+    /// Lo stesso per il formato del PPA.
+    packs: Vec<packed::Packed>,
     /// Le slice decodificate finora: i numeri delle prossime partono da qui.
     slices: u32,
     /// Le immagini non di riferimento diventano [`Job`] da decodificare altrove, invece di decodificarle subito.
     pub parallel: bool,
     /// Ogni quadro anche nel formato del PPA ([`Frame::packed`]): lo scrive il filtro dei bordi, a righe ancora in cache.
     pub packed: bool,
+    /// Con `packed`, i quadri che nessuno usa come riferimento tengono solo il formato del PPA: piani e macroblocchi
+    /// tornano subito da riusare (circa 600 KB a quadro in 360p). Per chi li mostra soltanto: i piani restano vuoti.
+    pub slim: bool,
     /// Chi porta il formato del PPA in PSRAM per i quadri decodificati qui; senza, lo scrive la CPU.
     pub mover: Option<packed::Mover>,
     next_id: u32,
@@ -257,6 +266,8 @@ impl Decoder {
             out: VecDeque::new(),
             jobs: VecDeque::new(),
             pool: Vec::new(),
+            packs: Vec::new(),
+            slim: false,
             slices: 0,
             parallel: false,
             next_id: 0,
@@ -303,6 +314,32 @@ impl Decoder {
         }
     }
 
+    /// Prepara la memoria di `sets` quadri (piani e macroblocchi) e di `packs` copie nel formato del PPA, per il primo SPS
+    /// arrivato. Presa tutta all'inizio, una dopo l'altra, e poi solo riusata: chi scarica intanto non la può frammentare.
+    /// Torna quanti byte ha preso; si ferma alla prima che non c'è.
+    pub fn reserve(&mut self, sets: usize, packs: usize) -> usize {
+        let Some(sps) = self.sps.iter().flatten().next() else { return 0 };
+        let (w, h) = (sps.width_mbs as usize, sps.height_mbs as usize);
+        let mut bytes = 0;
+        for _ in 0..sets.min(POOL) {
+            let planes = [Plane::new(w * 16, h * 16), Plane::new(w * 8, h * 8), Plane::new(w * 8, h * 8)];
+            bytes += planes.iter().map(|p| p.data.len()).sum::<usize>() + w * h * core::mem::size_of::<Mb>();
+            self.pool.push((planes, alloc::vec![Mb::default(); w * h]));
+        }
+        if self.packed {
+            for _ in 0..packs.min(POOL) {
+                self.packs.push(packed::Packed::new(w * 16, h * 16));
+                bytes += w * 16 * h * 16 * 3 / 2;
+            }
+        }
+        bytes
+    }
+
+    /// Quadri che il decodificatore tiene: nel buffer delle immagini, in uscita, e da riusare.
+    pub fn held(&self) -> (usize, usize, usize) {
+        (self.dpb.len(), self.out.len(), self.pool.len() + self.packs.len())
+    }
+
     /// Il prossimo quadro da mostrare, se è pronto.
     pub fn take(&mut self) -> Option<Arc<Frame>> {
         match self.out.front()? {
@@ -316,11 +353,35 @@ impl Decoder {
 
     /// Restituisce un quadro mostrato: se nessun altro lo tiene, la sua memoria serve per i prossimi.
     pub fn recycle(&mut self, f: Arc<Frame>) {
-        if let Ok(f) = Arc::try_unwrap(f)
-            && self.pool.len() < 4
-        {
-            self.pool.push((f.planes, f.col, f.packed));
+        if let Ok(f) = Arc::try_unwrap(f) {
+            self.keep(f);
         }
+    }
+
+    /// Mette da parte la memoria di un quadro che nessuno tiene più.
+    fn keep(&mut self, f: Frame) {
+        if !f.planes[0].data.is_empty() && self.pool.len() < POOL {
+            self.pool.push((f.planes, f.col));
+        }
+        if let Some(k) = f.packed
+            && self.packs.len() < POOL
+        {
+            self.packs.push(k);
+        }
+    }
+
+    /// Con `slim`, un quadro non di riferimento lascia piani e macroblocchi e tiene il formato del PPA.
+    fn thin(&mut self, f: Frame) -> Frame {
+        if !self.slim || f.packed.is_none() {
+            return f;
+        }
+        let empty = |p: &Plane| Plane { data: Vec::new(), width: p.width, height: p.height };
+        let planes = [empty(&f.planes[0]), empty(&f.planes[1]), empty(&f.planes[2])];
+        let thin = Frame { planes, poc: f.poc, id: f.id, long_term: false, col: Vec::new(), packed: f.packed };
+        if self.pool.len() < POOL {
+            self.pool.push((f.planes, f.col));
+        }
+        thin
     }
 
     /// Toglie dal buffer i quadri che non servono più, riusandone la memoria.
@@ -348,7 +409,8 @@ impl Decoder {
 
     /// Riporta un'immagine decodificata altrove.
     pub fn done(&mut self, d: Done) {
-        let f = Arc::new(d.frame);
+        // Ogni lavoro è un'immagine non di riferimento.
+        let f = Arc::new(self.thin(d.frame));
         for s in self.out.iter_mut().chain(self.dpb.iter_mut().map(|s| &mut s.frame)) {
             if matches!(s, Slot::Pending { id, .. } if *id == d.id) {
                 *s = Slot::Ready(f.clone());
@@ -461,10 +523,11 @@ impl Decoder {
             self.prune();
         }
         let (w, hh) = (sps.width_mbs as usize, sps.height_mbs as usize);
-        let (planes, mbs, packed) = match self.pool.pop() {
-            Some((p, m, k)) if p[0].width == w * 16 && p[0].height == hh * 16 && m.len() == w * hh => (p, m, k),
-            _ => ([Plane::new(w * 16, hh * 16), Plane::new(w * 8, hh * 8), Plane::new(w * 8, hh * 8)], alloc::vec![Mb::default(); w * hh], None),
+        let (planes, mbs) = match self.pool.pop() {
+            Some((p, m)) if p[0].width == w * 16 && p[0].height == hh * 16 && m.len() == w * hh => (p, m),
+            _ => ([Plane::new(w * 16, hh * 16), Plane::new(w * 8, hh * 8), Plane::new(w * 8, hh * 8)], alloc::vec![Mb::default(); w * hh]),
         };
+        let packed = self.packs.pop();
         let packed = self.packed.then(|| packed.filter(|k| (k.width, k.height) == (w * 16, hh * 16)).unwrap_or_else(|| packed::Packed::new(w * 16, hh * 16)));
         let pic = Picture { planes, mbs, w, h: hh, poc, base: self.slices, filter: Vec::new(), packed };
         self.crop = sps.crop;
@@ -565,7 +628,8 @@ impl Decoder {
             }
             poc = 0;
         }
-        let frame = Slot::Ready(Arc::new(Frame { planes: cur.pic.planes, poc, id, long_term: long.is_some(), col: cur.pic.mbs, packed: cur.pic.packed }));
+        let frame = Frame { planes: cur.pic.planes, poc, id, long_term: long.is_some(), col: cur.pic.mbs, packed: cur.pic.packed };
+        let frame = Slot::Ready(Arc::new(if h.nal_ref_idc == 0 { self.thin(frame) } else { frame }));
         if h.nal_ref_idc != 0 {
             self.prev_msb = if mmco5 { 0 } else { cur.poc_msb };
             self.prev_lsb = if mmco5 { 0 } else { h.poc_lsb as i32 };

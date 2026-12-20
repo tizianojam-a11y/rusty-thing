@@ -2221,6 +2221,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-play"
+version = "0.0.1"
+dependencies = [
+ "rusty-h264",
+ "rusty-mp4",
+ "rusty-sdk",
+]
+
+[[package]]
 name = "rusty-ppu"
 version = "0.1.0"
 

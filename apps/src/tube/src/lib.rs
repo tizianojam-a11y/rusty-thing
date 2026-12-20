@@ -8,6 +8,7 @@ extern crate alloc;
 extern crate std;
 
 pub mod face;
+pub mod player;
 pub mod store;
 
 use alloc::{boxed::Box, string::String, vec::Vec};
@@ -18,7 +19,10 @@ use rusty_sdk::{
     files::{self, Buffer, Task, poll},
     input, log, now, wait_until,
 };
-use rusty_tube::{Page as Results, Video, watch::Details};
+use rusty_tube::{
+    Page as Results, Video,
+    watch::{Details, Stream},
+};
 use rusty_ui::{
     Bands, Buffers, Painter, Rect,
     input::{Gesture, Pointer},
@@ -29,6 +33,15 @@ use rusty_ui::{
 };
 use rusty_web::{Error, Options, net::Net};
 use store::{List, Store};
+
+/// Lo sfondo del video: nero.
+struct Black;
+
+impl rusty_sdk::Picture for Black {
+    fn paint(&self, rows: &mut [u16], _width: usize, _y: usize) {
+        rows.fill(0);
+    }
+}
 
 /// Le fasce da ridisegnare che dice la tastiera: qui si ridisegna sempre tutto.
 fn nothing() -> Bands {
@@ -152,6 +165,12 @@ struct Tube {
     // Il video aperto.
     details: Job<Details>,
     big: Job<Picture>,
+    /// I flussi del video aperto, la loro preparazione, e il video in corso con la memoria interna dei due core.
+    streams: Vec<Stream>,
+    preparing: Job<(rusty_mp4::Track, rusty_mp4::Index)>,
+    picked: Option<Stream>,
+    play: Option<player::Play>,
+    fast: Option<(&'static mut [u8], &'static mut [u8])>,
     // Il dito e il controller.
     down: Option<(i32, i32)>,
     dragged: bool,
@@ -161,7 +180,7 @@ struct Tube {
 }
 
 impl Tube {
-    fn new(language: u8) -> Self {
+    fn new(language: u8, fast: &'static mut [u8]) -> Self {
         let lang = Lang::from_code(language);
         let mut t = Self {
             face: Face::new(lang),
@@ -181,6 +200,11 @@ impl Tube {
             missed: Vec::new(),
             details: None,
             big: None,
+            streams: Vec::new(),
+            preparing: None,
+            picked: None,
+            play: None,
+            fast: Some(fast.split_at_mut(fast.len() / 2)),
             down: None,
             dragged: false,
             scroll_from: 0,
@@ -314,6 +338,22 @@ impl Tube {
         self.dirty = true;
     }
 
+    fn note(&mut self, text: &str) {
+        if let Some(o) = self.face.open.as_mut() {
+            o.note = Some(String::from(text));
+        }
+        self.dirty = true;
+    }
+
+    /// Chiude il video in corso e torna alla sua scheda.
+    fn stop(&mut self) {
+        if let Some(p) = self.play.take() {
+            log!("player: chiuso, {}", p.report());
+            self.fast = Some(p.video.close());
+        }
+        self.dirty = true;
+    }
+
     fn close(&mut self) {
         self.face.open = None;
         self.details = None;
@@ -342,11 +382,19 @@ impl Tube {
             }
             1 => {
                 self.store.seen(&o.video);
-                o.note = Some(String::from(if self.face.lang == Lang::It {
-                    "Il lettore sulla scheda arriva col decodificatore H.264: intanto il video è in \"Visti\"."
-                } else {
-                    "The player on the board comes with the H.264 decoder: the video is in \"Watched\" for now."
-                }));
+                let it = self.face.lang == Lang::It;
+                // 360 righe: quanto la scheda decodifica al passo (docs/bench/bench.md).
+                let pick = self.streams.iter().filter(|s| s.is_avc() && s.height <= 360 && s.init.is_some() && s.index.is_some()).max_by_key(|s| (s.height, s.bitrate));
+                match pick {
+                    Some(s) if self.preparing.is_none() && self.play.is_none() => {
+                        self.picked = Some(s.clone());
+                        self.preparing = Some(Box::pin(player::prepare(s.clone())));
+                        o.note = Some(String::from(if it { "Si prepara il video…" } else { "Getting the video ready…" }));
+                    }
+                    Some(_) => {}
+                    None if self.streams.is_empty() => o.note = Some(String::from(if it { "Un attimo: arrivano i dettagli del video." } else { "One moment: the video details are on their way." })),
+                    None => o.note = Some(String::from(if it { "Questo video non ha un flusso H.264 che la scheda sappia leggere." } else { "This video has no H.264 stream the board can play." })),
+                }
             }
             2 => {
                 o.note = Some(String::from(if self.face.lang == Lang::It { "Si cerca la TV…" } else { "Looking for the TV…" }));
@@ -676,6 +724,28 @@ impl Tube {
     /// Porta avanti i lavori; torna entro quando ripassare.
     fn work(&mut self, t: u64) -> u64 {
         let mut next = t + 500_000;
+        if let Some(r) = poll(&mut self.preparing) {
+            let it = self.face.lang == Lang::It;
+            match (r, self.picked.take(), self.fast.take()) {
+                (Ok((track, index)), Some(s), Some((here, there))) => match rusty_play::Video::new(&track, here, there) {
+                    Ok(v) => {
+                        // Le miniature (fino a 2,6 MB) lasciano la memoria ai quadri: tornano dopo, riscaricate.
+                        self.face.thumbs = Vec::new();
+                        self.thumbs.clear();
+                        self.play = Some(player::Play::new(s, track, index, v));
+                    }
+                    Err(back) => {
+                        self.fast = Some(back);
+                        self.note(if it { "Il flusso non è H.264." } else { "The stream is not H.264." });
+                    }
+                },
+                (r, _, fast) => {
+                    self.fast = fast;
+                    log!("youtube: preparazione del video non riuscita: {:?}", r.err());
+                    self.note(if it { "Il video non si è aperto: riprova." } else { "The video did not open: try again." });
+                }
+            }
+        }
         if let Some(c) = rusty_sdk::clock() {
             self.face.now = c / 1_000_000;
         }
@@ -807,6 +877,7 @@ impl Tube {
             if let Err(why) = d.playable {
                 o.note = Some(why);
             }
+            self.streams = d.streams;
             self.dirty = true;
         }
         if let Some(r) = poll(&mut self.big)
@@ -840,7 +911,8 @@ impl rusty_sdk::Picture for View<'_> {
 }
 
 pub fn main(mut app: App) {
-    let mut tube = Tube::new(app.language);
+    let fast = core::mem::take(&mut app.fast);
+    let mut tube = Tube::new(app.language, fast);
     let (mut pointer, mut buffers) = (Pointer::new(), Buffers::<{ rusty_sdk::abi::FRAMES }>::new());
     let (touch, pad) = input();
     pointer.ignore(&touch);
@@ -848,6 +920,28 @@ pub fn main(mut app: App) {
     loop {
         let t = now();
         let (touch, pad) = input();
+        if tube.play.is_some() {
+            // Mentre si guarda: un tocco o un tasto chiude il video.
+            let touched = pointer.update(&touch, false).into_iter().flatten().count() > 0;
+            let mut steps = 0;
+            tube.steer.update(&pad, t, |_| steps += 1);
+            let p = tube.play.as_mut().unwrap();
+            let due = if touched || steps > 0 { None } else { p.work() };
+            let Some(due) = due else {
+                tube.stop();
+                continue;
+            };
+            if p.black > 0 {
+                p.black -= 1;
+                app.screen.draw(&Black, 0..app.screen.bands());
+                app.screen.show();
+            } else if p.video.show(p.clock(), app.screen.size()) {
+                app.screen.show();
+            } else {
+                wait_until(due.min(now() + 20_000));
+            }
+            continue;
+        }
         for g in pointer.update(&touch, false).into_iter().flatten() {
             if !tube.gesture(g, t) {
                 return;

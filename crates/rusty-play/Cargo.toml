@@ -1,0 +1,17 @@
+[package]
+name = "rusty-play"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "Il lettore dei video: MP4 a frammenti, H.264 su due core, quadri a schermo col PPA al loro tempo."
+
+[dependencies]
+rusty-sdk = { path = "../rusty-sdk", features = ["alloc"] }
+rusty-h264 = { path = "../rusty-h264" }
+rusty-mp4 = { path = "../rusty-mp4" }
+
+[features]
+# Sulla scheda: letture non allineate e istruzioni vettoriali del decodificatore.
+board = ["rusty-h264/unaligned", "rusty-h264/pie"]

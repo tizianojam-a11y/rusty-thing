@@ -6,6 +6,18 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: il lettore di YouTube
+
+- **YouTube ha il suo lettore**: "Guarda" sceglie il flusso H.264 fino a 360p, scarica testa e indice, poi i pezzi
+  uno dopo l'altro, e li mostra col decodificatore nostro sui due core e il PPA. Il lettore sta in un crate nuovo,
+  `rusty-play`, pensato anche per l'app Video e i file aperti da Sfoglia. Provato sul tablet con un video di
+  Barbascura: primo quadro dopo 2–5 s, 53 s senza cadere, ma circa 10 quadri al secondo sullo schermo. Manca ancora l'audio (AAC).
+- La memoria era il problema: 7,8 MB per l'app, quasi 1 MB a quadro. Ora i quadri che nessuno usa come riferimento
+  tengono solo la copia per il PPA (`Decoder::slim`), quella dei quadri si riserva tutta all'apertura e si riusa
+  (`Decoder::reserve`), e chi decodifica si ferma a 2 quadri in uscita. Prova sul PC: magri o no, il formato del PPA esce identico.
+- `rusty-web` prende subito lo spazio del corpo quando ne conosce la lunghezza: prima cresceva a raddoppi e spezzava la
+  memoria. Vale per tutte le app che scaricano.
+
 ## 2026-12-20: il precaricamento della cache
 
 - `rusty_bsp::cache::prefetch`: a ogni riga di PSRAM mancata la cache L2 va a prendere da sé le successive. Acceso

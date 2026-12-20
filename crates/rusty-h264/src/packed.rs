@@ -45,6 +45,12 @@ impl Mover {
     pub fn wait(&mut self) {
         (self.wait)();
     }
+
+    /// Finite le copie, ridà la memoria (dall'inizio allineato a 128).
+    pub fn into_room(mut self) -> &'static mut [u8] {
+        self.wait();
+        self.room
+    }
 }
 
 /// Il quadro nel formato del PPA, `width` × `height` punti.

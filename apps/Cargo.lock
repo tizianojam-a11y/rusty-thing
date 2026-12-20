@@ -1431,6 +1431,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-mp4"
+version = "0.0.1"
+
+[[package]]
 name = "rusty-pdf"
 version = "0.0.1"
 dependencies = [
@@ -1452,6 +1456,15 @@ version = "0.0.1"
 dependencies = [
  "libm",
  "rusty-math",
+]
+
+[[package]]
+name = "rusty-play"
+version = "0.0.1"
+dependencies = [
+ "rusty-h264",
+ "rusty-mp4",
+ "rusty-sdk",
 ]
 
 [[package]]
@@ -1841,6 +1854,8 @@ dependencies = [
  "libm",
  "rusty-hal",
  "rusty-image",
+ "rusty-mp4",
+ "rusty-play",
  "rusty-sdk",
  "rusty-tube",
  "rusty-ui",

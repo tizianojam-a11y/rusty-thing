@@ -623,8 +623,8 @@ fn robot(screen: Task) -> ! {
     }
 }
 
-/// Un dito finto usa YouTube: apre l'app, va su "Cerca", scrive "rust" coi tasti della tastiera a schermo, apre il primo
-/// video, torna alla griglia, la scorre ed esce. Non tocca i tasti che salvano sulla microSD. I tempi li scrive l'app nel log.
+/// Un dito finto usa YouTube: apre l'app, va su "Cerca", scrive "barbascura" coi tasti della tastiera a schermo, apre il
+/// primo video, lo guarda per un minuto col lettore, lo chiude, torna alla griglia, la scorre ed esce. Non tocca i tasti che salvano sulla microSD. I tempi li scrive l'app nel log.
 #[cfg(feature = "tube-test")]
 fn robot(screen: Task) -> ! {
     use rusty_ui::keyboard::{Key, Keyboard};
@@ -664,7 +664,7 @@ fn robot(screen: Task) -> ! {
     tap(96, 128);
     rt::sleep(1_000_000);
     let keys = Keyboard::new(600 - Keyboard::HEIGHT);
-    for c in "rust".chars() {
+    for c in "barbascura".chars() {
         if let Some(r) = keys.find(Key::Char(c)) {
             tap(r.x + r.w / 2, r.y + r.h / 2);
         }
@@ -677,6 +677,13 @@ fn robot(screen: Task) -> ! {
     info!("robot: apre il primo video");
     tap(328, 156);
     rt::sleep(8_000_000);
+    // "Guarda": `tube::face::button(1)`.
+    info!("robot: Guarda");
+    tap(870, 224);
+    rt::sleep(60_000_000);
+    info!("robot: chiude il video");
+    tap(512, 300);
+    rt::sleep(4_000_000);
     info!("robot: scorre la griglia");
     tap(96, 128);
     rt::sleep(1_000_000);

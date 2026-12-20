@@ -84,6 +84,54 @@ fn decode_with(data: &[u8], parallel: bool) -> (usize, u64) {
     (frames, h)
 }
 
+/// L'impronta del solo formato del PPA, decodificando in parallelo, con o senza `slim` e con la memoria riservata.
+fn packed_only(data: &[u8], slim: bool) -> (usize, u64, usize) {
+    let mut d = rusty_h264::Decoder::new();
+    d.parallel = true;
+    d.packed = true;
+    d.slim = slim;
+    d.mover = Some(mover());
+    let mut other = mover();
+    let (mut h, mut frames, mut thin) = (0xcbf29ce484222325u64, 0, 0);
+    let starts: Vec<usize> = (0..data.len() - 3).filter(|&k| data[k..k + 3] == [0, 0, 1]).collect();
+    let mut take = |d: &mut rusty_h264::Decoder| {
+        while let Some(f) = d.take() {
+            fnv(&mut h, f.packed.as_ref().expect("formato del PPA").bytes());
+            thin += f.planes[0].data.is_empty() as usize;
+            frames += 1;
+            d.recycle(f);
+        }
+    };
+    for (n, &s) in starts.iter().enumerate() {
+        let end = starts.get(n + 1).map_or(data.len(), |&e| if data[e - 1] == 0 { e - 1 } else { e });
+        d.nal(&data[s + 3..end]).unwrap();
+        if n == 1 {
+            assert!(d.reserve(5, 8) > 0, "dopo SPS e PPS la memoria si riserva");
+        }
+        while let Some(j) = d.job() {
+            d.done(j.run_with(Some(&mut other)));
+        }
+        take(&mut d);
+    }
+    d.flush();
+    while let Some(j) = d.job() {
+        d.done(j.run());
+    }
+    take(&mut d);
+    (frames, h, thin)
+}
+
+#[test]
+fn quadri_magri_uguali() {
+    for data in [&include_bytes!("data/prova-b-piramide.264")[..], &include_bytes!("data/prova-360.264")[..]] {
+        let (frames, h, thin) = packed_only(data, false);
+        assert_eq!(thin, 0);
+        let (slim_frames, slim_h, slim_thin) = packed_only(data, true);
+        assert_eq!((slim_frames, slim_h), (frames, h), "magri, il formato del PPA resta lo stesso");
+        assert!(slim_thin > 0, "i quadri non di riferimento lasciano i piani");
+    }
+}
+
 #[test]
 fn quadri_i_e_p() {
     assert_eq!(decode(include_bytes!("data/prova-p.264")), (20, 0x2be9f5cd6b56a33d));
