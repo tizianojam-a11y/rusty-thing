@@ -213,6 +213,13 @@ pub fn snap(to: &mut [u8], quality: u8) -> Result<usize, Error> {
     Error::check(unsafe { ask(call::SNAP, [to.as_mut_ptr() as u32, to.len() as u32, quality as u32, 0]) }.0).map(|n| n as usize)
 }
 
+/// `bytes` sono i byte che `plan` descrive: il sistema li legge col PPA dopo che la chiamata è tornata.
+pub fn video(plan: &rusty_abi::video::Plan, _bytes: &[u8]) -> Result<(), Error> {
+    // SAFETY: il sistema copia il piano prima di tornare; i byte del quadro restano dell'app, che li lascia stare fino a
+    // `SHOW`.
+    Error::check(unsafe { ask(call::VIDEO, [(plan as *const rusty_abi::video::Plan) as u32, size_of::<rusty_abi::video::Plan>() as u32, 0, 0]) }.0).map(drop)
+}
+
 pub fn keep(what: &[u8]) -> Result<(), Error> {
     // SAFETY: il sistema legge i byte detti, prima di tornare.
     Error::check(unsafe { ask(call::KEEP, [what.as_ptr() as u32, what.len() as u32, 0, 0]) }.0).map(|_| ())

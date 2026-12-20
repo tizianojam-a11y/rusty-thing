@@ -112,6 +112,8 @@ struct Front<'a> {
     /// Può ascoltare il microfono.
     mic: bool,
     eye: Option<(usize, usize, bool)>,
+    /// Il quadro di video che il PPA sta mettendo nel framebuffer: [`Front::show`] aspetta che finisca.
+    video: Option<rusty_bsp::pixels::Showing>,
 }
 
 /// Ciò che il sistema presta all'app finché c'è.
@@ -205,6 +207,7 @@ impl Front<'_> {
 
     fn show(&mut self) -> Result<u32, Error> {
         self.look();
+        self.video_done();
         // L'anteprima va sopra a ciò che l'app ha disegnato, nel rettangolo che lei lascia libero.
         if let (Some((x, y, _)), Some(preview)) = (self.eye, self.stage.preview.as_deref_mut())
             && matches!(crate::camera::state(), rusty_ui::camera::State::Live { .. })
@@ -229,6 +232,15 @@ impl Front<'_> {
         crate::abbina::after_present(self.stage.panel);
         self.frames += 1;
         Ok(self.stage.panel.back_index() as u32)
+    }
+
+    /// Aspetta il quadro di video in corso, se c'è. Il PPA ci mette pochi millesimi: se non finisce lo si ferma.
+    fn video_done(&mut self) {
+        if let Some(showing) = self.video.take()
+            && !matches!(rt::block_on_until(showing.end(), rt::now() + 100_000), Some(Ok(())))
+        {
+            warn!("video: il PPA non ha finito il quadro");
+        }
     }
 
     fn input(&mut self) -> Input {
@@ -624,6 +636,51 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
         }
     }
 
+    /// Comincia a mettere a schermo un quadro di video col PPA: [`call::VIDEO`].
+    fn video(&mut self, at: u32, len: u32) -> Result<u32, Error> {
+        use abi::video::{BT709, FULL, Plan, row};
+        use rusty_bsp::pixels::{self, Colors, Frame, Refusal};
+        if self.front.is_none() {
+            return Err(Error::Busy);
+        }
+        if len as usize != size_of::<Plan>() {
+            return Err(Error::Value);
+        }
+        let (bytes, _) = self.read::<{ size_of::<Plan>() }>(at, len)?;
+        // SAFETY: `Plan` è fatto solo di numeri senza buchi, e i byte ci sono tutti.
+        let plan = unsafe { bytes.as_ptr().cast::<Plan>().read_unaligned() };
+        let Span { start, len: bytes } = plan.data;
+        if start % 128 != 0 || bytes % 128 != 0 || bytes == 0 || !self.memory.holds(start, bytes, false) {
+            return Err(Error::Pointer);
+        }
+        let (width, height) = (plan.width as usize, plan.height as usize);
+        if row(width) * height > bytes as usize {
+            return Err(Error::Value);
+        }
+        let front = self.front.as_mut().ok_or(Error::Busy)?;
+        front.video_done();
+        // SAFETY: memoria dell'app, controllata qui sopra, righe di cache intere: si scrive in memoria ciò che la cache
+        // ricorda, e basta.
+        let data = unsafe { core::slice::from_raw_parts(start as *const u8, bytes as usize) };
+        esp_hal::dma::aligned::DmaAlignedRef::new(data).map_err(|_| Error::Pointer)?.writeback();
+        let frame = Frame { at: data.as_ptr(), width, height, crop: plan.crop.map(usize::from) };
+        let colors = Colors { bt709: plan.colors & BT709 != 0, full: plan.colors & FULL != 0 };
+        let (to, scale) = ((plan.at[0] as usize, plan.at[1] as usize), (plan.scale[0] as usize, plan.scale[1] as usize));
+        let screen = front.stage.panel.back_buffer().as_mut_ptr();
+        // SAFETY: il quadro resta dell'app finché c'è `Front`, che tiene il risultato e lo butta prima (fermando il PPA);
+        // se l'app lo scrive intanto rovina solo la sua immagine. Il framebuffer in cui l'app disegna non va a schermo
+        // finché `show` non ha aspettato il PPA, e la CPU non lo legge: lo scrivono solo i DMA.
+        let start = unsafe { pixels::enlarge(frame, screen, SCREEN_W, SCREEN_H, to, scale, colors) };
+        match rt::block_on_until(start, rt::now() + 100_000) {
+            Some(Ok(showing)) => {
+                front.video = Some(showing);
+                Ok(0)
+            }
+            Some(Err(Refusal::Size)) => Err(Error::Value),
+            Some(Err(Refusal::Off)) | None => Err(Error::Device),
+        }
+    }
+
     fn filed(&mut self, at: u32, len: u32) -> Result<u32, Error> {
         let len = len.min(size_of::<file::Answer>() as u32);
         if self.front.is_none() {
@@ -712,6 +769,7 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
             call::CAMERA => one(self.camera(a, b, c)),
             call::SNAP => one(self.snap(a, b, c)),
             call::SOUND => one(self.sound(a, b, c)),
+            call::VIDEO => one(self.video(a, b)),
             _ => Err(Error::Unknown),
         }
     }
@@ -1062,7 +1120,7 @@ impl Hall {
             memory: &memory,
             space: &space,
             blits: lane.blits(),
-            front: Some(Front { stage, helper, sp: stack_2 + pile_2, card: quota.card, net: quota.net, id: name, held, frames: 0, camera: quota.camera, mic: quota.mic, eye: None }),
+            front: Some(Front { stage, helper, sp: stack_2 + pile_2, card: quota.card, net: quota.net, id: name, held, frames: 0, camera: quota.camera, mic: quota.mic, eye: None, video: None }),
             screen: Task::current(),
             photo: None,
         };

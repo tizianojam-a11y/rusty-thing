@@ -3,12 +3,27 @@
 //!
 //! - `prova-p.264`: `-bf 0` (quadri I e P, filtro acceso);
 //! - `prova-b-temporale.264`: `-bf 3 -x264-params direct=temporal`;
-//! - `prova-b-piramide.264`: `-bf 3 -x264-params weightp=2:b-pyramid=normal:ref=4`, 2 secondi.
+//! - `prova-b-piramide.264`: `-bf 3 -x264-params weightp=2:b-pyramid=normal:ref=4`, 2 secondi;
+//! - `prova-360.264`: 640x360 come i video di YouTube (profilo Main, CABAC, quadri B, pesi), 3 secondi.
+//!
+//! L'impronta è della parte visibile, dopo il ritaglio: è quella del file `.yuv` che scrive ffmpeg. E ogni quadro esce
+//! anche nel formato del PPA ([`rusty_h264::packed`]), che deve avere gli stessi punti.
 
 fn fnv(h: &mut u64, data: &[u8]) {
     for &b in data {
         *h = (*h ^ b as u64).wrapping_mul(0x100000001b3);
     }
+}
+
+/// Il DMA finto del [`rusty_h264::packed::Mover`]: copia subito, e controlla ciò che il DMA vero pretende.
+unsafe fn copy(to: *mut u8, from: *const u8, len: usize) {
+    assert!(to as usize % 128 == 0 && from as usize % 128 == 0 && len % 128 == 0 && len <= 16 * 1024, "copia storta");
+    // SAFETY: lo promette chi chiama.
+    unsafe { to.copy_from_nonoverlapping(from, len) };
+}
+
+fn mover() -> rusty_h264::packed::Mover {
+    rusty_h264::packed::Mover::new(vec![0u8; 15 * 1024 + 100].leak(), copy, || ())
 }
 
 fn decode(data: &[u8]) -> (usize, u64) {
@@ -21,14 +36,28 @@ fn decode(data: &[u8]) -> (usize, u64) {
 fn decode_with(data: &[u8], parallel: bool) -> (usize, u64) {
     let mut d = rusty_h264::Decoder::new();
     d.parallel = parallel;
+    d.packed = true;
+    d.mover = Some(mover());
+    let mut other = mover();
     let mut h = 0xcbf29ce484222325u64;
     let mut frames = 0;
     let mut held = Vec::new();
     let starts: Vec<usize> = (0..data.len() - 3).filter(|&k| data[k..k + 3] == [0, 0, 1]).collect();
     let mut take = |d: &mut rusty_h264::Decoder| {
         while let Some(f) = d.take() {
-            for p in &f.planes {
-                fnv(&mut h, &p.data);
+            let [l, r, t, b] = d.crop.map(|c| c as usize);
+            for (i, p) in f.planes.iter().enumerate() {
+                let k = if i == 0 { 1 } else { 2 };
+                for row in p.data.chunks_exact(p.width).take(p.height - b / k).skip(t / k) {
+                    fnv(&mut h, &row[l / k..p.width - r / k]);
+                }
+            }
+            let packed = f.packed.as_ref().expect("formato del PPA");
+            let w = packed.width;
+            for (y, row) in packed.bytes().chunks_exact(w * 3 / 2).take(packed.height).enumerate() {
+                let c = &f.planes[1 + y % 2];
+                let want: Vec<u8> = (0..w / 2).flat_map(|x| [c.data[y / 2 * c.width + x], f.planes[0].data[y * w + 2 * x], f.planes[0].data[y * w + 2 * x + 1]]).collect();
+                assert!(row == &want[..], "riga {y} del formato del PPA");
             }
             frames += 1;
             d.recycle(f);
@@ -40,7 +69,7 @@ fn decode_with(data: &[u8], parallel: bool) -> (usize, u64) {
         held.extend(core::iter::from_fn(|| d.job()));
         if held.len() >= 2 {
             while let Some(j) = held.pop() {
-                d.done(j.run());
+                d.done(j.run_with(Some(&mut other)));
             }
         }
         take(&mut d);
@@ -68,6 +97,11 @@ fn quadri_b_diretto_temporale() {
 #[test]
 fn quadri_b_piramide_pesi_e_riferimenti() {
     assert_eq!(decode(include_bytes!("data/prova-b-piramide.264")), (50, 0x66e060eb045fd4df));
+}
+
+#[test]
+fn come_youtube_360p() {
+    assert_eq!(decode(include_bytes!("data/prova-360.264")), (90, 0xc9921efe96426b76));
 }
 
 #[test]

@@ -18,6 +18,8 @@ pub struct Frame {
     pub long_term: bool,
     /// I macroblocchi, per il modo diretto delle immagini dopo.
     pub col: Vec<Mb>,
+    /// Lo stesso quadro nel formato del PPA, se il decodificatore lo prepara ([`crate::Decoder::packed`]).
+    pub packed: Option<crate::packed::Packed>,
 }
 
 /// L'immagine in costruzione.
@@ -31,6 +33,8 @@ pub struct Picture {
     pub base: u32,
     /// Per slice (dal numero 1): disable_deblocking_filter_idc, FilterOffsetA, FilterOffsetB.
     pub filter: Vec<(u32, i32, i32)>,
+    /// Dove il filtro dei bordi copia i punti finiti nel formato del PPA.
+    pub packed: Option<crate::packed::Packed>,
 }
 
 const PCM: u8 = 3;

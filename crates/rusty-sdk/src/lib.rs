@@ -40,6 +40,8 @@ pub mod net;
 #[cfg(not(target_os = "none"))]
 pub mod pc;
 pub mod sound;
+#[cfg(feature = "alloc")]
+pub mod video;
 #[cfg(target_os = "none")]
 #[path = "board.rs"]
 mod sys;

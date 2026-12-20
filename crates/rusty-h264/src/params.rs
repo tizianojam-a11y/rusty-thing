@@ -26,6 +26,8 @@ pub struct Sps {
     /// Ritaglio in pixel: sinistra, destra, sopra, sotto.
     pub crop: [u32; 4],
     pub full_range: bool,
+    /// I colori con le formule dell'alta definizione (BT.709, `matrix_coefficients` 1), non quelle della normale.
+    pub bt709: bool,
     /// Quanti quadri possono arrivare prima di uno da mostrare (dalla VUI), se lo dice.
     pub max_num_reorder_frames: Option<u32>,
     pub max_dec_frame_buffering: Option<u32>,
@@ -155,7 +157,8 @@ fn vui(b: &mut Bits, s: &mut Sps) -> Result<(), Error> {
         b.u(3)?;
         s.full_range = b.flag()?;
         if b.flag()? {
-            b.u(24)?;
+            // colour_primaries, transfer_characteristics, matrix_coefficients: 8 bit l'uno.
+            s.bt709 = b.u(24)? & 0xFF == 1;
         }
     }
     if b.flag()? {

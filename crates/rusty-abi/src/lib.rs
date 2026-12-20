@@ -15,7 +15,7 @@
 /// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD. 3: aprire un file con un'altra app. 4: internet,
 /// numeri a caso, l'ora, e ciò che l'app vuole ritrovare. 5: le foto JPEG sciolte dal chip. 10: le sette lingue
 /// ([`Start::language`]). 11: il suono ([`call::SOUND`]). 12: il microfono e il nastro ([`sound::LISTEN`], [`sound::TAPE`]).
-pub const VERSION: u32 = 12;
+pub const VERSION: u32 = 13;
 
 /// I numeri delle chiamate.
 pub mod call {
@@ -98,6 +98,13 @@ pub mod call {
     /// `(operazione, a, b) -> valore`. Il suono dell'app: lo suona il sistema, col suo sintetizzatore, insieme ai suoi, e va
     /// alla cassa e alla trasmissione. Le operazioni sono in [`sound`](super::sound). Tutti e due i fili. Dalla versione 11.
     pub const SOUND: u32 = 26;
+    /// `(dove, byte)`. Mette a schermo un quadro di un video, descritto da un [`Plan`](super::video::Plan): lo converte in
+    /// RGB565 e lo ingrandisce il PPA, il circuito dei punti, mentre l'app va avanti. Il rettangolo va nel framebuffer in
+    /// cui l'app disegna, sopra a ciò che c'è già: prima si disegna, poi si chiama. I byte del quadro non si toccano fino
+    /// al prossimo [`SHOW`], che aspetta il PPA; un secondo quadro prima di `SHOW` aspetta il primo.
+    /// [`Error::Value`](super::Error) per misure dispari o fuori dallo schermo, [`Error::Pointer`](super::Error) se i byte
+    /// non sono righe di cache intere. Solo il primo filo. Dalla versione 13.
+    pub const VIDEO: u32 = 27;
 }
 
 /// Le operazioni di [`call::SOUND`]. L'app consegna una volta la sua banca, effetti e brani nel formato di
@@ -162,6 +169,56 @@ pub mod camera {
     pub const MIRROR: u32 = 2;
     /// La camera dà già l'immagine.
     pub const LIVE: u32 = 1;
+}
+
+/// I quadri dei video, che il sistema mette a schermo col PPA: [`call::VIDEO`].
+///
+/// Il formato è YUV 4:2:0 come lo legge il PPA (`OUYY_EVYY` di ESP-IDF): ogni riga ha, per ogni coppia di punti, un
+/// colore e poi le due luminosità. Sulle righe pari il colore è il blu (U, Cb), sulle dispari il rosso (V, Cr), e
+/// tutti e due valgono per il quadratino di 2 × 2 punti: `U Y Y U Y Y …`, poi `V Y Y V Y Y …`.
+pub mod video {
+    use super::Span;
+
+    /// Un quadro per [`VIDEO`](super::call::VIDEO). Tutte le misure sono pari.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+    #[repr(C)]
+    pub struct Plan {
+        /// I byte, righe di [`row`] byte una dopo l'altra: inizio e lunghezza multipli di 128.
+        pub data: Span,
+        /// Il quadro in memoria.
+        pub width: u16,
+        pub height: u16,
+        /// Il rettangolo da mostrare: `x`, `y`, larghezza, altezza.
+        pub crop: [u16; 4],
+        /// Dove va l'angolo in alto a sinistra, nello schermo.
+        pub at: [u16; 2],
+        /// Quanto ingrandire, in sedicesimi, in larghezza e in altezza: 16 lascia com'è, 24 è una volta e mezza. Da 16 a
+        /// 4095.
+        pub scale: [u16; 2],
+        /// [`BT709`] e [`FULL`].
+        pub colors: u32,
+    }
+
+    /// Le formule dei colori dell'alta definizione (BT.709), al posto di quelle della definizione normale (BT.601).
+    pub const BT709: u32 = 1;
+    /// Luminosità da 0 a 255, al posto di 16..235 della televisione.
+    pub const FULL: u32 = 2;
+
+    /// I byte di una riga di `width` punti.
+    pub const fn row(width: usize) -> usize {
+        width * 3 / 2
+    }
+
+    /// I punti che diventano `size` punti ingranditi di `scale` sedicesimi.
+    pub const fn scaled(size: u32, scale: u32) -> u32 {
+        size * scale / 16
+    }
+
+    /// La scala più grande, in sedicesimi, con cui `width` × `height` sta in `room`, senza deformare.
+    pub const fn fit(width: u32, height: u32, room: (u32, u32)) -> u32 {
+        let (x, y) = (room.0 * 16 / width, room.1 * 16 / height);
+        if x < y { x } else { y }
+    }
 }
 
 /// Le foto JPEG, che il chip scioglie da solo. Intestazioni e tabelle le legge l'app: il sistema controlla solo le misure.
@@ -553,6 +610,9 @@ mod tests {
         assert_eq!((size_of::<file::Request>(), align_of::<file::Request>()), (40, 8));
         assert_eq!((size_of::<file::Answer>(), align_of::<file::Answer>()), (24, 8));
         assert_eq!((size_of::<jpeg::Plan>(), align_of::<jpeg::Plan>()), (1572, 4));
+        assert_eq!((size_of::<video::Plan>(), align_of::<video::Plan>(), core::mem::offset_of!(video::Plan, colors)), (32, 4, 28));
+        assert_eq!(video::fit(640, 360, (1024, 600)), 25);
+        assert_eq!((video::scaled(640, 25), video::scaled(360, 25)), (1000, 562));
         let e = file::Entry { size: 0x1234_5678_9ABC, changed: 77, flags: 3, name: 400 };
         assert_eq!(file::Entry::from_bytes(&e.to_bytes()), e);
     }

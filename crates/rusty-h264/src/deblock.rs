@@ -117,13 +117,24 @@ fn calm(m: &Mb) -> bool {
         && m.mv.iter().all(|l| l.iter().all(|&v| v == l[0]))
 }
 
-pub fn filter(pic: &mut Picture, chroma_offset: [i32; 2]) {
+pub fn filter(pic: &mut Picture, chroma_offset: [i32; 2], mut mover: Option<&mut crate::packed::Mover>) {
     crate::skip!(1);
-    let Picture { planes, mbs, w, h, filter, base, .. } = pic;
+    let Picture { planes, mbs, w, h, filter, base, packed, .. } = pic;
     let (w, h, base) = (*w, *h, *base);
-    let [luma, cb, cr] = planes;
-    let mut chroma = [cb, cr];
+    // Le coppie di righe già copiate nel formato del PPA. Finita una fila di macroblocchi, la prossima cambia al più 3 righe
+    // della luma sopra al bordo (e una della croma): le altre sono finite, e ancora in cache.
+    let mut copied = 0;
     for addr in 0..w * h {
+        if addr % w == 0
+            && addr > 0
+            && let Some(k) = packed
+        {
+            let to = 8 * (addr / w) - 2;
+            k.rows(planes, copied, to, mover.as_deref_mut());
+            copied = to;
+        }
+        let [luma, cb, cr] = &mut *planes;
+        let mut chroma = [cb, cr];
         let q = &mbs[addr];
         if q.slice <= base {
             continue;
@@ -200,6 +211,12 @@ pub fn filter(pic: &mut Picture, chroma_offset: [i32; 2]) {
                     }
                 }
             }
+        }
+    }
+    if let Some(k) = packed {
+        k.rows(planes, copied, 8 * h, mover.as_deref_mut());
+        if let Some(m) = mover {
+            m.wait();
         }
     }
 }

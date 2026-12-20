@@ -1353,6 +1353,7 @@ fn main() -> ! {
     #[cfg(feature = "cinema-test")]
     {
         rt::sleep(20_000_000);
+        video_check(&mut panel);
         let quota = rusty_bundle::Quota { stack: 24, helper: 24, memory: 16 << 10, card: false, camera: false, mic: false, net: false };
         trip.start(rusty_bundle::Launch { id: "cinema", quota, place: "", file: "" });
         let (_, note, baton) = trip.now();
@@ -1679,4 +1680,52 @@ impl Report {
         }
         *self = Self { next: rt::now() + Self::EVERY, ..Self::default() };
     }
+}
+
+/// Il PPA legge davvero i quadri dei video come dice `rusty_abi::video`: quattro strisce di colori noti, rosso, verde, blu
+/// e bianco, messe nel framebuffer e rilette dalla CPU. Nel registro i colori attesi (BT.601, gamma ridotta) e quelli
+/// avuti, e quanto ci mette il PPA per un quadro a 360p ingrandito a 1000 × 562.
+#[cfg(feature = "cinema-test")]
+fn video_check(panel: &mut rusty_bsp::panel::Panel) {
+    use rusty_bsp::pixels::{self, Colors, Frame};
+    use rusty_hal::{Display, SCREEN_H, SCREEN_W};
+    const W: usize = 64;
+    const H: usize = 32;
+    #[repr(C, align(128))]
+    struct Source([u8; W * 3 / 2 * H]);
+    static mut SOURCE: Source = Source([0; W * 3 / 2 * H]);
+    // Y, U, V di rosso, verde, blu e bianco puri (BT.601, 16..235).
+    const COLORS: [(u8, u8, u8); 4] = [(81, 90, 240), (145, 54, 34), (41, 240, 110), (235, 128, 128)];
+    // SAFETY: solo questa funzione la tocca, e una volta sola.
+    let src = unsafe { &mut (*(&raw mut SOURCE)).0 };
+    for (r, line) in src.chunks_exact_mut(W * 3 / 2).enumerate() {
+        for (k, px) in line.chunks_exact_mut(3).enumerate() {
+            let (y, u, v) = COLORS[k * 2 / 16];
+            px.copy_from_slice(&[if r % 2 == 0 { u } else { v }, y, y]);
+        }
+    }
+    esp_hal::dma::aligned::DmaAlignedRef::new(&src[..]).expect("righe intere").writeback();
+    let screen = panel.back_buffer();
+    let frame = Frame { at: src.as_ptr(), width: W, height: H, crop: [0, 0, W, H] };
+    // SAFETY: memoria statica e framebuffer dietro, che nessuno tocca finché si aspetta qui.
+    let job = unsafe { pixels::enlarge(frame, screen.as_mut_ptr(), SCREEN_W, SCREEN_H, (0, 0), (16, 16), Colors::default()) };
+    let done = rt::block_on_until(async { job.await.ok()?.end().await.ok() }, rt::now() + 100_000);
+    let rows = &mut screen[..SCREEN_W * H];
+    // SAFETY: righe intere dello schermo, multipli di 128 byte: le ha scritte il PPA.
+    rusty_bsp::cache::discard(unsafe { core::slice::from_raw_parts_mut(rows.as_mut_ptr().cast::<u8>(), rows.len() * 2) });
+    for (k, &(y, u, v)) in COLORS.iter().enumerate() {
+        let (c, d, e) = (298 * (y as i32 - 16), u as i32 - 128, v as i32 - 128);
+        let ch = |x: i32| ((x + 128) >> 8).clamp(0, 255);
+        let want = (ch(c + 409 * e), ch(c - 100 * d - 208 * e), ch(c + 516 * d));
+        let got = rows[(H / 2) * SCREEN_W + k * 16 + 8];
+        info!(
+            "video: colore {k}: atteso {:?}, avuto ({}, {}, {}) [{:#06x}]",
+            want,
+            (got >> 11) << 3,
+            (got >> 5 & 63) << 2,
+            (got & 31) << 3,
+            got
+        );
+    }
+    info!("video: prova PPA {}", if done.is_some() { "finita" } else { "NON finita" });
 }

@@ -316,6 +316,52 @@ pub fn snap(to: &mut [u8], quality: u8) -> Result<usize, rusty_abi::Error> {
     system().board.lock().unwrap().snap(to, quality)
 }
 
+/// Il PPA finto: converte e ingrandisce con la CPU, al punto più vicino, nel framebuffer in cui si disegna. Le misure le
+/// controlla come la scheda.
+pub fn video(plan: &rusty_abi::video::Plan, bytes: &[u8]) -> Result<(), rusty_abi::Error> {
+    use rusty_abi::{
+        Error,
+        video::{BT709, FULL, row, scaled},
+    };
+    let [cx, cy, cw, ch] = plan.crop.map(u32::from);
+    let (w, h) = (plan.width as u32, plan.height as u32);
+    let [ax, ay] = plan.at.map(u32::from);
+    let [sx, sy] = plan.scale.map(u32::from);
+    let even = [cx, cy, cw, ch, w, h, ax, ay].iter().all(|n| n % 2 == 0);
+    let inside = cw > 0 && ch > 0 && cx + cw <= w && cy + ch <= h && row(w as usize) * h as usize <= bytes.len();
+    let (ow, oh) = (scaled(cw, sx), scaled(ch, sy));
+    if !(even && inside && (16..4096).contains(&sx) && (16..4096).contains(&sy) && ax + ow <= WIDTH as u32 && ay + oh <= HEIGHT as u32) {
+        return Err(Error::Value);
+    }
+    if bytes.as_ptr() as usize % 128 != 0 || bytes.len() % 128 != 0 {
+        return Err(Error::Pointer);
+    }
+    let s = system();
+    let back = s.back.load(Ordering::Relaxed);
+    // SAFETY: il framebuffer in cui l'app disegna, e lei adesso è qui.
+    let frame = unsafe { core::slice::from_raw_parts_mut((s.frames + back * WIDTH * HEIGHT * 2) as *mut u16, WIDTH * HEIGHT) };
+    let (kr, kb) = if plan.colors & BT709 != 0 { (0.2126, 0.0722) } else { (0.299, 0.114) };
+    let full = plan.colors & FULL != 0;
+    let stride = row(w as usize);
+    for oy in 0..oh {
+        let sy_ = (cy + oy * 16 / sy) as usize;
+        for ox in 0..ow {
+            let sx_ = (cx + ox * 16 / sx) as usize;
+            let (even_row, pair) = (sy_ & !1, sx_ / 2 * 3);
+            let luma = bytes[sy_ * stride + pair + 1 + sx_ % 2] as f32;
+            let (u, v) = (bytes[even_row * stride + pair] as f32 - 128.0, bytes[(even_row + 1) * stride + pair] as f32 - 128.0);
+            let (luma, scale) = if full { (luma, 1.0) } else { ((luma - 16.0) * 255.0 / 219.0, 255.0 / 224.0) };
+            let (u, v) = (u * scale, v * scale);
+            let r = luma + 2.0 * (1.0 - kr) * v;
+            let b = luma + 2.0 * (1.0 - kb) * u;
+            let g = (luma - kr * r - kb * b) / (1.0 - kr - kb);
+            let c = |x: f32| x.round().clamp(0.0, 255.0) as u16;
+            frame[(ay + oy) as usize * WIDTH + (ax + ox) as usize] = (c(r) >> 3) << 11 | (c(g) >> 2) << 5 | c(b) >> 3;
+        }
+    }
+    Ok(())
+}
+
 pub fn show() -> u32 {
     let s = system();
     let back = s.back.load(Ordering::Relaxed);

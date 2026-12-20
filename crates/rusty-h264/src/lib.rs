@@ -20,6 +20,7 @@ mod deblock;
 mod init;
 pub mod inter;
 mod mb;
+pub mod packed;
 pub mod params;
 mod recon;
 mod slice;
@@ -151,15 +152,20 @@ pub struct Done {
 
 impl Job {
     /// Decodifica le slice e filtra i bordi. Le slice rotte lasciano i loro macroblocchi come sono.
-    pub fn run(mut self) -> Done {
+    pub fn run(self) -> Done {
+        self.run_with(None)
+    }
+
+    /// Come [`Self::run`], col [`packed::Mover`] del filo che lo fa.
+    pub fn run_with(mut self, mover: Option<&mut packed::Mover>) -> Done {
         for p in &self.parts {
             let refs: [Vec<&Frame>; 2] = [p.refs[0].iter().map(|f| &**f).collect(), p.refs[1].iter().map(|f| &**f).collect()];
             if let Ok(mut s) = Slice::new(&p.header, &p.pps, &p.sps, [&refs[0], &refs[1]], &mut self.pic, &p.data, p.at) {
                 let _ = s.run();
             }
         }
-        deblock::filter(&mut self.pic, self.chroma_qp_offset);
-        Done { id: self.id, frame: Frame { planes: self.pic.planes, poc: self.poc, id: self.id, long_term: false, col: self.pic.mbs } }
+        deblock::filter(&mut self.pic, self.chroma_qp_offset, mover);
+        Done { id: self.id, frame: Frame { planes: self.pic.planes, poc: self.poc, id: self.id, long_term: false, col: self.pic.mbs, packed: self.pic.packed } }
     }
 }
 
@@ -213,11 +219,15 @@ pub struct Decoder {
     jobs: VecDeque<Job>,
     /// Memoria di quadri finiti, da riusare: piani e macroblocchi. Riusarla evita di allocare e azzerare mezzo MB a
     /// quadro, e di svuotare la cache.
-    pool: Vec<([Plane; 3], Vec<Mb>)>,
+    pool: Vec<([Plane; 3], Vec<Mb>, Option<packed::Packed>)>,
     /// Le slice decodificate finora: i numeri delle prossime partono da qui.
     slices: u32,
     /// Le immagini non di riferimento diventano [`Job`] da decodificare altrove, invece di decodificarle subito.
     pub parallel: bool,
+    /// Ogni quadro anche nel formato del PPA ([`Frame::packed`]): lo scrive il filtro dei bordi, a righe ancora in cache.
+    pub packed: bool,
+    /// Chi porta il formato del PPA in PSRAM per i quadri decodificati qui; senza, lo scrive la CPU.
+    pub mover: Option<packed::Mover>,
     next_id: u32,
     prev_msb: i32,
     prev_lsb: i32,
@@ -227,6 +237,7 @@ pub struct Decoder {
     /// Il ritaglio e la gamma dell'ultimo SPS usato.
     pub crop: [u32; 4],
     pub full_range: bool,
+    pub bt709: bool,
 }
 
 impl Default for Decoder {
@@ -255,6 +266,9 @@ impl Decoder {
             max_long: None,
             crop: [0; 4],
             full_range: false,
+            bt709: false,
+            packed: false,
+            mover: None,
         }
     }
 
@@ -304,7 +318,7 @@ impl Decoder {
         if let Ok(f) = Arc::try_unwrap(f)
             && self.pool.len() < 4
         {
-            self.pool.push((f.planes, f.col));
+            self.pool.push((f.planes, f.col, f.packed));
         }
     }
 
@@ -446,13 +460,15 @@ impl Decoder {
             self.prune();
         }
         let (w, hh) = (sps.width_mbs as usize, sps.height_mbs as usize);
-        let (planes, mbs) = match self.pool.pop() {
-            Some((p, m)) if p[0].width == w * 16 && p[0].height == hh * 16 && m.len() == w * hh => (p, m),
-            _ => ([Plane::new(w * 16, hh * 16), Plane::new(w * 8, hh * 8), Plane::new(w * 8, hh * 8)], alloc::vec![Mb::default(); w * hh]),
+        let (planes, mbs, packed) = match self.pool.pop() {
+            Some((p, m, k)) if p[0].width == w * 16 && p[0].height == hh * 16 && m.len() == w * hh => (p, m, k),
+            _ => ([Plane::new(w * 16, hh * 16), Plane::new(w * 8, hh * 8), Plane::new(w * 8, hh * 8)], alloc::vec![Mb::default(); w * hh], None),
         };
-        let pic = Picture { planes, mbs, w, h: hh, poc, base: self.slices, filter: Vec::new() };
+        let packed = self.packed.then(|| packed.filter(|k| (k.width, k.height) == (w * 16, hh * 16)).unwrap_or_else(|| packed::Packed::new(w * 16, hh * 16)));
+        let pic = Picture { planes, mbs, w, h: hh, poc, base: self.slices, filter: Vec::new(), packed };
         self.crop = sps.crop;
         self.full_range = sps.full_range;
+        self.bt709 = sps.bt709;
         let parts = (self.parallel && h.nal_ref_idc == 0).then(Vec::new);
         self.cur = Some(Current { pic, header: h.clone(), sps: sps.clone(), pps: pps.clone(), frame_num: h.frame_num, poc_msb: msb, frame_num_offset, parts });
         Ok(())
@@ -476,7 +492,7 @@ impl Decoder {
             self.bump(Self::reorder(&cur.sps));
             return;
         }
-        deblock::filter(&mut cur.pic, cur.pps.chroma_qp_offset);
+        deblock::filter(&mut cur.pic, cur.pps.chroma_qp_offset, self.mover.as_mut());
         let h = &cur.header;
         let mut poc = cur.pic.poc;
         let max_frame_num = 1i32 << cur.sps.log2_max_frame_num;
@@ -548,7 +564,7 @@ impl Decoder {
             }
             poc = 0;
         }
-        let frame = Slot::Ready(Arc::new(Frame { planes: cur.pic.planes, poc, id, long_term: long.is_some(), col: cur.pic.mbs }));
+        let frame = Slot::Ready(Arc::new(Frame { planes: cur.pic.planes, poc, id, long_term: long.is_some(), col: cur.pic.mbs, packed: cur.pic.packed }));
         if h.nal_ref_idc != 0 {
             self.prev_msb = if mmco5 { 0 } else { cur.poc_msb };
             self.prev_lsb = if mmco5 { 0 } else { h.poc_lsb as i32 };

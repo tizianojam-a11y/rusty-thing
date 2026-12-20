@@ -8,24 +8,25 @@
 extern crate alloc;
 
 use alloc::{collections::VecDeque, sync::Arc, vec::Vec};
-use rusty_h264::{Decoder, Done, Frame, Job};
+use rusty_h264::{Decoder, Done, Frame, Job, packed::Mover};
 use rusty_sdk::{
     App, Picture,
     aside::{self, Shared},
     log, now,
+    video,
 };
 
 rusty_sdk::app!(main);
 
 const CLIP: &[u8] = include_bytes!("../../../../../crates/rusty-h264/tests/data/prova-360.264");
 
-/// Un quadro YUV 4:2:0 al centro di uno schermo nero, convertito in RGB565 riga per riga (BT.601, gamma ridotta).
-struct Show {
-    frame: Arc<Frame>,
-    x0: usize,
-    y0: usize,
-    w: usize,
-    h: usize,
+/// Lo sfondo nero intorno al video: si disegna nei primi tre quadri, uno per framebuffer, che poi lo ricordano.
+struct Black;
+
+impl Picture for Black {
+    fn paint(&self, rows: &mut [u16], _width: usize, _y: usize) {
+        rows.fill(0);
+    }
 }
 
 /// Ciò che i due core si passano: le immagini da decodificare e quelle decodificate.
@@ -38,35 +39,6 @@ static TALK: Shared<Talk> = Shared::new(Talk { todo: VecDeque::new(), done: VecD
 
 /// Quante immagini al più si danno al secondo core prima di farne qui: ognuna tiene circa 600 KB.
 const QUEUE: usize = 4;
-
-impl Picture for Show {
-    fn paint(&self, rows: &mut [u16], width: usize, y: usize) {
-        let [py, pu, pv] = &self.frame.planes;
-        for (k, row) in rows.chunks_exact_mut(width).enumerate() {
-            let yy = y + k;
-            if yy < self.y0 || yy >= self.y0 + self.h {
-                row.fill(0);
-                continue;
-            }
-            let (sy, cy) = (yy - self.y0, (yy - self.y0) / 2);
-            row[..self.x0].fill(0);
-            row[self.x0 + self.w..].fill(0);
-            let (l, u, v) = (&py.data[sy * py.width..], &pu.data[cy * pu.width..], &pv.data[cy * pv.width..]);
-            // Due pixel per coppia di campioni croma: i termini del colore si calcolano una volta.
-            for (x, px) in row[self.x0..self.x0 + self.w].chunks_exact_mut(2).enumerate() {
-                let (d, e) = (u[x] as i32 - 128, v[x] as i32 - 128);
-                let (rv, guv, bu) = (409 * e + 128, 128 - 100 * d - 208 * e, 516 * d + 128);
-                for (k, px) in px.iter_mut().enumerate() {
-                    let c = 298 * (l[2 * x + k] as i32 - 16);
-                    let r = ((c + rv) >> 8).clamp(0, 255) as u16;
-                    let g = ((c + guv) >> 8).clamp(0, 255) as u16;
-                    let b = ((c + bu) >> 8).clamp(0, 255) as u16;
-                    *px = (r >> 3) << 11 | (g >> 2) << 5 | b >> 3;
-                }
-            }
-        }
-    }
-}
 
 /// Quanto costa leggere una parola da 32 bit da un indirizzo non multiplo di 4, rispetto a uno allineato.
 fn unaligned() {
@@ -90,14 +62,20 @@ fn unaligned() {
 
 fn main(mut app: App) {
     unaligned();
+    // La memoria interna dell'app, metà per filo: lì si compone il formato del PPA, che poi il DMA porta in PSRAM.
+    let fast = core::mem::take(&mut app.fast);
+    log!("cinema: memoria interna {} byte", fast.len());
+    let (here, there) = fast.split_at_mut(fast.len() / 2);
+    let mut mover = Some(Mover::new(here, video::copy, video::sync));
+    let mut other = Mover::new(there, video::copy, video::sync);
     let starts: Vec<usize> = (0..CLIP.len() - 3).filter(|&k| CLIP[k..k + 3] == [0, 0, 1]).map(|k| k + 3).collect();
     let (sw, sh) = app.screen.size();
     let bands = app.screen.bands();
-    aside::start(|side| {
+    aside::start(move |side| {
         loop {
             match TALK.with(|t| t.todo.pop_front()) {
                 Some(job) => {
-                    let done = side.work(|| job.run());
+                    let done = side.work(|| job.run_with(Some(&mut other)));
                     TALK.with(|t| t.done.push_back(done));
                     side.ring();
                 }
@@ -105,13 +83,20 @@ fn main(mut app: App) {
             }
         }
     });
-    for (round, (skip, two)) in [(0, false)].into_iter().enumerate() {
+    for (round, (skip, two)) in [(0, false), (0, true)].into_iter().enumerate() {
         rusty_h264::profile::SKIP.store(skip, core::sync::atomic::Ordering::Relaxed);
         let mut d = Decoder::new();
         d.parallel = two;
+        // I quadri escono anche nel formato del PPA: li copia il filtro dei bordi, a righe ancora in cache.
+        d.packed = true;
+        d.mover = mover.take();
         // Le immagini date al secondo core e non ancora tornate; quelle fatte qui e là; il tempo passato ad aspettarlo.
         let (mut out, mut here, mut there, mut wait) = (0usize, 0u32, 0u32, 0u64);
         let (mut frames, mut decode, mut worst, mut draw) = (0u32, 0u64, 0u64, 0u64);
+        // Il quadro nel formato del PPA, e se ce n'è uno dato al PPA e non ancora mandato a schermo. Tempi: riordino,
+        // chiamata, attesa del PPA e del pannello.
+        let mut shown: Option<Arc<Frame>> = None;
+        let (mut pack, mut call, mut show) = (0u64, 0u64, 0u64);
         let t0 = now();
         for (n, &s) in starts.iter().enumerate() {
             let end = starts.get(n + 1).map_or(CLIP.len(), |&e| e - 3 - (CLIP[e - 4] == 0) as usize);
@@ -143,7 +128,8 @@ fn main(mut app: App) {
                     break;
                 }
                 if let Some(job) = TALK.with(|talk| if last { None } else { talk.todo.pop_back() }) {
-                    d.done(job.run());
+                    let done = job.run_with(d.mover.as_mut());
+                    d.done(done);
                     out -= 1;
                     here += 1;
                 } else {
@@ -155,16 +141,47 @@ fn main(mut app: App) {
             decode += now() - t;
             while let Some(frame) = d.take() {
                 frames += 1;
-                let (w, h) = (frame.planes[0].width - d.crop[0] as usize - d.crop[1] as usize, frame.planes[0].height - d.crop[2] as usize - d.crop[3] as usize);
+                let crop = d.crop.map(|c| c as usize);
                 let t = now();
-                let show = Show { frame, x0: (sw - w) / 2, y0: (sh - h) / 2, w, h };
-                app.screen.draw(&show, 0..bands);
-                app.screen.show();
+                // Il quadro di prima va a schermo adesso: il PPA ha lavorato mentre si decodificava questo. Poi la sua
+                // memoria torna al decodificatore.
+                if let Some(old) = shown.take() {
+                    app.screen.show();
+                    d.recycle(old);
+                }
+                let t1 = now();
+                show += t1 - t;
+                if frames <= 3 {
+                    app.screen.draw(&Black, 0..bands);
+                }
+                let t2 = now();
+                pack += t2 - t1;
+                let Some(packed) = &frame.packed else { continue };
+                let (w, h) = (packed.width - crop[0] - crop[1], packed.height - crop[2] - crop[3]);
+                let scale = video::fit(w as u32, h as u32, (sw as u32, sh as u32));
+                let (ow, oh) = (video::scaled(w as u32, scale), video::scaled(h as u32, scale));
+                let at = [((sw as u32 - ow) / 2 & !1) as u16, ((sh as u32 - oh) / 2 & !1) as u16];
+                let colors = if d.bt709 { video::BT709 } else { 0 } | if d.full_range { video::FULL } else { 0 };
+                let rect = [crop[0] as u16, crop[2] as u16, w as u16, h as u16];
+                if let Err(e) = video::show(packed.bytes(), (packed.width, packed.height), rect, at, [scale as u16; 2], colors) {
+                    log!("cinema: video {e:?}");
+                }
+                shown = Some(frame);
+                call += now() - t2;
                 draw += now() - t;
-                d.recycle(show.frame);
             }
         }
+        if let Some(old) = shown.take() {
+            let t = now();
+            app.screen.show();
+            show += now() - t;
+            draw += now() - t;
+            d.recycle(old);
+        }
         let all = now() - t0;
+        mover = d.mover.take();
+        let per = |x: u64| x / frames.max(1) as u64;
+        log!("cinema: col PPA, a quadro: sfondo {} us, chiamata {} us, attesa dello schermo {} us", per(pack), per(call), per(show));
         log!(
             "cinema: giro {round}, senza {skip}, due core {two} ({here} qui, {there} là, attesa {wait} us): {frames} quadri, decodifica {} us a quadro (il NAL più lento {} us), disegno {} us, in tutto {} ms ({} quadri al secondo)",
             decode / frames.max(1) as u64,

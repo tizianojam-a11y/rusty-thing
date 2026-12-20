@@ -6,6 +6,26 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: i video li disegna il PPA
+
+- **Servizio di sistema per i video** (strada A): la chiamata `VIDEO` (ABI 13, `rusty_abi::video`) prende un quadro YUV
+  4:2:0 nel formato del PPA (`OUYY_EVYY`: colore e due luminosità per coppia di punti, il blu sulle righe pari e il rosso
+  sulle dispari), un ritaglio, la posizione e l'ingrandimento in sedicesimi. Il PPA converte in RGB565 e ingrandisce nel
+  framebuffer dell'app mentre lei va avanti; `SHOW` aspetta che abbia finito. Valori dei registri da ESP-IDF (`ppa_ll.h`,
+  `ppa_srm.c`, `dma2d_types.h`): modo 8, pezzi da 36 × 36, 1,5 byte per punto, il rimedio DIG-734 generalizzato alla scala.
+  PPA e camera la usano a turno (`pixels::hold`). Sul PC il PPA finto converte con la CPU.
+- **Il decodificatore scrive il formato del PPA** (`Decoder::packed`, `rusty_h264::packed`) dentro il filtro dei bordi, una
+  fila di macroblocchi alla volta: finita la fila *n* le righe fino a 16·(n+1)−4 non cambiano più. Anche i quadri del
+  secondo core. Legge anche `matrix_coefficients` per scegliere BT.709.
+- **Prove**: all'avvio di `cinema-test` il sistema fa convertire quattro strisce di colori noti e le rilegge: esatte. Sul PC
+  la clip a 360p esce con la stessa impronta del file di ffmpeg (nuova prova `come_youtube_360p`), e ogni riga del formato
+  del PPA è giusta, anche a due core.
+- **Copia composta in memoria interna** (`packed::Mover`): il decodificatore riempie a turno due metà della RAM interna
+  dell'app e il DMA di ogni filo (`call::COPY`) le porta in PSRAM, senza che la cache rilegga le righe. Sul PC un DMA finto
+  controlla allineamenti e lunghezze.
+- **Misure**: disegno da 14,7 a 0,9 ms a quadro; scrivere la copia costava 4,4 ms, ora 3,5, e sono quasi tutti conti; a due
+  core 90 quadri in 5,18 s, **17 al secondo** (erano 13). Prossimo: i filtri del moto con le istruzioni vettoriali.
+
 ## 2026-12-20: la trasmissione si abbina una volta sola; il decodificatore H.264 più veloce
 
 - **Abbinamento** (`rusty-cast::pair`): X25519 con un impegno, come ZRTP e il confronto numerico del Bluetooth. Il
