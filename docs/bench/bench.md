@@ -1,6 +1,7 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-20 | dopo 1b90516 | PC -> tablet in TCP con la radio a 20 dBm (alimentatore in più) | 5,1 e 1,6 / 4,0 e 3,4 Mbit/s, pause 300–800 ms: come a 11 dBm | 2 avvii, `speed-test,tube-test` |
 | 2026-12-20 | dopo b214d87 | Wi-Fi, 10 avvii: tablet -> PC / PC -> tablet in TCP / PC -> tablet in UDP a 20 Mbit/s | 13–21 / **1,7–6 Mbit/s, pause 300–410 ms** / 17,7–18,5 Mbit/s, 7–10% persi | `speed-test,tube-test`, `tools/netspeed.py ... 3`, segnale -38 dBm, canale 11, radio a 11 dBm (USB del PC) |
 | 2026-12-20 | dopo b214d87 | pacchetti TCP dal PC come arrivano dal chip radio | 0 buchi, 0 ripetuti; conferme entro 4 ms; finestra mai sotto 11,7 KB; il PC manda 800–900 pacchetti in un secondo e poi 120–170 | contatori provvisori in `fw/net/src/ip.rs`, tolti |
 | 2026-12-20 | dopo b214d87 | PC -> tablet in TCP con finestra AMPDU 8 / risparmio energetico spento | 3,2–4,8 / 1,7–6 Mbit/s: nessun cambiamento | 2 avvii ciascuno |

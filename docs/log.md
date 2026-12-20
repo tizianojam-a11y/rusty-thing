@@ -18,9 +18,10 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 - Scartati, misurando: finestra AMPDU 8 invece di 16 (uguale), risparmio energetico del Wi-Fi spento (uguale: le pause non sono
   multipli dei 102,4 ms dei beacon), il secondo filo dell'app che toglie tempo alla rete (gira già sotto, priorità 9 contro 10).
   Windows nel frattempo rispedisce poco (20 segmenti in tutta la prova, comprese altre connessioni).
+- **Radio a piena potenza** (20 dBm, con un alimentatore in più sulla seconda porta): dal PC al tablet 5,1 e 1,6 / 4,0 e 3,4 Mbit/s
+  in due avvii, pause di 300–800 ms. Come a 11 dBm: la potenza non c'entra.
 - Da provare: chi tiene i pacchetti fermi fra PC e tablet (router o ripetitori sullo stesso canale: si vede il tablet a -38 dBm ma
-  non a quale dei tre è agganciato), una cattura dal lato del PC, e la radio a piena potenza con un alimentatore invece della USB
-  del PC (ora 11 dBm).
+  non a quale dei tre è agganciato) e una cattura dal lato del PC.
 
 ## 2026-12-20: YouTube oltre il primo minuto, filtro di sblocco a file
 
