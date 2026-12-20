@@ -54,6 +54,26 @@ struct Player {
     scrubbing: bool,
     /// Quadri saltati perché il chip non stava al passo, per il registro.
     skipped: u32,
+    /// Il suono: i pezzi (dalla parola `movi`, byte), il campione con cui comincia ognuno, il prossimo da mettere sul
+    /// nastro, e la lettura in corso con il suo giro (un salto nel tempo ne comincia un altro, e butta le letture vecchie).
+    sounds: Vec<(u32, u32)>,
+    starts: Vec<u64>,
+    heard: u64,
+    turn: u32,
+    hearing: ui::Only<Option<Task<(u32, Option<Vec<u8>>)>>>,
+}
+
+/// Campioni del suono al secondo.
+const RATE: u64 = avi::RATE as u64;
+/// Byte letti per volta, e quanto deve restare sul nastro prima di leggerne altri: mezzo secondo.
+const SIP: usize = 24_000;
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        if !self.sounds.is_empty() {
+            sound::tape_stop();
+        }
+    }
 }
 
 impl Player {
@@ -68,6 +88,54 @@ impl Player {
     fn seek(&mut self, at: u64) {
         let at = at.min(self.duration());
         self.clock = if self.playing { now() - at } else { at };
+    }
+
+    /// Il campione del suono che va con l'istante `at` del video.
+    fn sample_at(at: u64) -> u64 {
+        at * RATE / 1_000_000
+    }
+
+    /// Tiene il nastro pieno quanto il tempo del video: se si è fermato, saltato o ripartito, ricomincia da lì.
+    fn listen(&mut self) {
+        if self.sounds.is_empty() {
+            return;
+        }
+        let left = sound::tape_left() as u64;
+        if !self.playing {
+            if left > 0 || self.hearing.0.is_some() {
+                sound::tape_stop();
+                self.hearing.0 = None;
+                self.turn += 1;
+            }
+            return;
+        }
+        if let Some((turn, data)) = files::poll(&mut self.hearing.0)
+            && turn == self.turn
+            && let Some(data) = data
+        {
+            let samples: Vec<i16> = data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+            self.heard += sound::tape(&samples) as u64;
+        }
+        // Dove si è col suono, e dove si dovrebbe essere: oltre 0,15 s di scarto si riparte dal tempo del video.
+        let want = Self::sample_at(self.time());
+        let at = self.heard.saturating_sub(left);
+        if at.abs_diff(want) > RATE * 15 / 100 && self.hearing.0.is_none() {
+            sound::tape_stop();
+            self.turn += 1;
+            self.heard = want;
+        }
+        if self.hearing.0.is_some() || left > SIP as u64 / 2 {
+            return;
+        }
+        let k = self.starts.partition_point(|&s| s <= self.heard).saturating_sub(1);
+        let Some(&(off, len)) = self.sounds.get(k) else { return };
+        let inside = ((self.heard - self.starts[k]) * 2) as u32;
+        if inside >= len {
+            return;
+        }
+        let take = ((len - inside) as usize).min(SIP);
+        let (file, at, turn) = (self.file.0.clone(), self.movie.movi + off as u64 + 8 + inside as u64, self.turn);
+        self.hearing.0 = Some(Box::pin(async move { (turn, store::read(&file, at, take).await.ok()) }));
     }
 
     fn frame_at(&self, at: u64) -> usize {
@@ -95,7 +163,7 @@ impl Player {
     }
 }
 
-async fn open_video(path: String) -> Option<(Rc<File>, Movie, Vec<(u32, u32)>)> {
+async fn open_video(path: String) -> Option<(Rc<File>, Movie, Vec<(u32, u32)>, Vec<(u32, u32)>)> {
     let file = files::open(&path).await.ok()?;
     let head = store::read(&file, 0, 64 * 1024).await.ok()?;
     let movie = avi::movie(&head, file.size)?;
@@ -105,8 +173,8 @@ async fn open_video(path: String) -> Option<(Rc<File>, Movie, Vec<(u32, u32)>)> 
         return None;
     }
     let len = u32::from_le_bytes(tail.get(4..8)?.try_into().ok()?) as usize;
-    let frames = avi::frames(tail.get(8..8 + len.min(tail.len() - 8))?);
-    Some((Rc::new(file), movie, frames))
+    let index = tail.get(8..8 + len.min(tail.len() - 8))?;
+    Some((Rc::new(file), movie, avi::frames(index), avi::sounds(index)))
 }
 
 /// "2026-12-17 22.04.01" diventa "17/12/2026  22:04"; gli altri nomi restano come sono.
@@ -145,7 +213,7 @@ pub struct Viewer {
     touched: u64,
     confirm: bool,
     removing: ui::Only<Option<Task<Result<(), Error>>>>,
-    opening: ui::Only<Option<Task<Option<(Rc<File>, Movie, Vec<(u32, u32)>)>>>>,
+    opening: ui::Only<Option<Task<Option<(Rc<File>, Movie, Vec<(u32, u32)>, Vec<(u32, u32)>)>>>>,
     player: Option<Player>,
     held: bool,
     // Disegni.
@@ -280,9 +348,26 @@ impl Viewer {
         }
         if let Some(opened) = files::poll(&mut self.opening.0) {
             match opened {
-                Some((file, movie, frames)) if !frames.is_empty() => {
-                    rusty_sdk::log!("video: {} quadri da {} us, {} x {}", frames.len(), movie.frame_us, movie.width, movie.height);
-                    let mut p = Player { file: ui::Only(file), movie, frames, playing: true, clock: now(), shown: None, reading: ui::Only(None), picture: None, scrubbing: false, skipped: 0 };
+                Some((file, movie, frames, sounds)) if !frames.is_empty() => {
+                    let starts = sounds.iter().scan(0u64, |at, s| Some(core::mem::replace(at, *at + s.1 as u64 / 2))).collect();
+                    rusty_sdk::log!("video: {} quadri da {} us, {} x {}, {} pezzi di suono", frames.len(), movie.frame_us, movie.width, movie.height, sounds.len());
+                    let mut p = Player {
+                        file: ui::Only(file),
+                        movie,
+                        frames,
+                        playing: true,
+                        clock: now(),
+                        shown: None,
+                        reading: ui::Only(None),
+                        picture: None,
+                        scrubbing: false,
+                        skipped: 0,
+                        sounds,
+                        starts,
+                        heard: 0,
+                        turn: 0,
+                        hearing: ui::Only(None),
+                    };
                     p.feed();
                     self.player = Some(p);
                     self.touched = now();
@@ -308,6 +393,7 @@ impl Viewer {
                 changed = true;
             }
             p.feed();
+            p.listen();
             // Il tempo scritto cambia una volta al secondo.
             let (at, total) = (p.time() / 1_000_000, p.duration());
             if self.times.0 != at {

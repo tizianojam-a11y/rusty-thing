@@ -23,7 +23,10 @@ fn frame(i: u32) -> Vec<u8> {
     out
 }
 
-/// Un AVI come lo scrive l'app.
+/// Il campione del suono finto.
+const TONE: i16 = 1234;
+
+/// Un AVI come lo scrive l'app, col suono del microfono.
 fn movie(frames: u32) -> Vec<u8> {
     let mut ix = foto::avi::Index::default();
     let mut movi = Vec::new();
@@ -34,8 +37,13 @@ fn movie(frames: u32) -> Vec<u8> {
         movi.extend(c);
         movi.extend(&j);
         movi.extend(std::iter::repeat_n(0, pad));
+        // Il suono di un quadro, come lo scrive la camera: 1600 campioni, qui tutti uguali per riconoscerli.
+        let pcm: Vec<u8> = std::iter::repeat_n(TONE.to_le_bytes(), 1600).flatten().collect();
+        ix.add_sound(pcm.len() as u32);
+        movi.extend(foto::avi::sound_chunk(pcm.len() as u32));
+        movi.extend(pcm);
     }
-    let mut file = foto::avi::head(644, 364, ix.frames(), ix.movi, ix.biggest).to_vec();
+    let mut file = foto::avi::head(644, 364, &ix).to_vec();
     file.extend(movi);
     file.extend(ix.tail());
     file
@@ -72,6 +80,11 @@ fn videos() {
     thread::sleep(Duration::from_millis(1500));
     r.still();
     r.save("video-fine");
+    // Il suono del video è passato al nastro.
+    let tape = rusty_sdk::pc::TAPE.lock().unwrap();
+    assert!(tape.len() >= 24_000, "sul nastro {} campioni", tape.len());
+    assert!(tape.iter().all(|&s| s == TONE));
+    drop(tape);
     r.tap(52, 52);
     r.tap(52, 52);
     assert_eq!(app.join().unwrap(), 0);

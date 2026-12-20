@@ -12,6 +12,7 @@ rusty-math = { path = "../../../crates/rusty-math" }
 rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc", "jpeg"] }
 rusty-fx = { path = "../../../crates/rusty-fx" }
 rusty-time = { path = "../../../crates/rusty-time" }
+rusty-audio = { path = "../../../crates/rusty-audio" }
 libm = "0.2"
 
 [[bin]]

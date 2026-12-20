@@ -222,6 +222,77 @@ async fn save_photo(photo: Box<Photo>) -> (Box<Photo>, Result<Shot, Error>) {
 }
 
 /// Come è andata una ripresa, per il registro.
+/// Byte di suono per pezzo: un quarto di secondo. Pochi pezzi grandi, perché la microSD scrive meglio così.
+const SOUND: usize = 24_000;
+/// La memoria del suono: un pezzo e quanto arriva mentre si scrive un quadro.
+const EAR: usize = 32 << 10;
+
+/// Il microfono mentre si gira. Senza il permesso, o se non risponde, il video resta muto.
+struct Ear {
+    on: bool,
+    room: Option<Buffer>,
+    filled: usize,
+    dc: rusty_audio::wav::DcBlock,
+}
+
+impl Ear {
+    fn new() -> Self {
+        let on = sound::listen(true).is_ok();
+        Self { on, room: on.then(|| Buffer::new(8 + EAR)), filled: 0, dc: Default::default() }
+    }
+
+    /// Butta ciò che si è sentito finora: il suono comincia col primo quadro.
+    fn flush(&mut self) {
+        let mut s = [0i16; 1024];
+        while self.on && sound::heard(&mut s) == s.len() {}
+        self.filled = 0;
+    }
+
+    /// Prende ciò che il microfono ha sentito. Dice i byte che aspettano di essere scritti.
+    fn hear(&mut self) -> usize {
+        let Some(room) = self.room.as_mut() else { return 0 };
+        let mut s = [0i16; 1024];
+        loop {
+            let ask = ((EAR - self.filled) / 2).min(s.len());
+            if ask == 0 {
+                break;
+            }
+            let n = sound::heard(&mut s[..ask]);
+            self.dc.run(&mut s[..n]);
+            for (o, v) in room[8 + self.filled..8 + self.filled + 2 * n].chunks_exact_mut(2).zip(&s[..n]) {
+                o.copy_from_slice(&v.to_le_bytes());
+            }
+            self.filled += 2 * n;
+            if n < ask {
+                break;
+            }
+        }
+        self.filled
+    }
+
+    /// Scrive il pezzo che aspetta, se è grande abbastanza o se `all`.
+    async fn write(&mut self, draft: &mut files::Draft, index: &mut avi::Index, all: bool) -> Result<u64, Error> {
+        let len = self.hear();
+        if len == 0 || len < SOUND && !all {
+            return Ok(0);
+        }
+        let mut room = self.room.take().expect("c'è");
+        room[..8].copy_from_slice(&avi::sound_chunk(len as u32));
+        index.add_sound(len as u32);
+        self.room = Some(draft.write(room, 8 + len).await?);
+        self.filled = 0;
+        Ok(8 + len as u64)
+    }
+}
+
+impl Drop for Ear {
+    fn drop(&mut self) {
+        if self.on {
+            sound::listen(false).ok();
+        }
+    }
+}
+
 struct Take {
     shot: Shot,
     millis: u64,
@@ -238,6 +309,7 @@ async fn record() -> Result<Take, Error> {
     let mut head = Buffer::new(avi::HEAD);
     draft.write(Buffer::new(avi::HEAD), avi::HEAD).await?;
     let mut index = avi::Index::default();
+    let mut ear = Ear::new();
     let (mut shots, mut bytes, mut writing) = (0u32, 0u64, 0u64);
     loop {
         let next = poll_fn(|_| {
@@ -252,11 +324,15 @@ async fn record() -> Result<Take, Error> {
         })
         .await;
         let Some(f) = next else { break };
+        if index.frames() == 0 {
+            ear.flush();
+        }
         index.add(f.jpeg, f.at);
         let begun = now();
         let len = f.len;
         let buffer = draft.write(f.buffer, len).await?;
-        (shots, bytes, writing) = (shots + 1, bytes + len as u64, writing + now() - begun);
+        let heard = ear.write(&mut draft, &mut index, false).await?;
+        (shots, bytes, writing) = (shots + 1, bytes + len as u64 + heard, writing + now() - begun);
         REC.with(|r| {
             let r = r.as_mut().expect("si sta girando");
             r.free.push(buffer);
@@ -267,13 +343,15 @@ async fn record() -> Result<Take, Error> {
     if index.frames() == 0 {
         return Err(Error::NotFound);
     }
+    bytes += ear.write(&mut draft, &mut index, true).await?;
+    drop(ear);
     let tail = index.tail();
     let mut room = Buffer::new(Buffer::MOST);
     for piece in tail.chunks(Buffer::MOST) {
         room[..piece.len()].copy_from_slice(piece);
         room = draft.write(room, piece.len()).await?;
     }
-    head[..avi::HEAD].copy_from_slice(&avi::head(camera::WIDTH, camera::HEIGHT, index.frames(), index.movi, index.biggest));
+    head[..avi::HEAD].copy_from_slice(&avi::head(camera::WIDTH, camera::HEIGHT, &index));
     draft.patch(head, avi::HEAD, 0).await?;
     let name = name(&mut draft, store::VIDEOS, &stamp(), "avi").await?;
     let starved = REC.with(|r| r.as_ref().map_or(0, |r| r.dropped));

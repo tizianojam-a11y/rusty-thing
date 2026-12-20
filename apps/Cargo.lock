@@ -538,6 +538,7 @@ name = "foto"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "rusty-audio",
  "rusty-fx",
  "rusty-math",
  "rusty-sdk",

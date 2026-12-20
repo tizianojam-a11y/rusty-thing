@@ -6,6 +6,18 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: i video hanno il suono
+
+- **Girando**, l'app Video (ora con `mic = yes`) accende il microfono e scrive il suono nello stesso AVI come secondo
+  flusso: PCM mono 48 kHz 16 bit, a pezzi `01wb` di un quarto di secondo fra i quadri, senza la corrente continua. Il
+  suono comincia col primo quadro (ciò che si è sentito prima si butta). L'intestazione resta di 512 byte; un video
+  senza suono resta com'era. Senza permesso o microfono il video si gira muto.
+- **Guardando**, il lettore mette il suono sul nastro del sistema mezzo secondo avanti, legato al tempo del video: se si
+  ferma, si salta o si riparte, il suono ricomincia da lì (oltre 0,15 s di scarto).
+- Prove: un AVI col suono si regge byte per byte (due flussi, indice coi pezzi al loro posto); nel simulatore il suono
+  di un video arriva tutto al nastro. Sulla scheda l'app si apre come prima; una ripresa vera non l'ho girata, perché
+  scriverebbe nella cartella Video della scheda.
+
 ## 2026-12-20: le icone sono chip veri; il Registratore ha le sue schermate
 
 - **Chip della home** (disegno approvato da Tiziano): resina in rilievo, piedini di metallo con la punta in luce, l'icona
