@@ -1,6 +1,9 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-20 | dopo b214d87 | Wi-Fi, 10 avvii: tablet -> PC / PC -> tablet in TCP / PC -> tablet in UDP a 20 Mbit/s | 13–21 / **1,7–6 Mbit/s, pause 300–410 ms** / 17,7–18,5 Mbit/s, 7–10% persi | `speed-test,tube-test`, `tools/netspeed.py ... 3`, segnale -38 dBm, canale 11, radio a 11 dBm (USB del PC) |
+| 2026-12-20 | dopo b214d87 | pacchetti TCP dal PC come arrivano dal chip radio | 0 buchi, 0 ripetuti; conferme entro 4 ms; finestra mai sotto 11,7 KB; il PC manda 800–900 pacchetti in un secondo e poi 120–170 | contatori provvisori in `fw/net/src/ip.rs`, tolti |
+| 2026-12-20 | dopo b214d87 | PC -> tablet in TCP con finestra AMPDU 8 / risparmio energetico spento | 3,2–4,8 / 1,7–6 Mbit/s: nessun cambiamento | 2 avvii ciascuno |
 | 2026-12-20 | dopo 39d5177 | filtro di sblocco a file, durante la decodifica | prova `cinema` 360p: un core 57,3 → **57,0 ms** a quadro; due core 39,2 → 38,5 ms; impronta uguale a ffmpeg. Nel lettore a 360p il filtro è ancora il 36% del primo core, ora nei conti (righe 56–96 di `deblock.rs`) | `cinema-test`, `samples` |
 | 2026-12-20 | dopo 39d5177 | rifiuto dei pezzi col cliente ANDROID, dal PC | stesso video della scheda: 403 dal pezzo 9 (~2,7 MB) anche con 4 s di pausa fra i pezzi; partendo da 1,5 MB 200 fino a 2,7 MB e poi 403; partendo da 20 MB 403 subito. Un altro video: 14 pezzi da 300 KB senza rifiuti, 0,1 s l'uno | `examples/guarda.rs`, PC via cavo |
 | 2026-12-20 | dopo 39d5177 | cliente `IOS_PRODUCER`, dal PC | stesso video: 14 pezzi da 300 KB tutti 200 (0,8 s l'uno, ~375 KB/s: questo server frena); 200 anche a 100 MB dall'inizio; flussi H.264 da 144p a 1080p e AAC | come sopra |

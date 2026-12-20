@@ -6,6 +6,22 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: Wi-Fi in ingresso lento, misure a strati
+
+- **Sul tablet i pezzi 9 e 10 arrivano** col cliente `IOS_PRODUCER`: il blocco del primo minuto è superato anche sul dispositivo.
+- Dieci avvii misurati, ognuno con la rete locale (`tools/netspeed.py`) e con YouTube (robot `tube-test`). Il quadro è sempre lo
+  stesso: dal tablet al PC 13–21 Mbit/s; **dal PC al tablet in TCP solo 1,7–6 Mbit/s, con pause di 300–410 ms**; in UDP lo stesso
+  verso porta 18 Mbit/s (7–10% persi a 20). Segnale -37/-38 dBm, canale 11, tre punti d'accesso con lo stesso nome sul canale.
+- Contatori provvisori sui pacchetti come arrivano dal chip radio (porta 5001): **nessun buco nella sequenza TCP e nessun pacchetto
+  ripetuto**; le nostre conferme partono entro 4 ms e la finestra annunciata non scende mai sotto 11,7 KB. Quindi il tablet riceve
+  tutto e risponde subito: è il PC che manda a raffiche (800–900 pacchetti in un secondo) e poi rallenta (120–170).
+- Scartati, misurando: finestra AMPDU 8 invece di 16 (uguale), risparmio energetico del Wi-Fi spento (uguale: le pause non sono
+  multipli dei 102,4 ms dei beacon), il secondo filo dell'app che toglie tempo alla rete (gira già sotto, priorità 9 contro 10).
+  Windows nel frattempo rispedisce poco (20 segmenti in tutta la prova, comprese altre connessioni).
+- Da provare: chi tiene i pacchetti fermi fra PC e tablet (router o ripetitori sullo stesso canale: si vede il tablet a -38 dBm ma
+  non a quale dei tre è agganciato), una cattura dal lato del PC, e la radio a piena potenza con un alimentatore invece della USB
+  del PC (ora 11 dBm).
+
 ## 2026-12-20: YouTube oltre il primo minuto, filtro di sblocco a file
 
 - **Lo stop a ~50 s era un limite del cliente ANDROID**, non del tempo: senza gettone di prova (PO token) il server rifiuta
