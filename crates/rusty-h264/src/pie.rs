@@ -93,6 +93,23 @@ const fn shr32(u: u32, y: u32) -> u32 {
 const fn set_sar(rs1: u32) -> u32 {
     0x90C0_201B | gpr(rs1)
 }
+/// `esp.vst.128.ip q, rs1, 16`, come `rusty_ppu::pie::vst`.
+const fn vst16(q: u32, rs1: u32) -> u32 {
+    0x8310_001F | q << 10 | gpr(rs1) | 1 << 7
+}
+/// `esp.vmul.s16 z, x, y, 0, 2`: il prodotto in 16 bit spostato a destra di SAR. Con SAR = 0 e prodotti sotto 32768
+/// è il prodotto esatto, qualunque cosa vogliano dire i due campi in fondo (l'esempio è l'unica fonte).
+const fn mul16(z: u32, x: u32, y: u32) -> u32 {
+    0x03C6_101F | z << 7 | x << 29 | y << 26
+}
+const fn orq(z: u32, x: u32, y: u32) -> u32 {
+    zxy(0x0100_001F, z, x, y)
+}
+/// `esp.movx.w.sar.bytes rs1`
+const fn set_sar_bytes(rs1: u32) -> u32 {
+    0x98C0_201B | gpr(rs1)
+}
+
 /// `esp.vldbc.16.ip q, rs1, 0`: lo stesso valore da 16 bit in tutte le otto corsie.
 const fn vldbc16(q: u32, rs1: u32) -> u32 {
     0x0390_001F | q << 10 | gpr(rs1)
@@ -185,6 +202,83 @@ pub unsafe fn six(p: *const u8, step: usize, out: &mut Line) {
     }
 }
 
+/// Le righe del croma, una per [`Line`] (i primi 8 byte).
+#[repr(C, align(16))]
+pub struct Lines(pub [[u8; 16]; 8]);
+
+/// Il croma bilineare (8-266) di `h` righe da 8 campioni: la riga `r` da `p + r * step`, coi pesi `fx` e `fy` in
+/// ottavi. Prima l'orizzontale `H = (8 - fx)·A + fx·B` (fino a 2040), poi il verticale `(8 - fy)·H₀ + fy·H₁ + 32`
+/// (fino a 16352) e `>> 6`: lo stesso numero della formula a quattro pesi, in 16 bit senza traboccare.
+///
+/// # Safety
+/// Per `r` da 0 a `h`, i blocchi da 16 byte allineati attorno a `p + r * step .. p + r * step + 16` si leggono; `h` da
+/// 1 a 8. Come [`six`] per la scheda.
+#[cfg(target_arch = "riscv32")]
+#[inline(always)]
+pub unsafe fn bilinear(p: *const u8, step: usize, fx: u16, fy: u16, h: usize, out: &mut Lines) {
+    let k: [u16; 6] = [8 - fx, fx, 8 - fy, fy, 32, h as u16];
+    // SAFETY: come [`six`]; `out` tiene 8 righe da 16 byte, allineate.
+    unsafe {
+        core::arch::asm!(
+            // q2..q5 i pesi, q7 = 32, q6 la riga orizzontale di prima.
+            ".4byte {w2}",
+            "addi a3, a3, 2",
+            ".4byte {w3}",
+            "addi a3, a3, 2",
+            ".4byte {w4}",
+            "addi a3, a3, 2",
+            ".4byte {w5}",
+            "addi a3, a3, 2",
+            ".4byte {w7}",
+            "lhu a3, 2(a3)",
+            "li a5, 0",
+            ".4byte {sar}",
+            // La prima riga.
+            ".4byte {l0}, {l1}, {s0}, {z1}, {zip}",
+            "li a5, 2",
+            ".4byte {sb}, {s1}, {m0}, {m1}, {ad}, {keep}",
+            "2:",
+            ".4byte {l0}, {l1}, {s0}, {z1}, {zip}",
+            "li a5, 2",
+            ".4byte {sb}, {s1}, {m0}, {m1}, {ad}",
+            ".4byte {up}, {keep}, {down}, {ad}, {r32}",
+            "li a5, 6",
+            ".4byte {sar}, {shr}",
+            "li a5, 0",
+            ".4byte {sar}, {unzip}, {st}",
+            "addi a3, a3, -1",
+            "bnez a3, 2b",
+            w2 = const vldbc16(2, A3), w3 = const vldbc16(3, A3), w4 = const vldbc16(4, A3), w5 = const vldbc16(5, A3),
+            w7 = const vldbc16(7, A3),
+            sar = const set_sar(A5),
+            l0 = const usar_xp(0, A0, A2), l1 = const usar_xp(1, A0, A1), s0 = const src_q(0, 0, 1), z1 = const zero_q(1),
+            zip = const zip8(0, 1),
+            sb = const set_sar_bytes(A5), s1 = const src_q(1, 0, 1),
+            m0 = const mul16(0, 0, 2), m1 = const mul16(1, 1, 3), ad = const add16(0, 0, 1),
+            keep = const orq(6, 0, 0),
+            up = const mul16(1, 6, 4), down = const mul16(0, 0, 5), r32 = const add16(0, 0, 7),
+            shr = const shr32(0, 0), unzip = const unzip8(0, 1), st = const vst16(0, A4),
+            inout("a0") p => _,
+            in("a1") step.wrapping_sub(16),
+            in("a2") 16usize,
+            inout("a3") k.as_ptr() => _,
+            inout("a4") out.0.as_mut_ptr() => _,
+            out("a5") _,
+            options(nostack),
+        );
+    }
+}
+
+/// Il croma in Rust, per confronto.
+fn slow_bilinear(d: &[u8], at: usize, step: usize, fx: u16, fy: u16, r: usize) -> [u8; 8] {
+    core::array::from_fn(|c| {
+        let v = |i: usize| d[at + i] as u16;
+        let i = r * step + c;
+        let t = (8 - fx) * (8 - fy) * v(i) + fx * (8 - fy) * v(i + 1) + (8 - fx) * fy * v(i + step) + fx * fy * v(i + step + 1);
+        ((t + 32) >> 6) as u8
+    })
+}
+
 /// Il filtro scritto in Rust, per confronto.
 fn slow(p: &[u8], at: usize, step: usize) -> [u8; 16] {
     core::array::from_fn(|k| {
@@ -231,6 +325,45 @@ pub unsafe fn check(rounds: usize) -> (usize, Option<(usize, usize, [u8; 16], [u
     (bad, first)
 }
 
+/// Prova [`bilinear`] come [`check`]: righe da 1 a 8, pesi e scarti a caso.
+///
+/// # Safety
+/// Come [`six`].
+#[cfg(target_arch = "riscv32")]
+pub unsafe fn check_bilinear(rounds: usize) -> (usize, Option<(u16, u16, usize, [u8; 8], [u8; 8])>) {
+    const W: usize = 40;
+    let mut seed = 0x9E37_79B9u32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed
+    };
+    let mut buf = alloc::vec![0u8; W * 10 + 64];
+    let (mut bad, mut first) = (0, None);
+    for _ in 0..rounds {
+        for b in buf.iter_mut() {
+            let r = next();
+            *b = if r & 3 == 0 { [0, 255][(r >> 2) as usize & 1] } else { (r >> 8) as u8 };
+        }
+        let r = next() as usize;
+        let (at, fx, fy, h) = (r % 16, (r >> 4) as u16 & 7, (r >> 7) as u16 & 7, (r >> 10) % 8 + 1);
+        let mut got = Lines([[0; 16]; 8]);
+        // SAFETY: `at + 8 · W + 31 < buf.len()`.
+        unsafe { bilinear(buf.as_ptr().add(at), W, fx, fy, h, &mut got) };
+        for row in 0..h {
+            let want = slow_bilinear(&buf, at, W, fx, fy, row);
+            if got.0[row][..8] != want {
+                bad += 1;
+                let mut g = [0; 8];
+                g.copy_from_slice(&got.0[row][..8]);
+                first.get_or_insert((fx, fy, row, want, g));
+            }
+        }
+    }
+    (bad, first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,5 +378,7 @@ mod tests {
         assert_eq!(unzip8(5, 6), 0xBA84_201B);
         assert_eq!(vmax16(3, 1, 3), 0x2F46_199F);
         assert_eq!(vmin16(5, 2, 2), 0x4B46_9A9F);
+        assert_eq!(mul16(0, 2, 5), 0x57C6_101F);
+        assert_eq!(vst16(6, A0) & !(0xFF << 7 | 7 << 26), 0x8311_001F);
     }
 }

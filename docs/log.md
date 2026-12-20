@@ -6,6 +6,13 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: il croma con le istruzioni vettoriali
+
+- `pie::bilinear`: tutte le righe di un blocco croma in un solo giro di istruzioni vettoriali, la riga orizzontale di
+  prima tenuta in un registro. Stesso numero della formula a quattro pesi, in 16 bit.
+- Sulla scheda: 0 righe sbagliate su 20000 blocchi, impronta uguale a ffmpeg; un core 59,8 ms a quadro, due core 22
+  quadri al secondo.
+
 ## 2026-12-20: il filtro del moto con le istruzioni vettoriali
 
 - `crates/rusty-h264/src/pie.rs` (funzione `pie`): il filtro a 6 tappe su 16 campioni alla volta, con istruzioni

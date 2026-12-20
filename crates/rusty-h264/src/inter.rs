@@ -270,8 +270,22 @@ pub fn chroma(r: &Plane, x: i32, y: i32, mv: [i16; 2], w: usize, h: usize, out: 
     #[cfg(feature = "profile")]
     let (xi, yi) = if crate::profile::off(128) { (8, 8) } else { (xi, yi) };
     let (fx, fy) = ((mv[0] & 7) as u16, (mv[1] & 7) as u16);
-    let s = source(r, xi, yi, w, h, 0, 1, &mut sc.win[..9 * 9]);
+    let s = source(r, xi, yi, w, h, 0, 1, &mut sc.win);
     let (d, st) = (s.data, s.stride);
+    #[cfg(all(feature = "pie", target_arch = "riscv32"))]
+    if w % 4 == 0 && (fx, fy) != (0, 0) {
+        let mut lines = crate::pie::Lines([[0; 16]; 8]);
+        // Il blocco allineato più lontano che si legge finisce entro `at + h * st + 30`.
+        assert!(s.at + h * st + 31 <= d.len() && h <= 8 && w <= 8);
+        // SAFETY: l'asserzione tiene le letture dentro `d`; per la scheda come in [`six`].
+        unsafe { crate::pie::bilinear(d.as_ptr().add(s.at), st, fx, fy, h, &mut lines) };
+        for (rr, line) in lines.0[..h].iter().enumerate() {
+            for (o, v) in out[rr * os..rr * os + w].chunks_exact_mut(4).zip(line.chunks_exact(4)) {
+                put(o, ld(v));
+            }
+        }
+        return;
+    }
     if w % 4 == 0 {
         // Due campioni per moltiplicazione, in mezze parole: pari e dispari. 64 * 255 + 32 sta in 16 bit.
         const M: u32 = 0x00FF_00FF;

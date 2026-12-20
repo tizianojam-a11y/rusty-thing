@@ -68,6 +68,9 @@ fn main(mut app: App) {
     // SAFETY: la scheda è un P4 dalla revisione 3.0 e il sistema accende l'unità vettoriale per ogni task.
     let (bad, first) = unsafe { rusty_h264::pie::check(20_000) };
     log!("cinema: filtro vettoriale contro quello in Rust: {bad} casi sbagliati su 20000, primo {first:?}");
+    // SAFETY: come sopra.
+    let (bad, first) = unsafe { rusty_h264::pie::check_bilinear(20_000) };
+    log!("cinema: croma vettoriale contro quello in Rust: {bad} righe sbagliate, prima {first:?}");
     let (here, there) = fast.split_at_mut(fast.len() / 2);
     let mut mover = Some(Mover::new(here, video::copy, video::sync));
     let mut other = Mover::new(there, video::copy, video::sync);
