@@ -6,6 +6,11 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: il precaricamento della cache
+
+- `rusty_bsp::cache::prefetch`: a ogni riga di PSRAM mancata la cache L2 va a prendere da sé le successive. Acceso
+  all'avvio per tutto il sistema; decodifica 59,4 → 57,1 ms a quadro. Quello della L1 non aggiunge niente.
+
 ## 2026-12-20: la miscela pesata e il profilatore riga per riga
 
 - `pie::weigh`: la miscela delle due predizioni coi pesi (impliciti nei B, scritti nelle slice) su 16 campioni, con uno

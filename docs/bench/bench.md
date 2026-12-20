@@ -1,6 +1,7 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-20 | dopo 4a00c21 | precaricamento automatico ("autoload") delle cache sulla PSRAM, registri del PAC `esp32p4` | stesso avvio, app `cinema`: spento 59,4 ms a quadro e 4,10 s a due core; L2 **57,1 ms e 3,96 s** (−4%); L1 e L2 56,9 ms e 3,98 s. Acceso per sempre solo quello della L2 (`rusty_bsp::init`) | impronta uguale a ffmpeg in tutti e tre |
 | 2026-12-20 | dopo e1039de | miscela pesata con le istruzioni vettoriali (pesi impliciti dei B e pesi scritti); prova: anche la media semplice | prova sulla scheda 0 sbagliate su 29688; usata anche per la media semplice **nessun guadagno** (59,8 → 60,9 ms): la media a parole resta, il vettoriale solo coi pesi; due core 4,08 s (22 al secondo) |  app `cinema` |
 | 2026-12-20 | dopo e1039de | profilatore con le righe del sorgente (`tools/campioni.py … predict`) | dentro `predict` tutto il tempo è la media semplice scritta nell'immagine: i campioni cadono sulle letture e scritture, non sui conti. La CPU aspetta la memoria esterna (la scrittura su righe dell'immagine non ancora in cache le fa prima leggere) | `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`, stesso codice (stessa `.text`) |
 | 2026-12-20 | dopo 442bc2b | croma bilineare con le istruzioni vettoriali (8 campioni a riga, prima orizzontale poi verticale, `vmul.s16` con SAR = 0) | un core **64,0 → 59,8 ms a quadro**; due core 4,35 → **4,10 s (22 al secondo)**; prova sulla scheda 0 righe sbagliate, impronta uguale a ffmpeg | app `cinema` |

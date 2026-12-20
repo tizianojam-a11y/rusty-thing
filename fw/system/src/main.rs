@@ -1354,11 +1354,13 @@ fn main() -> ! {
     {
         rt::sleep(20_000_000);
         video_check(&mut panel);
-        let quota = rusty_bundle::Quota { stack: 24, helper: 24, memory: 16 << 10, card: false, camera: false, mic: false, net: false };
-        trip.start(rusty_bundle::Launch { id: "cinema", quota, place: "", file: "" });
-        let (_, note, baton) = trip.now();
-        let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, language: 0, opener: &|_| None, baton, preview: None, look: Default::default() };
-        info!("cinema: {:?}", hall.open("cinema", program!("cinema"), quota, stage, note, &mut lane, helper));
+        {
+            let quota = rusty_bundle::Quota { stack: 24, helper: 24, memory: 16 << 10, card: false, camera: false, mic: false, net: false };
+            trip.start(rusty_bundle::Launch { id: "cinema", quota, place: "", file: "" });
+            let (_, note, baton) = trip.now();
+            let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, language: 0, opener: &|_| None, baton, preview: None, look: Default::default() };
+            info!("cinema: {:?}", hall.open("cinema", program!("cinema"), quota, stage, note, &mut lane, helper));
+        }
     }
     #[cfg(feature = "app-test")]
     {

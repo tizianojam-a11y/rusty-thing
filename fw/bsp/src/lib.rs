@@ -36,6 +36,8 @@ pub const PSRAM_MB: u16 = 32;
 pub fn init() -> Peripherals {
     let mut p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
     cache::enlarge();
+    // Solo la L2: quello della L1 non aggiunge niente (docs/bench/bench.md, 2026-12-20).
+    cache::prefetch(false, true);
     dice::seed(p.RNG.reborrow(), p.ADC1.reborrow());
     p
 }

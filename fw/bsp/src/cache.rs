@@ -58,3 +58,35 @@ pub fn enlarge() {
 pub fn discard(memory: &mut [u8]) {
     DmaAlignedMut::new(memory).expect("righe di cache intere").invalidate();
 }
+
+/// Dove la PSRAM compare agli indirizzi della CPU (`psram.extmem_origin` dei metadati di esp-hal per l'ESP32-P4).
+const PSRAM_START: u32 = 0x4800_0000;
+const PSRAM_BYTES: u32 = crate::PSRAM_MB as u32 * 1024 * 1024;
+
+/// Accende il precaricamento automatico ("autoload") delle cache L1 dei dati e L2 su tutta la PSRAM: a ogni riga mancata
+/// la cache va a prendere da sé anche le successive, in ordine crescente. Chi legge o scrive la memoria in sequenza
+/// (video, immagini, suono) non aspetta più ogni riga. Campi e significati dei registri dal PAC `esp32p4` 0.5.0
+/// (`cache::l1_dcache_autoload_*`, `cache::l2_cache_autoload_*`): ordine 0 crescente, modo 0 al mancato colpo.
+///
+/// Ritorna i registri di controllo prima e dopo, per il registro di sistema.
+pub fn prefetch(l1: bool, l2: bool) -> [u32; 4] {
+    // SAFETY: registri della cache, che nessun altro tocca; si cambiano solo zone e accensione del precaricamento, che
+    // non sposta dati: le righe portate in anticipo sono le stesse che la CPU chiederebbe dopo.
+    let c = unsafe { &*esp32p4::CACHE::ptr() };
+    let before = [c.l1_dcache_autoload_ctrl().read().bits(), c.l2_cache_autoload_ctrl().read().bits()];
+    if l1 {
+        c.l1_dcache_autoload_sct0_addr().write(|w| unsafe { w.l1_dcache_autoload_sct0_addr().bits(PSRAM_START) });
+        c.l1_dcache_autoload_sct0_size().write(|w| unsafe { w.l1_dcache_autoload_sct0_size().bits(PSRAM_BYTES) });
+        c.l1_dcache_autoload_ctrl().modify(|_, w| unsafe {
+            w.l1_dcache_autoload_order().clear_bit().l1_dcache_autoload_trigger_mode().bits(0).l1_dcache_autoload_sct0_ena().set_bit().l1_dcache_autoload_ena().set_bit()
+        });
+    }
+    if l2 {
+        c.l2_cache_autoload_sct0_addr().write(|w| unsafe { w.l2_cache_autoload_sct0_addr().bits(PSRAM_START) });
+        c.l2_cache_autoload_sct0_size().write(|w| unsafe { w.l2_cache_autoload_sct0_size().bits(PSRAM_BYTES) });
+        c.l2_cache_autoload_ctrl().modify(|_, w| unsafe {
+            w.l2_cache_autoload_order().clear_bit().l2_cache_autoload_trigger_mode().bits(0).l2_cache_autoload_sct0_ena().set_bit().l2_cache_autoload_ena().set_bit()
+        });
+    }
+    [before[0], before[1], c.l1_dcache_autoload_ctrl().read().bits(), c.l2_cache_autoload_ctrl().read().bits()]
+}
