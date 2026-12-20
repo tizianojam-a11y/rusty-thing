@@ -1,0 +1,10 @@
+id = rusty.foto.rec
+name = Registratore
+name.en = Recorder
+version = 0.1.0
+main = bin/rec
+card = yes
+mic = yes
+stack = 24
+# Tre pezzi da 64 KB mentre si registra, uno per l'onda, mezzo per il lettore.
+memory = 1024

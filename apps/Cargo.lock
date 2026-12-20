@@ -1156,8 +1156,12 @@ dependencies = [
 name = "rec"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "rusty-audio",
+ "rusty-math",
  "rusty-sdk",
+ "rusty-time",
+ "rusty-ui",
 ]
 
 [[package]]

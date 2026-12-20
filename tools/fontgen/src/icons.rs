@@ -609,6 +609,16 @@ fn movie_camera(p: P) -> bool {
     (body || lens) && !dot
 }
 
+/// Un microfono da studio: la capsula, la forcella, l'asta e la base. Il Registratore.
+fn microphone(p: P) -> bool {
+    let capsule = segment(p, (16.0, 9.0), (16.0, 15.0)) <= 4.5;
+    let grille = [10.5, 13.5].iter().any(|&y| (p.1 - y).abs() < 0.6 && (p.0 - 16.0).abs() < 3.0);
+    let fork = (p.1 >= 13.0 && ring(p, (16.0, 13.0), 7.5) < THIN * 0.8) && p.1 <= 21.0;
+    let stem = segment(p, (16.0, 20.5), (16.0, 25.5)) < THIN * 0.8;
+    let base = segment(p, (11.0, 26.0), (21.0, 26.0)) < THIN * 0.8;
+    (capsule && !grille) || fork || stem || base
+}
+
 /// Blocchi impilati e uno che cade: Rustis. Lo stesso disegno lo ha fatto la prima volta uno script, con la stessa ricetta.
 fn blocks(p: P) -> bool {
     [(5.0, 19.0, true), (13.0, 19.0, true), (21.0, 19.0, true), (13.0, 11.0, true), (21.0, 3.0, false)].iter().any(|&(x, y, fill)| {
@@ -674,7 +684,7 @@ pub const APP_SIZE: usize = 64;
 
 /// Le suite e le app di `apps/`: la cartella e l'icona.
 pub fn apps() -> Vec<(&'static str, Image)> {
-    let shapes: [(&'static str, fn(P) -> bool); 30] = [
+    let shapes: [(&'static str, fn(P) -> bool); 31] = [
         ("settings.suite", gear),
         ("settings.suite/wifi.app", wifi),
         ("settings.suite/bluetooth.app", bluetooth),
@@ -699,6 +709,7 @@ pub fn apps() -> Vec<(&'static str, Image)> {
         ("foto.suite", photo),
         ("foto.suite/foto.app", camera_body),
         ("foto.suite/video.app", movie_camera),
+        ("foto.suite/rec.app", microphone),
         ("office.suite", case),
         ("office.suite/mail.app", letter),
         ("office.suite/pdf.app", book),

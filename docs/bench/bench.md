@@ -1,6 +1,7 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-20 | dopo 9fcae84 | Registratore aperto dal robot | aperto in 21 ms, 2 quadri, chiuso in 0,2 ms; pila 4128 byte su 24576 | robot `lampo-test` |
 | 2026-12-20 | dopo 08c91ba | robot del lampo, musiche di 32 battute, sintetizzatore in PSRAM (senza `ram`), microfono e nastro pronti, trasmissione accesa | suono 232–356 us a blocco da 5 ms (4,6–7,1% di un core; gatto 296, Rustis 301, Troopers 356), il più caro 714 us; **0 ritardi** su 18 partenze; Rusty-Cat 248 quadri in 8,9 s (come prima, con trasmissione); RAM interna per le app 53 KB | robot `lampo-test`, 200 s |
 | 2026-12-20 | dopo a6632a0 | registratore (`rec-test`): 6 s di microfono su microSD, taglio normalizzato, riascolto | salvataggio 27–42 ms; passo dell'app al più 0,2 ms; taglio di 4 s normalizzato in 259–290 ms (due passate); riascolto 3999 ms in 4022 ms, ritardo d'ascolto ~24 ms; 0 blocchi persi | build `usb-boot,cast,rec-test` |
 | 2026-12-20 | dopo ede49f5 | musiche di 32 battute (banche RSB2) | banche: Rusty-Cat 24214 byte, Rustis 10030, Troopers 9411; un giro 58 / 77 / 71 s (gatto), 55 s (Rustis), 64 s (Troopers); picco 21376–25886 su 32767, 0 campioni tagliati | PC, `ascolta` |

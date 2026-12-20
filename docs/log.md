@@ -6,6 +6,18 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: le icone sono chip veri; il Registratore ha le sue schermate
+
+- **Chip della home** (disegno approvato da Tiziano): resina in rilievo, piedini di metallo con la punta in luce, l'icona
+  nella finestrella del die, il segno del piedino 1, la riga colorata del mondo; col fuoco piedini d'oro e un alone tondo;
+  chi è da costruire ha i piedini corti e spenti; premuto affonda di un pixel. `Painter::shade` copre ciò che c'è già.
+- **Registratore** (`rusty.foto.rec`, nel mondo Foto, disegno approvato): a sinistra tempo, onda dal vivo, livello e il
+  tasto rotondo; a destra le registrazioni della cartella, le più nuove in alto, col nome di data e ora. Toccandone una:
+  l'onda intera con due maniglie, Ascolta col punto che si sente, Normalizza (dice di quanti dB alza), Tutto, Elimina
+  (due tocchi), Salva copia o Sostituisci. La cartella si sceglie navigando e si ricorda; nasce con la prima
+  registrazione, così aprire l'app non scrive niente. Sulla scheda si apre in 21 ms, pila usata 4 KB su 24.
+- Mancano, perché chiedono la tastiera: rinominare e creare una cartella nuova.
+
 ## 2026-12-20: WebSocket per Home Assistant (H1); il suono rimisurato
 
 - **`rusty_web::ws`** (passo H1): stretta di mano HTTP con la chiave verificata (SHA-1 e base64 nostri, controllati

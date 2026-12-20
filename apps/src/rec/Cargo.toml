@@ -10,3 +10,14 @@ description = "Registratore: il microfono su file WAV nella cartella scelta, tag
 [dependencies]
 rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc"] }
 rusty-audio = { path = "../../../crates/rusty-audio" }
+rusty-ui = { path = "../../../crates/rusty-ui" }
+rusty-math = { path = "../../../crates/rusty-math" }
+rusty-time = { path = "../../../crates/rusty-time" }
+libm = "0.2"
+
+[[bin]]
+name = "rec"
+path = "src/bin/rec.rs"
+test = false
+bench = false
+

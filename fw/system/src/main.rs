@@ -143,6 +143,7 @@ static PROGRAMS: &[(&str, Program)] = &[
     ("rusty.sd.files", program!("files")),
     ("rusty.foto.photo", program!("foto")),
     ("rusty.foto.video", program!("video")),
+    ("rusty.foto.rec", program!("rec")),
     // Nelle prove ci sono già programmi con dentro le stesse cose, e tutti insieme nella flash non ci stanno.
     #[cfg(not(any(feature = "app-test", feature = "carico")))]
     ("rusty.office.mail", big_program!("mail")),
@@ -590,6 +591,7 @@ fn robot(screen: Task) -> ! {
         "rusty.sd.files",
         "rusty.foto.photo",
         "rusty.foto.video",
+        "rusty.foto.rec",
         "rusty.office.mail",
         "rusty.office.pdf",
         "rusty.office.word",

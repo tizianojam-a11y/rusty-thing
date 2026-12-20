@@ -57,7 +57,7 @@ pub static SYSTEM: [Item; 7] = {
         suite!("youtube.suite", ["search.app", "watch.app"]),
         suite!("games.suite", ["troopers.app", "rusty-cat.app", "rustis.app"]),
         suite!("sd.suite", ["files.app"]),
-        suite!("foto.suite", ["foto.app", "video.app"]),
+        suite!("foto.suite", ["foto.app", "video.app", "rec.app"]),
         suite!("office.suite", ["mail.app", "pdf.app", "word.app", "xcel.app", "prez.app"]),
     ]
 };
