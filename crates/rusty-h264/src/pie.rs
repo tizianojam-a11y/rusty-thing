@@ -269,6 +269,127 @@ pub unsafe fn bilinear(p: *const u8, step: usize, fx: u16, fy: u16, h: usize, ou
     }
 }
 
+/// Le costanti di [`weigh`] per `clip(((x·wa + y·wb + r) >> s) + o)`, o `None` se i conti non stanno in 16 bit.
+///
+/// Si aggiunge `bias`, il più piccolo multiplo di `2^s` che rende la somma positiva: dopo lo spostamento vale
+/// `bias >> s` in più, esatto, e lo si toglie insieme ad `o`. I prodotti stanno in 16 bit con segno (`|w| ≤ 128`).
+pub fn weights(wa: i32, wb: i32, r: i32, s: i32, o: i32) -> Option<[u16; 7]> {
+    if wa.abs() > 128 || wb.abs() > 128 || !(0..=15).contains(&s) || !(0..=1 << 14).contains(&r) {
+        return None;
+    }
+    let low = 255 * (wa.min(0) + wb.min(0));
+    let high = 255 * (wa.max(0) + wb.max(0));
+    let bias = (-low + (1 << s) - 1) >> s << s;
+    let c = r + bias;
+    if high + c > 0xFFFF || c > 0xFFFF {
+        return None;
+    }
+    let k = o - (bias >> s);
+    // Il taglio fra 0 e 255 legge le corsie con segno: dopo lo spostamento il risultato deve stare in 16 bit con segno.
+    if ((high + c) >> s) + k > i16::MAX as i32 || k < i16::MIN as i32 {
+        return None;
+    }
+    Some([wa as u16, wb as u16, c as u16, s as u16, (0xFFFF >> s) as u16, k as u16, 255])
+}
+
+/// Una riga da 16 campioni: `clip(((a[i]·wa + b[i]·wb + r) >> s) + o)` con le costanti di [`weights`].
+///
+/// # Safety
+/// I blocchi da 16 byte allineati attorno a `a .. a + 16` e `b .. b + 16` si leggono. Per la scheda come [`six`].
+#[cfg(target_arch = "riscv32")]
+#[inline(always)]
+pub unsafe fn weigh(a: *const u8, b: *const u8, k: &[u16; 7], out: &mut Line) {
+    // SAFETY: come [`six`].
+    unsafe {
+        core::arch::asm!(
+            "li a5, 0",
+            ".4byte {la0}, {la1}, {sa}, {z1}, {zipa}",
+            ".4byte {lb0}, {lb1}, {sb}, {z3}, {zipb}",
+            ".4byte {sar}, {k4}, {m0}, {m1}",
+            "addi a3, a3, 2",
+            ".4byte {k4}, {m2}, {m3}, {ad02}, {ad13}",
+            "addi a3, a3, 2",
+            ".4byte {k4}, {ad04}, {ad14}",
+            "lhu a5, 2(a3)",
+            ".4byte {sar}, {shr0}, {shr1}",
+            "addi a3, a3, 4",
+            ".4byte {k4}, {and0}, {and1}",
+            "addi a3, a3, 2",
+            ".4byte {k4}, {ad04}, {ad14}",
+            ".4byte {z4}, {max0}, {max1}",
+            "addi a3, a3, 2",
+            ".4byte {k4}, {min0}, {min1}",
+            ".4byte {unzip}, {st}",
+            la0 = const usar_xp(0, A0, A2), la1 = const usar_xp(1, A0, A5), sa = const src_q(0, 0, 1), z1 = const zero_q(1),
+            zipa = const zip8(0, 1),
+            lb0 = const usar_xp(2, A1, A2), lb1 = const usar_xp(3, A1, A5), sb = const src_q(2, 2, 3), z3 = const zero_q(3),
+            zipb = const zip8(2, 3),
+            sar = const set_sar(A5), k4 = const vldbc16(4, A3),
+            m0 = const mul16(0, 0, 4), m1 = const mul16(1, 1, 4), m2 = const mul16(2, 2, 4), m3 = const mul16(3, 3, 4),
+            ad02 = const add16(0, 0, 2), ad13 = const add16(1, 1, 3), ad04 = const add16(0, 0, 4), ad14 = const add16(1, 1, 4),
+            shr0 = const shr32(0, 0), shr1 = const shr32(1, 1),
+            and0 = const andq(0, 0, 4), and1 = const andq(1, 1, 4),
+            z4 = const zero_q(4), max0 = const vmax16(0, 0, 4), max1 = const vmax16(1, 1, 4),
+            min0 = const vmin16(0, 0, 4), min1 = const vmin16(1, 1, 4),
+            unzip = const unzip8(0, 1), st = const vst0(0, A4),
+            inout("a0") a => _,
+            inout("a1") b => _,
+            in("a2") 16usize,
+            inout("a3") k.as_ptr() => _,
+            in("a4") out.0.as_mut_ptr(),
+            out("a5") _,
+            options(nostack),
+        );
+    }
+}
+
+/// Prova [`weigh`] contro la formula, con pesi, spostamenti e scarti a caso (anche negativi, come i pesi impliciti).
+///
+/// # Safety
+/// Come [`six`].
+#[cfg(target_arch = "riscv32")]
+pub unsafe fn check_weigh(rounds: usize) -> (usize, usize, Option<([i32; 5], [u8; 16], [u8; 16])>) {
+    let mut seed = 0x51ED_270Bu32;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed
+    };
+    let mut buf = alloc::vec![0u8; 96];
+    let (mut bad, mut tried, mut first) = (0, 0, None);
+    for n in 0..rounds {
+        for b in buf.iter_mut() {
+            let r = next();
+            *b = if r & 3 == 0 { [0, 255][(r >> 2) as usize & 1] } else { (r >> 8) as u8 };
+        }
+        let r = next();
+        let s = (r % 8) as i32;
+        let p = match n % 3 {
+            0 => [1, 1, 1, 1, 0],
+            1 => {
+                let w1 = (r >> 3) as i32 % 193 - 64;
+                [64 - w1, w1, 32, 6, 0]
+            }
+            _ => [(r >> 3) as i32 % 256 - 128, (r >> 11) as i32 % 256 - 128, if s > 0 { 1 << (s - 1) } else { 0 }, s, (r >> 19) as i32 % 256 - 128],
+        };
+        let Some(k) = weights(p[0], p[1], p[2], p[3], p[4]) else { continue };
+        tried += 1;
+        let (ax, bx) = ((r >> 27) as usize % 16, 40 + (r >> 23) as usize % 16);
+        let mut got = Line([0; 16]);
+        // SAFETY: `bx + 31 < buf.len()`.
+        unsafe { weigh(buf.as_ptr().add(ax), buf.as_ptr().add(bx), &k, &mut got) };
+        let want: [u8; 16] = core::array::from_fn(|i| {
+            (((buf[ax + i] as i32 * p[0] + buf[bx + i] as i32 * p[1] + p[2]) >> p[3]) + p[4]).clamp(0, 255) as u8
+        });
+        if got.0 != want {
+            bad += 1;
+            first.get_or_insert((p, want, got.0));
+        }
+    }
+    (bad, tried, first)
+}
+
 /// Il croma in Rust, per confronto.
 fn slow_bilinear(d: &[u8], at: usize, step: usize, fx: u16, fy: u16, r: usize) -> [u8; 8] {
     core::array::from_fn(|c| {
@@ -367,6 +488,27 @@ pub unsafe fn check_bilinear(rounds: usize) -> (usize, Option<(u16, u16, usize, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Le costanti tengono i conti dentro 16 bit, e danno la formula (qui rifatta in 16 bit come sulla scheda).
+    #[test]
+    fn pesi() {
+        let mut seed = 7u32;
+        for n in 0..200_000 {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            let r = seed >> 1;
+            let s = (r % 8) as i32;
+            let (wa, wb, o) = ((r >> 3) as i32 % 257 - 128, (r >> 12) as i32 % 257 - 128, (r >> 21) as i32 % 256 - 128);
+            let rr = if n % 2 == 0 { 1 << s >> 1 } else { 0 };
+            let Some(k) = weights(wa, wb, rr, s, o) else { continue };
+            for (x, y) in [(0u8, 0u8), (255, 0), (0, 255), (255, 255), (17, 200), ((r >> 5) as u8, (r >> 13) as u8)] {
+                let v = (x as u16).wrapping_mul(k[0]).wrapping_add((y as u16).wrapping_mul(k[1])).wrapping_add(k[2]);
+                let got = (((v >> s) & k[4]).wrapping_add(k[5]) as i16).clamp(0, 255);
+                let want = (((x as i32 * wa + y as i32 * wb + rr) >> s) + o).clamp(0, 255);
+                assert_eq!(got as i32, want, "{wa} {wb} {rr} {s} {o} {x} {y}");
+            }
+        }
+        assert!(weights(1, 1, 1, 1, 0).is_some() && weights(48, 16, 32, 6, 0).is_some() && weights(-64, 128, 32, 6, 0).is_some());
+    }
 
     /// Gli esempi di `xespv2p2-valid.s`.
     #[test]

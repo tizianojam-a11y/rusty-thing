@@ -89,7 +89,7 @@ pub struct Slice<'a, 'b> {
     cdcnz: u8,
     /// Le due predizioni di un blocco prima di mescolarle, e la memoria di lavoro: vivono quanto la slice, così non si
     /// azzerano a ogni blocco.
-    bufs: [[u8; 256]; 2],
+    bufs: [[u8; inter::BUF]; 2],
     scratch: inter::Scratch,
 }
 
@@ -122,7 +122,7 @@ impl<'a, 'b> Slice<'a, 'b> {
             nz: 0,
             cnz: 0,
             cdcnz: 0,
-            bufs: [[0; 256]; 2],
+            bufs: [[0; inter::BUF]; 2],
             scratch: inter::Scratch::default(),
         })
     }
@@ -1342,7 +1342,7 @@ impl<'a, 'b> Slice<'a, 'b> {
                     }
                     #[cfg(feature = "trace")]
                     crate::count(1000 + plane, matches!(mixes[plane], Mix::Weighted { .. }) as usize, refs[0].is_some() && refs[1].is_some());
-                    let (a, b) = (refs[0].map(|_| &bufs[0]), refs[1].map(|_| &bufs[1]));
+                    let (a, b) = (refs[0].map(|_| &bufs[0][..]), refs[1].map(|_| &bufs[1][..]));
                     #[cfg(feature = "trace")]
                     let _mix = crate::Timer(3 + plane, std::time::Instant::now());
                     inter::mix(mixes[plane], a, b, pw, ph, &mut dst.data, at, stride);

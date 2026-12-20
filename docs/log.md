@@ -6,6 +6,14 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: la miscela pesata e il profilatore riga per riga
+
+- `pie::weigh`: la miscela delle due predizioni coi pesi (impliciti nei B, scritti nelle slice) su 16 campioni, con uno
+  scarto che tiene i conti in 16 bit; `pie::weights` dice quando i conti ci stanno (provato sul PC su 200000 casi e
+  sulla scheda). Per la media semplice non conviene: resta quella a parole.
+- `tools/campioni.py` col quarto argomento mostra i punti caldi dentro una funzione con le righe del sorgente.
+- Scoperta: ora il decodificatore aspetta soprattutto la memoria esterna, non i conti.
+
 ## 2026-12-20: il croma con le istruzioni vettoriali
 
 - `pie::bilinear`: tutte le righe di un blocco croma in un solo giro di istruzioni vettoriali, la riga orizzontale di

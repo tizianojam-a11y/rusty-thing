@@ -4,7 +4,10 @@ Il sistema stampa, alla chiusura di un'app, righe come `campione cinema 0x1a2b0 
 codice contati dall'inizio del programma. Qui si cercano nella tabella dei simboli del file dell'app compilato senza
 `strip`, e si sommano per funzione.
 
-    python tools/campioni.py registro.txt apps/target/riscv32imafc-unknown-none-elf/release/cinema [nome]
+    python tools/campioni.py registro.txt apps/target/riscv32imafc-unknown-none-elf/release/cinema [nome] [funzione]
+
+Con `funzione` (un pezzo del nome) mostra anche i gruppi di codice più caldi dentro di lei, disassemblati con le righe
+del sorgente: l'ELF va compilato anche con `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`.
 """
 
 import re
@@ -100,10 +103,40 @@ def main():
         if m:
             key = (fn(int(m.group(2), 16)), fn(int(m.group(3), 16)))
             edges[key] = edges.get(key, 0) + int(m.group(4))
+    if len(sys.argv) > 4:
+        inside(log, elf, app, syms, starts, sys.argv[4])
     if edges:
         print("\nchi chiama (funzione <- chiamante):")
         for (callee, caller), n in sorted(edges.items(), key=lambda t: -t[1])[:30]:
             print(f"{n:6}  {callee}  <-  {caller}")
+
+
+def inside(log, elf, app, syms, starts, want):
+    """I 12 gruppi da 16 byte più contati nelle funzioni il cui nome contiene `want`, con il loro codice."""
+    import bisect
+    import glob
+    import os
+    import subprocess
+
+    hot = {}
+    for line in open(log, encoding="utf-8", errors="replace"):
+        m = re.search(r"campione (%s) (0x[0-9a-f]+) core (\d) (\d+)" % app, line)
+        if not m:
+            continue
+        off = int(m.group(2), 16)
+        i = bisect.bisect_right(starts, off + 8) - 1
+        if i >= 0 and off < syms[i][1] and want in demangle(syms[i][2]):
+            hot[off] = hot.get(off, 0) + int(m.group(4))
+    tool = (glob.glob(os.path.expanduser("~/.rustup/toolchains/*/lib/rustlib/*/bin/llvm-objdump*")) or ["llvm-objdump"])[0]
+    total = sum(hot.values())
+    print(f"\ndentro {want}: {total} campioni")
+    for off, n in sorted(hot.items(), key=lambda t: -t[1])[:12]:
+        print(f"\n--- {off:#x}: {n} campioni ({100 * n / max(1, total):.1f}%)")
+        out = subprocess.run([tool, "-d", "-l", "--no-show-raw-insn", f"--start-address={off:#x}", f"--stop-address={off + 16:#x}", elf],
+                             capture_output=True, text=True).stdout
+        for l in out.splitlines():
+            if l.startswith(";") or re.match(r"\s+[0-9a-f]+:", l):
+                print("   ", l.strip()[:150])
 
 
 if __name__ == "__main__":

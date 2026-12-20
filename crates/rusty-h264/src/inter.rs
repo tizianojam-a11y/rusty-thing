@@ -6,6 +6,9 @@ use crate::recon::clip;
 /// l'ultimo campione che usa.
 const MARGIN: usize = 32;
 
+/// Le predizioni da mescolare: 16 righe da 16 byte e il margine.
+pub const BUF: usize = 256 + MARGIN;
+
 /// Un piano di un'immagine: righe di `width` byte, e [`MARGIN`] byte in fondo.
 #[derive(Clone)]
 pub struct Plane {
@@ -355,7 +358,39 @@ pub enum Mix {
 
 #[allow(clippy::too_many_arguments)]
 /// Mette in `dst` la predizione da una lista (`b` vuoto) o da due.
-pub fn mix(m: Mix, a: Option<&[u8; 256]>, b: Option<&[u8; 256]>, w: usize, h: usize, dst: &mut [u8], at: usize, stride: usize) {
+pub fn mix(m: Mix, a: Option<&[u8]>, b: Option<&[u8]>, w: usize, h: usize, dst: &mut [u8], at: usize, stride: usize) {
+    #[cfg(all(feature = "pie", target_arch = "riscv32"))]
+    if w % 4 == 0 {
+        // Solo coi pesi (la media semplice a parole costa meno): `(x·wa + y·wb + r) >> s` più `o`, tagliato, come sotto.
+        let job = match (m, a, b) {
+            (Mix::Weighted { log_wd, w: ww, o }, Some(a), Some(b)) => Some((a, b, ww[0], ww[1], 1 << log_wd, log_wd + 1, (o[0] + o[1] + 1) >> 1)),
+            (Mix::Weighted { log_wd, w: ww, o }, a, b) => {
+                let r = if log_wd >= 1 { 1 << (log_wd - 1) } else { 0 };
+                match (a, b) {
+                    (Some(a), _) => Some((a, a, ww[0], 0, r, log_wd, o[0])),
+                    (_, Some(b)) => Some((b, b, ww[1], 0, r, log_wd, o[1])),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some((a, b, wa, wb, r, s, o)) = job
+            && let Some(k) = crate::pie::weights(wa, wb, r, s, o)
+        {
+            // L'ultima riga legge blocchi da 16 byte fino a 31 byte dopo il suo inizio.
+            assert!((h - 1) * 16 + 32 <= a.len().min(b.len()) && w <= 16);
+            let mut line = crate::pie::Line([0; 16]);
+            for row in 0..h {
+                // SAFETY: l'asserzione tiene le letture dentro `a` e `b`; per la scheda come in [`six`].
+                unsafe { crate::pie::weigh(a.as_ptr().add(row * 16), b.as_ptr().add(row * 16), &k, &mut line) };
+                let d = &mut dst[at + row * stride..at + row * stride + w];
+                for (o, v) in d.chunks_exact_mut(4).zip(line.0.chunks_exact(4)) {
+                    put(o, ld(v));
+                }
+            }
+            return;
+        }
+    }
     let rows = |dst: &mut [u8], f: &mut dyn FnMut(usize, &mut [u8])| {
         for row in 0..h {
             f(row, &mut dst[at + row * stride..at + row * stride + w]);

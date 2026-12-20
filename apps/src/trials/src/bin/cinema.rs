@@ -71,6 +71,9 @@ fn main(mut app: App) {
     // SAFETY: come sopra.
     let (bad, first) = unsafe { rusty_h264::pie::check_bilinear(20_000) };
     log!("cinema: croma vettoriale contro quello in Rust: {bad} righe sbagliate, prima {first:?}");
+    // SAFETY: come sopra.
+    let (bad, tried, first) = unsafe { rusty_h264::pie::check_weigh(30_000) };
+    log!("cinema: miscela vettoriale contro la formula: {bad} sbagliate su {tried}, prima {first:?}");
     let (here, there) = fast.split_at_mut(fast.len() / 2);
     let mut mover = Some(Mover::new(here, video::copy, video::sync));
     let mut other = Mover::new(there, video::copy, video::sync);
