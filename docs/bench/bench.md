@@ -1,6 +1,10 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-20 | dopo 6a76d1e | microfono (ES8311 → I2S0 RX, anello DMA di 8 blocchi da 5 ms) | **200 blocchi al secondo, 0 persi** in 12 s; rumore di fondo 76–171 di media, picchi 300–900 (stanza quieta), 7676 a un colpo | build `usb-boot,cast,mic-test` |
+| 2026-12-20 | dopo 6a76d1e | sintetizzatore e eco nella RAM interna (feature `ram`, poi tolta) | suono 287 / 305 / 352 us a blocco (gatto, Rustis, Troopers), ~4% in meno; RAM interna per le app da 58 a 50 KB, pile dei giochi in PSRAM | robot `lampo-test` |
+| 2026-12-20 | dopo 6a76d1e | pila dell'aiutante (core 1) da 5 a 6 KB | libera da 148–200 byte a **1172** con le musiche dei giochi | robot `lampo-test` |
+| 2026-12-20 | dopo 6a76d1e | ciclo delle voci senza divisione a campione | uscita identica bit per bit (tutti i WAV di `ascolta` uguali); il costo sulla scheda è da misurare | PC |
 | 2026-12-20 | dopo 5805896 | banche dei suoni dei giochi caricate dal sistema (`SOUND/BANK`, formato RSB1) | Rusty-Cat 7951 byte (9 effetti, 6 brani) in 2,8 ms; Rustis 3222 byte (10, 2) in 1,8 ms; Troopers 2805 byte (5, 2) in 1,1 ms | ESP32-P4 v3.2, robot `lampo-test`, trasmissione accesa |
 | 2026-12-20 | dopo 5805896 | suono coi brani dei giochi, eco a tempo e cassa | **300–366 us a blocco da 5 ms** (6–7% di un core), il più caro 787 us; 0 volte in ritardo; pila del task 1380 byte liberi | come sopra; prima, senza musica, 224 us |
 | 2026-12-20 | dopo 5805896 | blocchi di suono nella trasmissione mentre i giochi suonano | 1000 blocchi in 5 s col gatto, 668 con Rustis, 929 con Troopers; 0 chiesti di nuovo; 79–172 us a blocco | come sopra |

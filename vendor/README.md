@@ -23,6 +23,10 @@ la sezione `[patch.crates-io]` di `fw/system/Cargo.toml`.
 6. **Avvio dal PC** (`usb-boot`, spenta di solito): il programma arriva via USB invece che dalla flash, e qui si fa ciò che di norma fa il programma d'avvio.
    `src/psram/usb_boot.rs`, e `docs/avvio-usb.md` per il perché. Accetta anche i pezzi già messi in PSRAM da `fw/boot` (`docs/avvio-sd.md`).
 
+7. **Ricezione I2S a blocchi uguali** (`I2sRx::read_with_eof`, in `src/i2s/master/mod.rs`): `read` scrive `usize::MAX` in
+   `RX_EOF_NUM`, che ha 12 bit, e i descrittori si chiudono dove capita (visto con `cassa-test`: uno con 62 byte su 4032). Con
+   la fine ogni tante parole quanto un blocco, ogni descrittore si riempie tutto: serve all'anello del microfono.
+
 Per vedere le differenze: `git diff --no-index ~/.cargo/registry/src/*/esp-hal-1.3.0/src/sdmmc vendor/esp-hal/src/sdmmc`
 
 ## hayro-interpret 0.10.0 e hayro-font 0.6.0 (Apache-2.0 oppure MIT, https://github.com/LaurenzV/hayro)

@@ -14,8 +14,8 @@
 
 /// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD. 3: aprire un file con un'altra app. 4: internet,
 /// numeri a caso, l'ora, e ciò che l'app vuole ritrovare. 5: le foto JPEG sciolte dal chip. 10: le sette lingue
-/// ([`Start::language`]). 11: il suono ([`call::SOUND`]).
-pub const VERSION: u32 = 11;
+/// ([`Start::language`]). 11: il suono ([`call::SOUND`]). 12: il microfono e il nastro ([`sound::LISTEN`], [`sound::TAPE`]).
+pub const VERSION: u32 = 12;
 
 /// I numeri delle chiamate.
 pub mod call {
@@ -118,6 +118,21 @@ pub mod sound {
     /// `(suono, come)`. Un suono del sistema, numerato come `rusty_audio::sounds::Cue`: il tocco, il tasto, il cestino, lo
     /// scatto... Così tutte le app suonano uguali per le stesse cose, senza portarseli nella banca.
     pub const SYSTEM: u32 = 5;
+    /// `(acceso)`. Il microfono, per le app col permesso `mic = yes`: 1 lo accende, 0 lo spegne. Accendendo, ciò che si
+    /// era sentito prima si butta. Si spegne da sé quando l'app si chiude.
+    pub const LISTEN: u32 = 6;
+    /// `(dove, campioni) -> presi`. I campioni sentiti dall'ultima volta, mono a 48 kHz, al più `campioni`. Il sistema ne
+    /// tiene due secondi: chi aspetta di più perde i più vecchi.
+    pub const HEARD: u32 = 7;
+    /// `() -> picco`. Il picco del microfono negli ultimi 5 ms, da 0 a 32767.
+    pub const LEVEL: u32 = 8;
+    /// `(dove, campioni) -> messi`. Campioni da suonare così come sono, mono a 48 kHz, in coda a quelli di prima; il
+    /// sistema ne tiene un secondo e prende quelli che ci stanno.
+    pub const TAPE: u32 = 9;
+    /// `() -> campioni`. Quanti campioni del nastro sono ancora da suonare.
+    pub const TAPE_LEFT: u32 = 10;
+    /// `()`. Il nastro si ferma: ciò che resta in coda si butta.
+    pub const TAPE_STOP: u32 = 11;
     /// Nessun brano.
     pub const NONE: u32 = u32::MAX;
     /// La banca più grande.

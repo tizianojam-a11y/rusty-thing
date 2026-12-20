@@ -6,6 +6,32 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: il microfono si sente; le app possono ascoltarlo e riascoltare
+
+- **Il microfono**: il codec ES8311 manda il suo ADC su ASDOUT, che arriva al P4 su GPIO48; il ricevitore I2S prende i
+  clock dal trasmettitore della cassa, quindi mentre qualcuno ascolta la cassa gira coi suoi zeri e l'amplificatore resta
+  spento. Il DMA riempie un anello di otto blocchi da 5 ms (`InRing` in `fw/bsp/src/ring.rs`, aggiunto `read_with_eof`
+  all'esp-hal: quello di serie chiede una fine ogni 4095 parole, troppo poche per un anello). Il task del suono prende i
+  blocchi nuovi e ne mette un canale in una coda di due secondi.
+- **Trovato coi dati grezzi** (prova `mic-test`, che accende il microfono 12 s all'avvio): con una fine ogni `2 * BLOCK`
+  parole da 16 bit, come dice il manuale per `RX_EOF_NUM`, arrivavano 400 fini al secondo e metà di ogni blocco era
+  memoria vecchia (picchi a 32768). Il contatore va a parole di 32 bit: con `4 * BLOCK`, 200 blocchi al secondo, 0 persi,
+  i due canali uguali, rumore di fondo 76–171 di media e picchi di 300–900 in una stanza quieta.
+- **ABI 12**: `LISTEN`, `HEARD`, `LEVEL` per il microfono, solo per le app col permesso `mic = yes` (si spegne da sé
+  quando l'app si chiude); `TAPE`, `TAPE_LEFT`, `TAPE_STOP` per suonare campioni così come sono (mono 48 kHz, un secondo in
+  coda), mescolati agli altri suoni verso la cassa e la trasmissione. Nell'SDK `sound::listen`, `heard`, `level`, `tape`;
+  sul PC un microfono finto che i test riempiono.
+- **`rusty-audio::wav`**: intestazione e lettura dei WAV (anche stereo, 8 bit, altre frequenze, portati a mono 48 kHz),
+  passa-alto contro la corrente continua del microfono, normalizzazione a -1 dB, dissolvenze dove si taglia, forma
+  dell'onda per lo schermo. 10 test.
+- **Il suono costa meno**: nel ciclo delle voci attacco, decadimento e rilascio si calcolano una volta a blocco invece che
+  con una divisione a campione, e la forma d'onda si sceglie fuori dal ciclo. Le musiche escono identiche bit per bit.
+  Provato a mettere il sintetizzatore nella RAM interna: 4% in meno di costo, ma le app perdevano 8 KB di RAM interna e le
+  pile dei giochi finivano in PSRAM; resta in PSRAM (la feature `ram` c'è per chi la vuole).
+- **Pila dell'aiutante** da 5 a 6 KB: con le musiche ne restavano 148–200 byte; ora 1172.
+- **Da fare**: l'app Registratore (il disegno va approvato a parole), e misurare sulla scheda il costo del suono con il
+  ciclo nuovo.
+
 ## 2026-12-20: il suono di tutte le app e i giochi; la trasmissione si sceglie
 
 - **Banche dei suoni, come i driver delle console**: un'app consegna una volta strumenti, effetti e brani

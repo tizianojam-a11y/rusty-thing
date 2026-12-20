@@ -117,6 +117,7 @@ struct Fields<'a> {
     memory: Option<&'a str>,
     card: Option<&'a str>,
     camera: Option<&'a str>,
+    mic: Option<&'a str>,
     net: Option<&'a str>,
     opens: Option<&'a str>,
 }
@@ -156,6 +157,7 @@ impl<'a> Fields<'a> {
                 "memory" => f.memory = value,
                 "card" => f.card = value,
                 "camera" => f.camera = value,
+                "mic" => f.mic = value,
                 "net" => f.net = value,
                 "opens" => f.opens = value,
                 "needs" => f.needs = value,
@@ -186,6 +188,7 @@ impl<'a> Manifest<'a> {
                     memory: kilobytes("memory", f.memory, Quota::USUAL.memory)?,
                     card: permit("card", f.card)?,
                     camera: permit("camera", f.camera)?,
+                    mic: permit("mic", f.mic)?,
                     net: permit("net", f.net)?,
                 }
             },
@@ -207,12 +210,14 @@ pub struct Quota {
     pub card: bool,
     /// `camera = yes`: accendere la camera, vederla e scattare. Si accende solo mentre l'app si vede.
     pub camera: bool,
+    /// `mic = yes`: ascoltare il microfono. Si spegne da sé quando l'app si chiude.
+    pub mic: bool,
     /// Può parlare con internet.
     pub net: bool,
 }
 
 impl Quota {
-    pub const USUAL: Self = Self { stack: 16, helper: 16, memory: 2 << 10, card: false, camera: false, net: false };
+    pub const USUAL: Self = Self { stack: 16, helper: 16, memory: 2 << 10, card: false, camera: false, mic: false, net: false };
 }
 
 /// La scheda di una suite.
@@ -331,6 +336,9 @@ mod tests {
         assert_eq!(card("card = forse"), Err(Error::Choice("card")));
         let camera = |more: &str| Manifest::parse(&["id = a\nname = b\nversion = 1\nmain = x\n", more].concat()).map(|m| m.quota.camera);
         assert_eq!((camera(""), camera("camera = yes")), (Ok(false), Ok(true)));
+        let mic = |more: &str| Manifest::parse(&["id = a\nname = b\nversion = 1\nmain = x\n", more].concat()).map(|m| m.quota.mic);
+        assert_eq!((mic(""), mic("mic = yes"), mic("mic = no")), (Ok(false), Ok(true), Ok(false)));
+        assert_eq!(mic("mic = sì"), Err(Error::Choice("mic")));
     }
 
     #[test]

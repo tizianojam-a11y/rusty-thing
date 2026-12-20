@@ -1876,6 +1876,36 @@ where
         })
     }
 
+    /// Like [`I2sRx::read`], but the peripheral closes a descriptor (EOF) every `words` received
+    /// words of `RX_BITS_MOD + 1` bits. `RX_EOF_NUM` has 12 bits (TRM, I2S registers), so `words`
+    /// goes from 1 to 4096; [`I2sRx::read`] writes `usize::MAX`, which the register cuts to 4095.
+    /// With descriptors as long as `words` words, every descriptor is filled to the end: a
+    /// circular buffer of equal blocks stays aligned. rusty-thing: added.
+    pub fn read_with_eof<BUF>(
+        mut self,
+        mut buffer: BUF,
+        words: usize,
+    ) -> Result<I2sRxDmaTransfer<'d, Dm, BUF>, (Error, Self, BUF)>
+    where
+        BUF: DmaRxBuffer,
+    {
+        self.i2s.info().reset_rx();
+        let res = unsafe {
+            self.rx_channel
+                .prepare_transfer(&mut buffer)
+                .and_then(|_| self.rx_channel.start_transfer())
+        };
+        if let Err(err) = res {
+            return Err((Error::DmaError(err), self, buffer));
+        }
+        self.i2s.info().rx_start(words.clamp(1, 4096));
+        Ok(I2sRxDmaTransfer {
+            i2s_rx: ManuallyDrop::new(self),
+            buffer_view: ManuallyDrop::new(buffer.into_view()),
+            completed: false,
+        })
+    }
+
     /// Changes the I2S Rx unit configuration.
     pub fn apply_config(&mut self, rx_config: &UnitConfig) -> Result<(), ConfigError> {
         rx_config.validate()?;

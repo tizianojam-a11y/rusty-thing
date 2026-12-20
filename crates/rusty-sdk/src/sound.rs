@@ -127,3 +127,35 @@ pub fn jingle(i: usize) {
 pub fn intensity(level: u8) {
     sys::sound(op::INTENSITY, level.min(2) as u32, 0).ok();
 }
+
+/// Accende o spegne il microfono. Serve il permesso `mic = yes` nella scheda dell'app, se no [`Error::Denied`].
+/// Accendendo, ciò che si era sentito prima si butta; quando l'app si chiude si spegne da sé.
+pub fn listen(on: bool) -> Result<(), Error> {
+    sys::sound(op::LISTEN, on as u32, 0).map(|_| ())
+}
+
+/// Copia in `out` i campioni sentiti dall'ultima volta (mono, 48 kHz) e dice quanti. Il sistema ne tiene due secondi.
+pub fn heard(out: &mut [i16]) -> usize {
+    sys::sound_samples(op::HEARD, out.as_ptr(), out.len()).unwrap_or(0) as usize
+}
+
+/// Il picco del microfono negli ultimi 5 ms, da 0 a 32767.
+pub fn level() -> u16 {
+    sys::sound(op::LEVEL, 0, 0).unwrap_or(0).min(32767) as u16
+}
+
+/// Mette in coda campioni da suonare così come sono (mono, 48 kHz): ne prende quanti ci stanno, fino a un secondo in
+/// tutto, e dice quanti.
+pub fn tape(samples: &[i16]) -> usize {
+    sys::sound_samples(op::TAPE, samples.as_ptr(), samples.len()).unwrap_or(0) as usize
+}
+
+/// Quanti campioni del nastro sono ancora da suonare: dice anche dove si è arrivati davvero.
+pub fn tape_left() -> u32 {
+    sys::sound(op::TAPE_LEFT, 0, 0).unwrap_or(0)
+}
+
+/// Ferma il nastro: ciò che resta in coda si butta.
+pub fn tape_stop() {
+    sys::sound(op::TAPE_STOP, 0, 0).ok();
+}

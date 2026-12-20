@@ -157,6 +157,13 @@ pub fn sound(operation: u32, a: u32, b: u32) -> Result<u32, Error> {
     Error::check(unsafe { ask(call::SOUND, [operation, a, b, 0]) }.0)
 }
 
+/// Le operazioni del suono che portano campioni: il microfono ([`rusty_abi::sound::HEARD`]) e il nastro
+/// ([`rusty_abi::sound::TAPE`]).
+pub fn sound_samples(operation: u32, at: *const i16, len: usize) -> Result<u32, Error> {
+    // SAFETY: il sistema legge o scrive al più `len` campioni da `at`, prima di tornare, e controlla la memoria.
+    Error::check(unsafe { ask(call::SOUND, [operation, at as u32, len as u32, 0]) }.0)
+}
+
 #[cfg_attr(not(feature = "alloc"), allow(dead_code))]
 pub fn sound_bank(bytes: &[u8]) -> Result<u32, Error> {
     // SAFETY: il sistema legge i byte detti, prima di tornare.

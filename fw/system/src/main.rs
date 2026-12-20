@@ -18,6 +18,8 @@ mod fonts;
 mod keep;
 mod lampo;
 mod memory;
+mod mic;
+mod tape;
 mod programs;
 mod sound;
 mod storage;
@@ -120,7 +122,7 @@ static MEM1: ConstStaticCell<LaneMemory> = ConstStaticCell::new(LaneMemory::new(
 static BOOT1: ConstStaticCell<esp_hal::system::Stack<4096>> = ConstStaticCell::new(esp_hal::system::Stack::new());
 // Pile misurate con tools/stacks.py (2026-12-19), più 1 KB per le interruzioni e un margine: la RAM interna che avanza
 // è delle app, che ne vogliono due pile ciascuna.
-static HELPER: ConstStaticCell<Stack<5120>> = ConstStaticCell::new(Stack::new());
+static HELPER: ConstStaticCell<Stack<6144>> = ConstStaticCell::new(Stack::new());
 static TOUCH: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static CAMERA: ConstStaticCell<Stack<{ 6 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static NET: ConstStaticCell<Stack<{ 12 * 1024 }>> = ConstStaticCell::new(Stack::new());
@@ -1115,8 +1117,9 @@ fn main() -> ! {
             tx: i2s.i2s_tx.with_bclk(p.GPIO12).with_ws(p.GPIO10).with_dout(p.GPIO9).build(),
             amp: Output::new(p.GPIO11, Level::Low, OutputConfig::default()),
             bus,
+            rx: i2s.i2s_rx.with_din(p.GPIO48).build(),
             #[cfg(feature = "cassa-test")]
-            rx: Some((i2s.i2s_rx.with_din(p.GPIO48).build(), loop_memory)),
+            loop_memory,
         }
     };
     rt::spawn("suono", PRIO_SOUND, Cpu::ProCpu, SOUND.take(), move || sound::run(sound_memory, sound_parts));
@@ -1237,7 +1240,7 @@ fn main() -> ! {
     let mut idle = Idle::new(None, rt::now());
     #[cfg(feature = "carico")]
     {
-        let quota = rusty_bundle::Quota { stack: 24, helper: 24, memory: 2 << 10, card: true, camera: false, net: false };
+        let quota = rusty_bundle::Quota { stack: 24, helper: 24, memory: 2 << 10, card: true, camera: false, mic: false, net: false };
         trip.start(rusty_bundle::Launch { id: "rusty.carico", quota, place: "", file: "" });
         let (_, note, baton) = trip.now();
         let stage = app::Stage {
@@ -1258,7 +1261,7 @@ fn main() -> ! {
         // Un'app installata copiandone la cartella: la si trova, apre un file per conto di un'altra, e si torna indietro.
         {
             let relay = [("relay", program!("relay"))];
-            let launch = Launch { id: relay[0].0, quota: rusty_bundle::Quota { stack: 24, helper: 24, memory: 4 << 10, card: true, camera: false, net: false }, place: "", file: "" };
+            let launch = Launch { id: relay[0].0, quota: rusty_bundle::Quota { stack: 24, helper: 24, memory: 4 << 10, card: true, camera: false, mic: false, net: false }, place: "", file: "" };
             let mut hosts = Hosts { hall: &mut hall, trip: &mut *trip, panel: &mut panel, light: &mut light, idle: &mut idle, lane: &mut lane, helper, preview: &mut preview };
             info!("prova: prepara, {:?}", hosts.travel(launch, &relay, screen));
             // Grande come un'app vera, per misurare quanto ci mette ad aprirsi.
@@ -1270,7 +1273,7 @@ fn main() -> ! {
         }
         let mut open = |(name, program): (&'static str, Program), card: bool, memory: u32| {
             let stack = match name { "wires" => 40, "letters" => 48, "pages" | "words" | "sheets" | "slides" => 64, _ => 24 };
-            let quota = rusty_bundle::Quota { stack, helper: stack, memory, card, camera: false, net: name == "wires" || card };
+            let quota = rusty_bundle::Quota { stack, helper: stack, memory, card, camera: false, mic: false, net: name == "wires" || card };
             trip.start(rusty_bundle::Launch { id: name, quota, place: "", file: "" });
             let (_, note, baton) = trip.now();
             let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, language: 0, opener: &|_| None, baton, preview: None, look: Default::default() };

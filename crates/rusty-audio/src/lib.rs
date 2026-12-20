@@ -13,6 +13,7 @@ pub mod bank;
 pub mod seq;
 pub mod sounds;
 pub mod synth;
+pub mod wav;
 
 use core::ops::Range;
 use seq::{Cursor, Sfx, Song, Step};
@@ -369,6 +370,8 @@ impl Audio {
 
 impl Echo {
     /// Aggiunge a `mix` quello che torna, e mette nella linea `wet` più il ritorno, girato di lato e un po' più scuro.
+    #[cfg_attr(feature = "ram", unsafe(link_section = ".rwtext.audio.echo"))]
+    #[inline(never)]
     fn run(&mut self, mix: &mut [f32], wet: &[f32]) {
         let (back, len) = (self.back, self.len);
         for (pair, send) in mix.as_chunks_mut::<2>().0.iter_mut().zip(wet.as_chunks::<2>().0) {

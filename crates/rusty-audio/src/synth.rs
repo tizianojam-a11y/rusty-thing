@@ -232,6 +232,11 @@ impl Voice {
 
     /// Aggiunge a `out` (stereo alternato) i prossimi campioni di questa voce, e la sua parte d'eco a `echo`, lungo
     /// quanto `out`.
+    ///
+    /// È il ciclo più caldo del suono: le pendenze dell'inviluppo e la forma d'onda si scelgono una volta ogni
+    /// [`CONTROL`] campioni, non a ogni campione (prima una divisione e una scelta dell'onda per campione).
+    #[cfg_attr(feature = "ram", unsafe(link_section = ".rwtext.audio.add"))]
+    #[inline(never)]
     pub fn add(&mut self, out: &mut [f32], echo: &mut [f32]) {
         for (chunk, echo) in out.chunks_mut(2 * CONTROL).zip(echo.chunks_mut(2 * CONTROL)) {
             if self.stage == Stage::Off {
@@ -239,73 +244,89 @@ impl Voice {
             }
             self.control();
             let e = self.instrument.envelope;
+            let slopes = Slopes { attack: Self::rate(e.attack), decay: Self::rate(e.decay) * (1.0 - e.sustain), sustain: e.sustain, release: Self::rate(e.release) };
             let dt = self.step as f32 / 4_294_967_296.0;
-            let send = self.send;
-            for (pair, wet) in chunk.as_chunks_mut::<2>().0.iter_mut().zip(echo.as_chunks_mut::<2>().0) {
-                match self.stage {
-                    Stage::Attack => {
-                        self.level += Self::rate(e.attack);
-                        if self.level >= 1.0 {
-                            self.level = 1.0;
-                            self.stage = Stage::Decay;
-                        }
-                    }
-                    Stage::Decay => {
-                        self.level -= Self::rate(e.decay) * (1.0 - e.sustain);
-                        if self.level <= e.sustain {
-                            self.level = e.sustain;
-                            self.stage = if e.sustain > 0.0 { Stage::Sustain } else { Stage::Off };
-                        }
-                    }
-                    Stage::Sustain => {}
-                    Stage::Release => {
-                        self.level -= Self::rate(e.release);
-                        if self.level <= 0.0 {
-                            self.level = 0.0;
-                            self.stage = Stage::Off;
-                        }
-                    }
-                    Stage::Off => break,
-                }
-                let t = self.phase as f32 / 4_294_967_296.0;
-                let y = match self.instrument.wave {
-                    Wave::Pulse(_) => {
-                        let d = self.duty;
+            match self.instrument.wave {
+                Wave::Pulse(_) => {
+                    let d = self.duty;
+                    // Togliendo la media la quadra stretta non sposta lo zero.
+                    let mean = 2.0 * d - 1.0;
+                    self.fill::<false>(chunk, echo, &slopes, |p, _| {
+                        let t = p as f32 / 4_294_967_296.0;
                         let naive = if t < d { 1.0 } else { -1.0 };
-                        // Togliendo la media la quadra stretta non sposta lo zero.
-                        naive + blep(t, dt) - blep((t - d + 1.0) % 1.0, dt) - (2.0 * d - 1.0)
-                    }
-                    Wave::Triangle => 4.0 * fabsf(t - 0.5) - 1.0,
-                    Wave::Saw => 2.0 * t - 1.0 - blep(t, dt),
-                    Wave::Noise { .. } => {
-                        if self.noise & 1 != 0 {
-                            1.0
-                        } else {
-                            -1.0
-                        }
-                    }
-                    Wave::Table(table) => table[(self.phase >> 27) as usize] as f32 / 128.0,
-                };
-                let (next, wrapped) = self.phase.overflowing_add(self.step);
-                self.phase = next;
-                if wrapped && let Wave::Noise { metal } = self.instrument.wave {
-                    // Registro a 15 bit: il bit nuovo è lo XOR dei due più bassi, o del più basso e del settimo per il ciclo
-                    // breve, quello metallico.
-                    let feedback = (self.noise ^ (self.noise >> if metal { 6 } else { 1 })) & 1;
-                    self.noise = self.noise >> 1 | feedback << 14;
+                        naive + blep(t, dt) - blep((t - d + 1.0) % 1.0, dt) - mean
+                    });
                 }
-                let s = y * self.level;
-                let (l, r) = (s * self.gains.0, s * self.gains.1);
-                pair[0] += l;
-                pair[1] += r;
-                if send > 0.0 {
-                    wet[0] += l * send;
-                    wet[1] += r * send;
-                }
+                Wave::Triangle => self.fill::<false>(chunk, echo, &slopes, |p, _| 4.0 * fabsf(p as f32 / 4_294_967_296.0 - 0.5) - 1.0),
+                Wave::Saw => self.fill::<false>(chunk, echo, &slopes, |p, _| {
+                    let t = p as f32 / 4_294_967_296.0;
+                    2.0 * t - 1.0 - blep(t, dt)
+                }),
+                Wave::Noise { .. } => self.fill::<true>(chunk, echo, &slopes, |_, noise| if noise & 1 != 0 { 1.0 } else { -1.0 }),
+                Wave::Table(table) => self.fill::<false>(chunk, echo, &slopes, |p, _| table[(p >> 27) as usize] as f32 / 128.0),
             }
             self.age += CONTROL as f32 * 1000.0 / RATE as f32;
         }
     }
+
+    /// I campioni di un pezzo da [`CONTROL`]: `wave` dà l'onda dalla fase (un giro in 2³²) e dal registro del rumore.
+    #[inline(always)]
+    fn fill<const NOISE: bool>(&mut self, chunk: &mut [f32], echo: &mut [f32], s: &Slopes, wave: impl Fn(u32, u16) -> f32) {
+        let send = self.send;
+        let metal = matches!(self.instrument.wave, Wave::Noise { metal: true });
+        for (pair, wet) in chunk.as_chunks_mut::<2>().0.iter_mut().zip(echo.as_chunks_mut::<2>().0) {
+            match self.stage {
+                Stage::Attack => {
+                    self.level += s.attack;
+                    if self.level >= 1.0 {
+                        self.level = 1.0;
+                        self.stage = Stage::Decay;
+                    }
+                }
+                Stage::Decay => {
+                    self.level -= s.decay;
+                    if self.level <= s.sustain {
+                        self.level = s.sustain;
+                        self.stage = if s.sustain > 0.0 { Stage::Sustain } else { Stage::Off };
+                    }
+                }
+                Stage::Sustain => {}
+                Stage::Release => {
+                    self.level -= s.release;
+                    if self.level <= 0.0 {
+                        self.level = 0.0;
+                        self.stage = Stage::Off;
+                    }
+                }
+                Stage::Off => break,
+            }
+            let y = wave(self.phase, self.noise);
+            let (next, wrapped) = self.phase.overflowing_add(self.step);
+            self.phase = next;
+            if NOISE && wrapped {
+                // Registro a 15 bit: il bit nuovo è lo XOR dei due più bassi, o del più basso e del settimo per il ciclo
+                // breve, quello metallico.
+                let feedback = (self.noise ^ (self.noise >> if metal { 6 } else { 1 })) & 1;
+                self.noise = self.noise >> 1 | feedback << 14;
+            }
+            let s = y * self.level;
+            let (l, r) = (s * self.gains.0, s * self.gains.1);
+            pair[0] += l;
+            pair[1] += r;
+            if send > 0.0 {
+                wet[0] += l * send;
+                wet[1] += r * send;
+            }
+        }
+    }
+}
+
+/// Di quanto si muove il livello a ogni campione, in ogni fase dell'inviluppo.
+struct Slopes {
+    attack: f32,
+    decay: f32,
+    sustain: f32,
+    release: f32,
 }
 
 #[cfg(test)]

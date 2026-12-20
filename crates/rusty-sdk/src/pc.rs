@@ -173,7 +173,15 @@ pub enum Heard {
     Intensity(u32),
     /// Un suono del sistema, numerato come `rusty_audio::sounds::Cue`.
     System(u32, (u8, i8, i8)),
+    /// Il microfono acceso o spento.
+    Listen(bool),
+    TapeStop,
 }
+
+/// Il microfono del PC: i test ci mettono i campioni che l'app sentirà.
+pub static MIC: Mutex<std::collections::VecDeque<i16>> = Mutex::new(std::collections::VecDeque::new());
+/// Il nastro del PC: i campioni che l'app ha mandato a suonare.
+pub static TAPE: Mutex<std::vec::Vec<i16>> = Mutex::new(std::vec::Vec::new());
 
 pub static HEARD: Mutex<std::vec::Vec<Heard>> = Mutex::new(std::vec::Vec::new());
 
@@ -185,10 +193,35 @@ pub fn sound(operation: u32, a: u32, b: u32) -> Result<u32, rusty_abi::Error> {
         op::JINGLE => Heard::Jingle(a),
         op::INTENSITY => Heard::Intensity(a),
         op::SYSTEM => Heard::System(a, op::unplay(b)),
+        op::LISTEN => Heard::Listen(a != 0),
+        op::TAPE_STOP => Heard::TapeStop,
+        op::LEVEL => return Ok(MIC.lock().unwrap().iter().take(240).map(|s| s.unsigned_abs() as u32).max().unwrap_or(0)),
+        op::TAPE_LEFT => return Ok(0),
         _ => return Err(rusty_abi::Error::Value),
     };
     HEARD.lock().unwrap().push(heard);
     Ok(0)
+}
+
+pub fn sound_samples(operation: u32, at: *const i16, len: usize) -> Result<u32, rusty_abi::Error> {
+    use rusty_abi::sound as op;
+    match operation {
+        op::HEARD => {
+            let mut mic = MIC.lock().unwrap();
+            let n = len.min(mic.len());
+            for k in 0..n {
+                // SAFETY: chi chiama dà `len` campioni scrivibili da `at` (lo fa `sound::heard` con una fetta).
+                unsafe { at.cast_mut().add(k).write(mic.pop_front().unwrap_or(0)) };
+            }
+            Ok(n as u32)
+        }
+        op::TAPE => {
+            // SAFETY: chi chiama dà `len` campioni leggibili da `at` (lo fa `sound::tape` con una fetta).
+            TAPE.lock().unwrap().extend_from_slice(unsafe { core::slice::from_raw_parts(at, len) });
+            Ok(len as u32)
+        }
+        _ => Err(rusty_abi::Error::Value),
+    }
 }
 
 /// La banca si legge davvero, come sulla scheda: così i suoi errori si vedono già sul PC.

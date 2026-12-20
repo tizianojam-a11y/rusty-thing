@@ -33,6 +33,8 @@ use static_cell::ConstStaticCell;
 use log::{info, warn};
 use rusty_audio::{Audio, BLOCK, ECHO, Play, bank::Bank, seq::Sfx, sounds};
 use rusty_bsp::{es8311, i2c::Bus};
+
+use crate::mic::Mic;
 use rusty_rt as rt;
 
 /// Un blocco: 5 ms.
@@ -53,7 +55,7 @@ const MIXER: usize = size_of::<Audio>().next_multiple_of(8);
 /// L'eco: mezzo secondo stereo a 16 bit.
 const ECHO_BYTES: usize = ECHO * 4;
 /// La memoria in PSRAM: buffer del DMA (allineato alla riga della cache), mixer, blocco, eco, banca delle app.
-pub const MEMORY: usize = DMA_BYTES + MIXER + BYTES + ECHO_BYTES + Bank::BYTES.next_multiple_of(8);
+pub const MEMORY: usize = DMA_BYTES + crate::mic::MEMORY + crate::tape::MEMORY + MIXER + BYTES + ECHO_BYTES + Bank::BYTES.next_multiple_of(8);
 const _: () = assert!(DMA_BYTES % LINE == 0);
 
 static LINKS: ConstStaticCell<InternalMemory<[DmaDescriptor; BLOCKS]>> =
@@ -183,9 +185,11 @@ pub struct Parts {
     pub tx: I2sTx<'static, Blocking>,
     pub amp: Output<'static>,
     pub bus: &'static Bus,
-    /// Il ritorno dal codec (DIN, GPIO48), per la prova della cassa senza cassa.
+    /// L'ingresso dal codec (DIN, GPIO48): il microfono ([`crate::mic`]).
+    pub rx: esp_hal::i2s::master::I2sRx<'static, Blocking>,
+    /// Con `cassa-test` l'ingresso serve prima alla prova della cassa senza cassa: questa è la sua memoria.
     #[cfg(feature = "cassa-test")]
-    pub rx: Option<(esp_hal::i2s::master::I2sRx<'static, Blocking>, &'static mut [u8])>,
+    pub loop_memory: &'static mut [u8],
 }
 
 enum State {
@@ -311,9 +315,13 @@ fn mono(left: i16, right: i16) -> i16 {
 
 /// Divide la memoria e prepara la cassa. A parte, perché il suo spazio sulla pila non si sommi a quello del ciclo.
 #[inline(never)]
-fn prepare(memory: &'static mut [u8], parts: Parts) -> (Speaker, &'static mut Audio, &'static mut [i16], &'static Bank) {
+fn prepare(memory: &'static mut [u8], tx: I2sTx<'static, Blocking>, amp: Output<'static>) -> (Speaker, &'static mut Audio, &'static mut [i16], &'static Bank, &'static mut [u8]) {
     assert!(memory.len() >= MEMORY && memory.as_ptr().align_offset(LINE) == 0);
     let (dma, rest) = memory.split_at_mut(DMA_BYTES);
+    // Dopo il DMA dell'uscita, multiplo della riga: anche l'anello del microfono comincia su una riga.
+    let (mic, rest) = rest.split_at_mut(crate::mic::MEMORY);
+    let (tape, rest) = rest.split_at_mut(crate::tape::MEMORY);
+    crate::tape::give(tape);
     let (audio, rest) = rest.split_at_mut(MIXER);
     let (block, rest) = rest.split_at_mut(BYTES);
     let (echo, bank) = rest.split_at_mut(ECHO_BYTES);
@@ -333,8 +341,8 @@ fn prepare(memory: &'static mut [u8], parts: Parts) -> (Speaker, &'static mut Au
     let bank: &'static Bank = HOME.init(Bank::new(bank).expect("memoria della banca dei suoni"));
     critical_section::with(|cs| BANK.borrow(cs).set(Some(bank)));
 
-    let speaker = Speaker { state: State::Idle(parts.tx, ring), amp: parts.amp, tail: 0, dma: 0, written: 0, last: 0, moved: 0, looked: 0, fresh: false, starts: 0, underruns: 0, late: 0 };
-    (speaker, audio, block, bank)
+    let speaker = Speaker { state: State::Idle(tx, ring), amp, tail: 0, dma: 0, written: 0, last: 0, moved: 0, looked: 0, fresh: false, starts: 0, underruns: 0, late: 0 };
+    (speaker, audio, block, bank, mic)
 }
 
 #[inline(never)]
@@ -371,7 +379,7 @@ fn check(bus: &'static Bus) {
 /// mix il codec riceverebbe `m + d`, e la prova lo direbbe.
 #[cfg(feature = "cassa-test")]
 #[inline(never)]
-fn loopback(speaker: &mut Speaker, block: &mut [i16], rx: esp_hal::i2s::master::I2sRx<'static, Blocking>, memory: &'static mut [u8]) {
+fn loopback(speaker: &mut Speaker, block: &mut [i16], rx: esp_hal::i2s::master::I2sRx<'static, Blocking>, memory: &'static mut [u8]) -> esp_hal::i2s::master::I2sRx<'static, Blocking> {
     use esp_hal::dma::{BurstSize, DmaRxBuf};
     // 64 blocchi (0,32 s): stanno tutti nella registrazione anche coi descrittori riempiti a metà.
     const SENT: usize = 64;
@@ -385,10 +393,17 @@ fn loopback(speaker: &mut Speaker, block: &mut [i16], rx: esp_hal::i2s::master::
     let memory = DmaAlignedMut::new(memory).expect("memoria della prova non allineata");
     let buf = match DmaRxBuf::new_with_min_burst(RX_LINKS.take().get_mut().unsize(), memory, BurstSize::Size64) {
         Ok(b) => b,
-        Err(e) => return warn!("cassa: prova, buffer di ricezione: {e:?}"),
+        Err(e) => {
+            warn!("cassa: prova, buffer di ricezione: {e:?}");
+            return rx;
+        }
     };
-    let Ok(transfer) = rx.read(buf) else {
-        return warn!("cassa: prova, il DMA in ricezione non parte");
+    let transfer = match rx.read(buf) {
+        Ok(t) => t,
+        Err((_, rx, _)) => {
+            warn!("cassa: prova, il DMA in ricezione non parte");
+            return rx;
+        }
     };
     let began = rt::now();
     let mut sent_at = 0;
@@ -405,7 +420,7 @@ fn loopback(speaker: &mut Speaker, block: &mut [i16], rx: esp_hal::i2s::master::
         speaker.push(block);
         b += 1;
     }
-    let (result, _rx, buf) = transfer.wait();
+    let (result, rx, buf) = transfer.wait();
     let (links, memory) = buf.split();
     memory.invalidate();
     links.invalidate();
@@ -424,7 +439,8 @@ fn loopback(speaker: &mut Speaker, block: &mut [i16], rx: esp_hal::i2s::master::
     let first = (0..frames.len() - 1).find(|&i| at(i) == (mixed(0).1, mixed(0).1) && at(i + 1) == (mixed(1).1, mixed(1).1));
     let Some(first) = first else {
         let raw: [(i16, i16); 6] = core::array::from_fn(|i| at(frames.iter().position(|f| *f != [0; 4]).unwrap_or(0) + i));
-        return warn!("cassa: prova ad anello, il primo campione non torna ({result:?}); i primi non nulli {raw:?}");
+        warn!("cassa: prova ad anello, il primo campione non torna ({result:?}); i primi non nulli {raw:?}");
+        return rx;
     };
     let (mut good, mut bad) = (0, [(0usize, (0i16, 0i16), 0i16); 10]);
     let mut bads = 0;
@@ -447,6 +463,7 @@ fn loopback(speaker: &mut Speaker, block: &mut [i16], rx: esp_hal::i2s::master::
         SENT * BLOCK,
         back.saturating_sub(sent_at)
     );
+    rx
 }
 
 /// Il ritorno dei dati su ASDOUT, acceso o spento. A parte da [`loopback`]: le due pile non si sommano.
@@ -492,23 +509,26 @@ fn hear(audio: &mut Audio, bank: &Bank, what: Ask) {
         Ask::Leave => {
             audio.quiet(&bank.span());
             audio.intensity(0);
+            crate::mic::want(false);
+            crate::tape::stop();
         }
         _ => {}
     }
 }
 
 pub fn run(memory: &'static mut [u8], parts: Parts) -> ! {
-    let (speaker, audio, block, bank) = boot(memory, parts);
-    serve(speaker, audio, block, bank)
+    let (speaker, audio, block, bank, mic) = boot(memory, parts);
+    serve(speaker, audio, block, bank, mic)
 }
 
 /// Prepara memoria e codec. A parte dal giro, così le loro cornici non si sommano.
 #[inline(never)]
-fn boot(memory: &'static mut [u8], #[allow(unused_mut)] mut parts: Parts) -> (Speaker, &'static mut Audio, &'static mut [i16], &'static Bank) {
-    let bus = parts.bus;
+fn boot(memory: &'static mut [u8], parts: Parts) -> (Speaker, &'static mut Audio, &'static mut [i16], &'static Bank, Mic) {
     #[cfg(feature = "cassa-test")]
-    let rx = parts.rx.take();
-    let (mut speaker, audio, block, bank) = prepare(memory, parts);
+    let Parts { tx, amp, bus, rx, loop_memory } = parts;
+    #[cfg(not(feature = "cassa-test"))]
+    let Parts { tx, amp, bus, rx } = parts;
+    let (mut speaker, audio, block, bank, mic_memory) = prepare(memory, tx, amp);
     // Il codec vuole MCLK acceso mentre lo si configura: il DMA gira con zeri, l'amplificatore resta spento.
     speaker.start();
     speaker.amp.set_low();
@@ -516,20 +536,27 @@ fn boot(memory: &'static mut [u8], #[allow(unused_mut)] mut parts: Parts) -> (Sp
         check(bus);
     }
     #[cfg(feature = "cassa-test")]
-    if let Some((rx, memory)) = rx
-        && feedback(bus, true)
-    {
-        loopback(&mut speaker, block, rx, memory);
+    let rx = if feedback(bus, true) {
+        let rx = loopback(&mut speaker, block, rx, loop_memory);
         feedback(bus, false);
-    }
+        rx
+    } else {
+        rx
+    };
     speaker.stop();
     speaker.starts = 0;
-    (speaker, audio, block, bank)
+    (speaker, audio, block, bank, Mic::new(rx, mic_memory))
 }
 
 #[inline(never)]
-fn serve(mut speaker: Speaker, audio: &'static mut Audio, block: &'static mut [i16], bank: &'static Bank) -> ! {
+fn serve(mut speaker: Speaker, audio: &'static mut Audio, block: &'static mut [i16], bank: &'static Bank, mut mic: Mic) -> ! {
     audio.effect(&sounds::BOOT);
+    #[cfg(feature = "mic-test")]
+    let test_until = {
+        crate::mic::want(true);
+        rt::now() + 12_000_000
+    };
+    let mut heard_at = rt::now();
     let mut next = rt::now();
     #[cfg(feature = "cast")]
     let mut casting = false;
@@ -554,9 +581,23 @@ fn serve(mut speaker: Speaker, audio: &'static mut Audio, block: &'static mut [i
             }
             casting = now;
         }
-        let sounding = !quiet || audio.busy();
-        if sounding && !speaker.playing() {
+        #[cfg(feature = "mic-test")]
+        if test_until <= rt::now() && crate::mic::wanted() {
+            crate::mic::want(false);
+        }
+        // Il microfono ha i clock dell'uscita: mentre qualcuno ascolta, la cassa gira (coi suoi zeri, se tace).
+        let listening = crate::mic::wanted();
+        let sounding = !quiet || audio.busy() || crate::tape::left() > 0;
+        if (sounding || listening) && !speaker.playing() {
             speaker.start();
+            if !sounding {
+                speaker.amp.set_low();
+            }
+        }
+        if listening && !mic.on() && speaker.playing() {
+            mic.start();
+        } else if !listening && mic.on() {
+            mic.stop();
         }
         // Il passo: il DMA mentre la cassa suona, l'orologio di sistema quando è ferma. Chi resta indietro più di
         // 50 ms riparte da adesso, invece di correre per recuperare.
@@ -575,6 +616,7 @@ fn serve(mut speaker: Speaker, audio: &'static mut Audio, block: &'static mut [i
         if sounding {
             let start = rt::now();
             audio.render(block);
+            crate::tape::mix(block);
             let took = rt::now() - start;
             (busy, worst, blocks) = (busy + took, worst.max(took), blocks + 1);
             #[cfg(feature = "cast")]
@@ -590,10 +632,16 @@ fn serve(mut speaker: Speaker, audio: &'static mut Audio, block: &'static mut [i
         } else if speaker.playing() {
             block.fill(0);
             speaker.push(block);
-            speaker.tail += 1;
+            speaker.tail = if listening { 0 } else { speaker.tail + 1 };
             if speaker.tail >= TAIL {
                 speaker.stop();
             }
+        }
+        mic.hear();
+        if mic.on() && rt::now() >= heard_at + 1_000_000 {
+            let (blocks, lost, peak, rms) = mic.report();
+            info!("microfono: {blocks} blocchi, {lost} persi; picco {peak:?}, medio {rms:?} (sinistro, destro); i primi {:?}", mic.raw());
+            heard_at = rt::now();
         }
         if blocks > 0 && rt::now() >= since + 10_000_000 {
             let mean = busy / blocks as u64;

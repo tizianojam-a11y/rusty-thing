@@ -7,5 +7,10 @@ repository = "https://github.com/tizianojam-a11y/rusty-thing"
 publish = false
 description = "Il suono del sistema: sintetizzatore chiptune, mixer a 48 kHz, brani a strati ed effetti, senza memoria dinamica."
 
+[features]
+# Il ciclo caldo nella RAM interna (`.rwtext`), per chi ha esp-hal e il suo linker. Il sistema non la usa: misurato sulla
+# scheda il 2026-12-20, il suono costa il 4% in meno ma le app perdono 8 KB di RAM interna e le pile dei giochi vanno in PSRAM.
+ram = []
+
 [dependencies]
 libm = "0.2"

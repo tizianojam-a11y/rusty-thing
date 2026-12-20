@@ -109,6 +109,8 @@ struct Front<'a> {
     frames: u32,
     /// Può usare la camera; e dove ne vuole l'anteprima, e se allo specchio.
     camera: bool,
+    /// Può ascoltare il microfono.
+    mic: bool,
     eye: Option<(usize, usize, bool)>,
 }
 
@@ -452,6 +454,54 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
             }
             op::INTENSITY => {
                 ask(Ask::Intensity(a.min(2) as u8));
+                Ok(0)
+            }
+            op::LISTEN => {
+                let front = self.front.as_ref().ok_or(Error::Busy)?;
+                if !front.mic {
+                    return Err(Error::Denied);
+                }
+                if (a != 0) != crate::mic::wanted() {
+                    info!("{}: {} il microfono", front.id, if a != 0 { "accende" } else { "spegne" });
+                }
+                crate::mic::want(a != 0);
+                Ok(0)
+            }
+            op::HEARD => {
+                if !self.front.as_ref().is_some_and(|f| f.mic) {
+                    return Err(Error::Denied);
+                }
+                let bytes = b.checked_mul(2).ok_or(Error::Pointer)?;
+                if b > 0 && !self.memory.holds(a, bytes, true) {
+                    return Err(Error::Pointer);
+                }
+                // SAFETY: memoria dell'app, scrivibile, controllata qui sopra, allineata a 2 (lo controlla `align_to`).
+                let out = if b == 0 { &mut [][..] } else { unsafe { core::slice::from_raw_parts_mut(a as *mut u8, bytes as usize) } };
+                // SAFETY: due byte qualunque sono un campione valido.
+                let (head, out, _) = unsafe { out.align_to_mut::<i16>() };
+                if !head.is_empty() {
+                    return Err(Error::Pointer);
+                }
+                Ok(crate::mic::take(out).0 as u32)
+            }
+            op::LEVEL => Ok(if self.front.as_ref().is_some_and(|f| f.mic) { crate::mic::level() } else { 0 }),
+            op::TAPE => {
+                let bytes = b.checked_mul(2).ok_or(Error::Pointer)?;
+                if b > 0 && !self.memory.holds(a, bytes, false) {
+                    return Err(Error::Pointer);
+                }
+                // SAFETY: memoria dell'app, controllata qui sopra.
+                let samples = if b == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(a as *const u8, bytes as usize) } };
+                // SAFETY: due byte qualunque sono un campione valido.
+                let (head, samples, _) = unsafe { samples.align_to::<i16>() };
+                if !head.is_empty() {
+                    return Err(Error::Pointer);
+                }
+                Ok(crate::tape::put(samples) as u32)
+            }
+            op::TAPE_LEFT => Ok(crate::tape::left()),
+            op::TAPE_STOP => {
+                crate::tape::stop();
                 Ok(0)
             }
             _ => Err(Error::Value),
@@ -999,7 +1049,7 @@ impl Hall {
             memory: &memory,
             space: &space,
             blits: lane.blits(),
-            front: Some(Front { stage, helper, sp: stack_2 + pile_2, card: quota.card, net: quota.net, id: name, held, frames: 0, camera: quota.camera, eye: None }),
+            front: Some(Front { stage, helper, sp: stack_2 + pile_2, card: quota.card, net: quota.net, id: name, held, frames: 0, camera: quota.camera, mic: quota.mic, eye: None }),
             screen: Task::current(),
             photo: None,
         };

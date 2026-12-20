@@ -46,6 +46,8 @@ h264-test = ["dep:rusty-cast"]
 aes-test = ["dep:rusty-cast"]
 # Prova della cassa senza cassa: il codec rimanda i campioni ricevuti, si confrontano (fw/system/src/sound.rs).
 cassa-test = []
+# Il microfono acceso per 12 s all'avvio, coi dati grezzi nel registro ogni secondo.
+mic-test = []
 # La trasmissione dello schermo a un ricevitore in LAN (piano T): tools/cast o crates/rusty-cast-pc.
 cast = ["dep:rusty-cast", "rusty-net/cast"]
 
