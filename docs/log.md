@@ -6,6 +6,23 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: musiche lunghe, scritte con le tecniche dei chip
+
+- **Perché non i MIDI dei classici**: le musiche dei giochi NES e Game Boy hanno ancora i diritti dei loro autori, e i
+  giochi di Rusty sono nostri. Si prende il mestiere, non le note: forma, strumenti e trucchi dei compositori a 8 bit.
+- **Il sintetizzatore impara due cose dei chip**: la larghezza della quadra a passi (`Instrument::duty`, `duty_ms`: la
+  melodia attacca piena e si fa nasale dopo 24 ms, il suono tipico delle console) e la dinamica scritta nel testo (nota
+  con l'iniziale minuscola piano, con `!` accentata: note fantasma, accenti della parata, l'eco finta). Banca `RSB2`. Le
+  musiche di prima escono identiche bit per bit col formato nuovo.
+- **Cinque musiche riscritte, 32 battute l'una** in forma A-A-B-A (prima giravano su 4-8 battute): da 55 a 77 secondi
+  prima di ripetersi. Il vicolo con un ponte in Do maggiore e un assolo blues, i tetti con un ponte in Sol maggiore, il
+  porto con un ponte in Si minore, Rustis con le corse di semicrome e una parte che spinge, la marcia di Troopers con un
+  trio in Fa minore. Bassi che camminano e si avvicinano di un semitono, accordi con le note guida (terza e settima), due
+  voci che non vanno mai all'unisono, una seconda voce sotto la melodia nello strato intenso, il giro del rullante ogni
+  otto battute. Melodie controllate battuta per battuta contro gli accordi (solo note dell'accordo, none, tredicesime e
+  note di passaggio sui tempi forti). Nessun campione tagliato, neanche con gli effetti sopra.
+- **Da sentire**: sul tablet, e se piacciono si fanno anche le sigle.
+
 ## 2026-12-20: il microfono si sente; le app possono ascoltarlo e riascoltare
 
 - **Il microfono**: il codec ES8311 manda il suo ADC su ASDOUT, che arriva al P4 su GPIO48; il ricevitore I2S prende i

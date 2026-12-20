@@ -5,7 +5,7 @@
 //! insieme a quelli del sistema. Lo stesso fanno le console col loro programma del suono: il gioco gli passa i dati e
 //! poi solo i comandi.
 //!
-//! Il formato, tutto little-endian: `RSB1`, il numero degli effetti e quello dei brani (un byte l'uno), poi gli effetti
+//! Il formato, tutto little-endian: `RSB2`, il numero degli effetti e quello dei brani (un byte l'uno), poi gli effetti
 //! e i brani.
 //! - effetto: strumento, testo, `step_ms`, `volume`, `pan` (f32), un byte 0 o 1 e, con 1, strumento e testo dello strato
 //!   sotto;
@@ -13,7 +13,7 @@
 //! - traccia: strumento, testo, `volume`, `pan` (f32), `layer` (u8), `transpose` (i8);
 //! - strumento: l'onda (u8: 0 quadra e poi `duty` in f32, 1 triangolo, 2 dente di sega, 3 rumore e poi `metal` in u8,
 //!   4 disegnata e poi 32 byte), l'inviluppo (4 f32), `volume`, il vibrato (3 f32), l'arpeggio (u8 lunghezza e i suoi
-//!   byte), `arp_ms`, `slide`, `sweep`, `echo` (f32);
+//!   byte), `arp_ms`, `slide`, `sweep`, `echo` (f32), la larghezza a passi (u8 lunghezza e i suoi byte) e `duty_ms` (f32);
 //! - testo: la lunghezza (u16) e i byte, UTF-8.
 //!
 //! Chi legge non si fida: ogni numero deve essere finito e viene stretto nel suo campo, ogni testo deve essere UTF-8, e
@@ -24,7 +24,8 @@ use crate::synth::{Envelope, Instrument, Wave};
 use core::mem::MaybeUninit;
 use core::ops::Range;
 
-const MAGIC: &[u8; 4] = b"RSB1";
+/// 2: la larghezza della quadra a passi ([`Instrument::duty`]).
+const MAGIC: &[u8; 4] = b"RSB2";
 /// Effetti in una banca.
 pub const EFFECTS: usize = 64;
 /// Brani in una banca.
@@ -235,6 +236,10 @@ impl Writer<'_> {
         for v in [i.arp_ms, i.slide, i.sweep, i.echo] {
             self.f32(v);
         }
+        let duty = &i.duty[..i.duty.len().min(ARP)];
+        self.u8(duty.len() as u8);
+        self.bytes(duty);
+        self.f32(i.duty_ms);
     }
 }
 
@@ -357,18 +362,27 @@ impl Loader<'_, '_> {
         let envelope = Envelope { attack: r.f32(0.0, 10_000.0)?, decay: r.f32(0.0, 10_000.0)?, sustain: r.f32(0.0, 1.0)?, release: r.f32(0.0, 10_000.0)? };
         let volume = r.f32(0.0, 2.0)?;
         let vibrato = (r.f32(0.0, 12.0)?, r.f32(0.0, 50.0)?, r.f32(0.0, 10_000.0)?);
-        let n = (r.u8()? as usize).min(ARP);
-        let from = r.take(n)?;
+        let arp = self.steps()?;
+        let r = &mut self.r;
+        let (arp_ms, slide, sweep, echo) = (r.f32(0.0, 10_000.0)?, r.f32(-2000.0, 2000.0)?, r.f32(-50.0, 50.0)?, r.f32(0.0, 1.0)?);
+        let duty = self.steps()?;
+        // SAFETY: stessi byte, letti come senza segno; le larghezze si stringono quando si suonano.
+        let duty: &'static [u8] = unsafe { core::slice::from_raw_parts(duty.as_ptr().cast(), duty.len()) };
+        let duty_ms = self.r.f32(0.0, 10_000.0)?;
+        Ok(Instrument { wave, envelope, volume, vibrato, arp, arp_ms, slide, sweep, duty, duty_ms, echo })
+    }
+
+    /// Una lista di passi (arpeggio o larghezze): lunghezza in un byte e i byte, copiati nella banca.
+    fn steps(&mut self) -> Result<&'static [i8], Bad> {
+        let n = (self.r.u8()? as usize).min(ARP);
+        let from = self.r.take(n)?;
         let to = self.s.arps.get_mut(self.arps..self.arps + n).ok_or(Bad::Full)?;
         for (v, b) in to.iter_mut().zip(from) {
             *v = *b as i8;
         }
-        // SAFETY: arpeggio appena scritto nella banca, `'static`.
-        let arp: &'static [i8] = if n == 0 { &[] } else { unsafe { core::slice::from_raw_parts(to.as_ptr(), n) } };
         self.arps += n;
-        let r = &mut self.r;
-        let (arp_ms, slide, sweep, echo) = (r.f32(0.0, 10_000.0)?, r.f32(-2000.0, 2000.0)?, r.f32(-50.0, 50.0)?, r.f32(0.0, 1.0)?);
-        Ok(Instrument { wave, envelope, volume, vibrato, arp, arp_ms, slide, sweep, echo })
+        // SAFETY: passi appena scritti nella banca, `'static`.
+        Ok(if n == 0 { &[] } else { unsafe { core::slice::from_raw_parts(to.as_ptr(), n) } })
     }
 }
 

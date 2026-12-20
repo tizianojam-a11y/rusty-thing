@@ -254,18 +254,18 @@ impl Audio {
                 continue;
             }
             let note = match step {
-                Some(Step::Note(n)) => Some(n + track.transpose as f32),
-                Some(Step::Again) => p.cursors[i].last,
+                Some(Step::Note(n, v)) => Some((n + track.transpose as f32, v)),
+                Some(Step::Again) => p.cursors[i].last.map(|n| (n, 1.0)),
                 Some(Step::Off) => {
                     voice.release();
                     None
                 }
                 _ => None,
             };
-            if let Some(n) = note {
+            if let Some((n, v)) = note {
                 p.cursors[i].last = Some(n);
                 self.clock += 1;
-                voice.start(&track.instrument, n, track.volume, track.pan, self.clock);
+                voice.start(&track.instrument, n, track.volume * v, track.pan, self.clock);
             }
         }
         p.row += 1;
@@ -290,10 +290,10 @@ impl Audio {
                     let Some((instrument, notes)) = layer else { continue };
                     let voice = &mut self.voices[MUSIC + 2 * slot + k];
                     match effect.cursors[k].next(notes, false) {
-                        Some(Step::Note(n)) => {
+                        Some(Step::Note(n, v)) => {
                             effect.cursors[k].last = Some(n);
                             self.clock += 1;
-                            voice.start(instrument, n + transpose, volume, pan, self.clock);
+                            voice.start(instrument, n + transpose, volume * v, pan, self.clock);
                             more = true;
                         }
                         Some(Step::Again) => {

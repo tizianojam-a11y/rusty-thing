@@ -2,10 +2,16 @@
 //! tracker e suonato dal sintetizzatore del sistema.
 //!
 //! - **Il vicolo**: jazz di notte in La minore, in swing (12 passi a battuta, le crome lunga-corta), basso che cammina a
-//!   semiminime, accordi sul due e sul quattro, il piatto ride. La melodia è un gatto che sgattaiola.
+//!   semiminime, accordi sul due e sul quattro, il piatto ride. La melodia è un gatto che sgattaiola, poi un ponte e un
+//!   assolo blues.
 //! - **I tetti**: Mi minore lento, sognante: arpeggi di campanella con tanta eco sotto la luna, il basso lungo, la batteria a
-//!   metà tempo.
+//!   metà tempo, e un ponte in Sol maggiore.
 //! - **Il porto**: Re maggiore all'alba, in dodici ottavi come una giga di marinai: basso a salti, melodia che sale col sole.
+//!
+//! Ogni musica dura 32 battute in forma A-A-B-A, come le canzoni e le musiche delle console: più di un minuto prima di
+//! ripetersi. Le tecniche sono quelle dei musicisti dei chip a 8 bit: la quadra della melodia attacca piena e si fa nasale
+//! nei primi istanti, il vibrato arriva dopo, le note fantasma piano (minuscole nel testo) fanno il groove, e alla fine di
+//! ogni otto battute il rullante fa il giro.
 //!
 //! Ogni musica ha tre strati: calmo (sul titolo e in pausa), pieno (si corre), intenso (l'ultimo quarto del livello).
 //! Gli effetti cadono dove succedono: una moneta a destra dello schermo si sente a destra.
@@ -16,7 +22,7 @@ use rusty_sdk::sound::{self, Envelope, Instrument, Play, Sfx, Song, Track, Wave}
 // Gli strumenti.
 
 /// La voce della melodia: quadra a un quarto, vibrato che arriva dopo, un po' d'eco.
-const LEAD: Instrument = Instrument { vibrato: (0.12, 5.5, 160.0), echo: 0.25, ..Instrument::new(Wave::Pulse(0.25), Envelope { attack: 2.0, decay: 180.0, sustain: 0.55, release: 70.0 }, 0.26) };
+const LEAD: Instrument = Instrument { duty: &[4, 2], duty_ms: 24.0, vibrato: (0.12, 5.5, 160.0), echo: 0.25, ..Instrument::new(Wave::Pulse(0.25), Envelope { attack: 2.0, decay: 180.0, sustain: 0.55, release: 70.0 }, 0.26) };
 /// Il basso che cammina: quadra piena, pizzicata.
 const WALK: Instrument = Instrument::new(Wave::Pulse(0.5), Envelope { attack: 1.0, decay: 260.0, sustain: 0.25, release: 40.0 }, 0.3);
 /// Il basso lungo: triangolo.
@@ -33,8 +39,10 @@ const GLASS: [i8; 32] = [
 const MOON: Instrument = Instrument { echo: 0.55, ..Instrument::new(Wave::Table(&GLASS), Envelope::pluck(420.0), 0.2) };
 /// La melodia dei tetti: la stessa campanella, tenuta e con vibrato.
 const STAR: Instrument = Instrument { vibrato: (0.1, 4.5, 250.0), echo: 0.45, ..Instrument::new(Wave::Table(&GLASS), Envelope { attack: 8.0, decay: 600.0, sustain: 0.4, release: 300.0 }, 0.3) };
-/// L'arpeggio veloce degli strati alti.
-const ARP: Instrument = Instrument { echo: 0.4, ..Instrument::new(Wave::Pulse(0.125), Envelope::pluck(80.0), 0.09) };
+/// La seconda voce sotto la melodia, nello strato intenso: quadra sottile, più piano, dall'altra parte.
+const SECOND: Instrument = Instrument { duty: &[2, 1], duty_ms: 30.0, vibrato: (0.08, 5.5, 200.0), echo: 0.3, ..Instrument::new(Wave::Pulse(0.125), Envelope { attack: 2.0, decay: 160.0, sustain: 0.45, release: 60.0 }, 0.16) };
+/// La seconda campanella dei tetti.
+const BELL: Instrument = Instrument { echo: 0.5, ..Instrument::new(Wave::Table(&GLASS), Envelope { attack: 8.0, decay: 500.0, sustain: 0.3, release: 250.0 }, 0.18) };
 /// La fisarmonica del porto: quadra che si allarga piano.
 const BELLOWS: Instrument = Instrument { sweep: 0.6, vibrato: (0.06, 6.0, 40.0), ..Instrument::new(Wave::Pulse(0.2), Envelope { attack: 15.0, decay: 200.0, sustain: 0.6, release: 90.0 }, 0.1) };
 const KICK: Instrument = Instrument { slide: -150.0, ..Instrument::new(Wave::Triangle, Envelope::pluck(90.0), 0.8) };
@@ -67,8 +75,11 @@ const fn sfx(instrument: Instrument, notes: &'static str, step_ms: f32) -> Sfx {
     Sfx { instrument, notes, step_ms, volume: 1.0, pan: 0.0, under: None }
 }
 
-/// Il vicolo: Am7, D7, Am7, E7; la melodia gira su otto battute. 12 passi a battuta: ogni tempo ha tre passi, e le crome
-/// in swing stanno sul primo e sul terzo.
+/// Il vicolo, 32 battute in swing (12 passi a battuta, le crome lunga-corta): A, A con la risposta in alto, un ponte in Do
+/// maggiore (Dm7 G7 Cmaj7 Fmaj7, poi Bm7♭5 E7), A che sale, e un assolo blues sulla scala di La. Il basso cammina a
+/// semiminime e si avvicina a ogni accordo di un semitono; gli accordi sono le note guida (terza e settima) sul due e sul
+/// quattro, il Charleston ogni quarta battuta. Nello strato intenso la seconda voce sotto la melodia e il rullante con le
+/// note fantasma e il giro alla fine di ogni otto battute.
 const ALLEY: Song = Song {
     bpm: 132.0,
     rows: 12,
@@ -76,65 +87,142 @@ const ALLEY: Song = Song {
     tracks: &[
         track(
             WALK,
-            "A2 . . C3 . . E3 . . G3 . .
-             F#3 . . E3 . . D3 . . C3 . .
-             A2 . . B2 . . C3 . . E3 . .
-             D3 . . B2 . . G#2 . . E2 . .",
+            "A2 . . C3 . . E3 . . G3 . . F#3 . . E3 . . D3 . . C3 . .
+             A2 . . B2 . . C3 . . D#3 . . E3 . . D3 . . B2 . . G#2 . .
+             A2 . . C3 . . E3 . . Eb3 . . D3 . . F#2 . . A2 . . C3 . .
+             F2 . . A2 . . E2 . . G#2 . . A2 . . E2 . . F#2 . . C#3 . .
+             D3 . . F3 . . A2 . . Ab2 . . G2 . . B2 . . D3 . . B2 . .
+             C3 . . E3 . . G3 . . E3 . . F3 . . E3 . . D3 . . C3 . .
+             B2 . . D3 . . F3 . . D#3 . . E3 . . B2 . . G#2 . . E2 . .
+             A2 . . C3 . . D3 . . D#3 . . E3 . . D3 . . B2 . . G#2 . .
+             A2 . . C3 . . E3 . . G3 . . F#3 . . E3 . . D3 . . C3 . .
+             A2 . . B2 . . C3 . . D#3 . . E3 . . D3 . . B2 . . G#2 . .
+             A2 . . C3 . . E3 . . Eb3 . . D3 . . F#2 . . A2 . . C3 . .
+             F2 . . A2 . . E2 . . G#2 . . A2 . . E2 . . G2 . . G#2 . .
+             A2 . . C3 . . E3 . . G3 . . D3 . . C3 . . B2 . . Bb2 . .
+             A2 . . E3 . . G3 . . E3 . . D3 . . F#3 . . A2 . . E2 . .
+             F2 . . A2 . . C3 . . Eb3 . . E3 . . D3 . . B2 . . G#2 . .
+             A2 . . C3 . . E3 . . G3 . . E3 . . D3 . . B2 . . G#2 . .",
             1.0,
             0.0,
             0,
         ),
         track(
             STAB,
-            ". . . G4 - . . . . G4 - .
-             . . . F#4 - . . . . F#4 - .
-             . . . G4 - . . . . G4 - .
-             . . . G#4 - . . . . G#4 - .",
+            ". . . G4 - . . . . G4 - . . . . F#4 - . . . . F#4 - .
+             . . . G4 - . . . . G4 - . G#4 - . . . G#4 - . . . . .
+             . . . G4 - . . . . G4 - . . . . F#4 - . . . . F#4 - .
+             . . . A4 - . . . . G#4 - . F#4 - . . . F#4 - . . . . .
+             . . . F4 - . . . . F4 - . . . . F4 - . . . . F4 - .
+             . . . E4 - . . . . E4 - . E4 - . . . E4 - . . . . .
+             . . . A4 - . . . . A4 - . . . . G#4 - . . . . G#4 - .
+             . . . G4 - . . . . G4 - . G#4 - . . . G#4 - . . . . .
+             . . . G4 - . . . . G4 - . . . . F#4 - . . . . F#4 - .
+             . . . G4 - . . . . G4 - . G#4 - . . . G#4 - . . . . .
+             . . . G4 - . . . . G4 - . . . . F#4 - . . . . F#4 - .
+             . . . A4 - . . . . G#4 - . F#4 - . . . F#4 - . . . . .
+             . . . G4 - . . . . G4 - . . . . F#4 - . . . . F#4 - .
+             . . . G4 - . . . . G4 - . F#4 - . . . F#4 - . . . . .
+             . . . A4 - . . . . A4 - . . . . G#4 - . . . . G#4 - .
+             . . . G4 - . . . . G4 - . G#4 - . . . G#4 - . . . . .",
             1.0,
             -0.3,
             0,
         ),
         track(
             STAB,
-            ". . . C5 - . . . . C5 - .
-             . . . C5 - . . . . C5 - .
-             . . . C5 - . . . . C5 - .
-             . . . D5 - . . . . D5 - .",
+            ". . . C5 - . . . . C5 - . . . . C5 - . . . . C5 - .
+             . . . C5 - . . . . C5 - . D5 - . . . D5 - . . . . .
+             . . . C5 - . . . . C5 - . . . . C5 - . . . . C5 - .
+             . . . Eb5 - . . . . D5 - . C5 - . . . C5 - . . . . .
+             . . . C5 - . . . . C5 - . . . . B4 - . . . . B4 - .
+             . . . B4 - . . . . B4 - . A4 - . . . A4 - . . . . .
+             . . . D5 - . . . . D5 - . . . . D5 - . . . . D5 - .
+             . . . C5 - . . . . C5 - . D5 - . . . D5 - . . . . .
+             . . . C5 - . . . . C5 - . . . . C5 - . . . . C5 - .
+             . . . C5 - . . . . C5 - . D5 - . . . D5 - . . . . .
+             . . . C5 - . . . . C5 - . . . . C5 - . . . . C5 - .
+             . . . Eb5 - . . . . D5 - . C5 - . . . C5 - . . . . .
+             . . . C5 - . . . . C5 - . . . . C5 - . . . . C5 - .
+             . . . C5 - . . . . C5 - . C5 - . . . C5 - . . . . .
+             . . . Eb5 - . . . . Eb5 - . . . . D5 - . . . . D5 - .
+             . . . C5 - . . . . C5 - . D5 - . . . D5 - . . . . .",
             1.0,
             0.3,
             0,
         ),
         track(
             LEAD,
-            "E5 . G5 A5 . . C6 . A5 G5 . E5
-             F#5 . . A5 . F#5 D5 . . - . .
-             E5 . G5 A5 . C6 B5 . A5 G5 . .
-             G#5 . . B5 . . E5 . . - . .
-             A5 . C6 E6 . . D6 . C6 A5 . .
-             F#5 . A5 C6 . . A5 . F#5 D5 . .
-             E5 . E5 G5 . A5 C6 . B5 A5 . G5
-             B5 . . G#5 . . E5 . . - . .",
+            "E5 . G5 A5 . . C6 . A5 G5 . E5 F#5 . . A5 . F#5 D5 . . - . .
+             E5 . G5 A5 . C6 B5 . A5 G5 . . G#5 . . B5 . . E5 . . - . .
+             A5 . C6 E6 . . D6 . C6 A5 . . F#5 . A5 C6 . . A5 . F#5 D5 . .
+             Eb5 . F5 A5 . C6 B5 . G#5 E5 . . A5 . . . . . - . . D5 . E5
+             F5 . . A5 . . C6 . . . . . B5 . . . . . A5 . G5 F5 . .
+             E5 . . G5 . . B5 . . . . . A5 . . . . . G5 . F5 E5 . .
+             D5 . . F5 . . A5 . . . . . G#5 . . . . . F5 . E5 D5 . .
+             C5 . . E5 . . A5 . . C6 . . B5 . . . . . G#5 . . E5 . .
+             E5 . G5 A5 . . C6 . A5 G5 . E5 F#5 . A5 C6 . . D6 . C6 A5 . .
+             E5 . G5 A5 . C6 E6 . D6 C6 . A5 B5 . . G#5 . . E5 . . - . .
+             A5 . C6 E6 . . G6 . E6 C6 . . D6 . . C6 . . A5 . F#5 D5 . .
+             C6 . A5 F5 . Eb5 D5 . B4 G#4 . . A4 . . . . . - . . . . .
+             A5 C6 D6 Eb6 D6 C6 A5 . G5 A5 . . F#5 . A5 C6 . D6 . . C6 A5 . F#5
+             E6 . D6 C6 . A5 G5 . A5 C6 . . D6 . . . . . C6 A5 F#5 D5 . .
+             Eb6 . . C6 . . A5 . F5 Eb5 . . D5 . E5 G#5 . B5 D6 . . B5 . .
+             C6 . B5 A5 . G5 E5 . . A5 . . G#5 . . . . . B5! . . - . .",
             1.0,
             0.1,
             1,
         ),
-        track(KICK, "C3 - . . . . C3 - . . . .", 1.0, 0.0, 1),
-        track(RIDE, "D8 - . D8 - D8 D8 - . D8 - D8", 1.0, 0.35, 1),
-        track(SNARE, ". . . F#6 - . . . . F#6 - .", 1.0, -0.1, 2),
         track(
-            ARP,
-            "A4 C5 E5 G5 E5 C5 A4 C5 E5 G5 E5 C5
-             D4 F#4 A4 C5 A4 F#4 D4 F#4 A4 C5 A4 F#4
-             A4 C5 E5 G5 E5 C5 A4 C5 E5 G5 E5 C5
-             E4 G#4 B4 D5 B4 G#4 E4 G#4 B4 D5 B4 G#4",
+            KICK,
+            "C3 - . . . . C3 - . . . . C3 - . . . . C3 - . . . .
+             C3 - . . . . C3 - . . . . C3 - . . . . C3 - . . . .
+             C3 - . . . . C3 - . . . . C3 - . . . . C3 - . . . .
+             C3 - . . . . C3 - . . . . C3 - . . . . C3 - . C3 - .",
             1.0,
+            0.0,
+            1,
+        ),
+        track(RIDE, "D8 - . D8 - d8 D8 - . D8 - d8", 1.0, 0.35, 1),
+        track(
+            SNARE,
+            ". . . F#6 - . . . f#6 F#6 - . . . . F#6 - . . . f#6 F#6 - .
+             . . . F#6 - . . . f#6 F#6 - . . . . F#6 - . . . f#6 F#6 - .
+             . . . F#6 - . . . f#6 F#6 - . . . . F#6 - . . . f#6 F#6 - .
+             . . . F#6 - . . . f#6 F#6 - . . . . F#6 - . f#6 f#6 F#6 F#6 F#6 F#6!",
+            1.0,
+            -0.1,
+            2,
+        ),
+        track(
+            SECOND,
+            "C5 . E5 E5 . . A5 . E5 E5 . C5 D5 . . F#5 . D5 A4 . . - . .
+             C5 . E5 E5 . A5 G5 . E5 E5 . . E5 . . G#5 . . B4 . . - . .
+             E5 . A5 C6 . . A5 . A5 E5 . . D5 . F#5 A5 . . F#5 . D5 A4 . .
+             C5 . C5 F5 . A5 G#5 . E5 B4 . . F#5 . . . . . - . . A4 . C5
+             D5 . . F5 . . A5 . . . . . G5 . . . . . F5 . D5 D5 . .
+             C5 . . E5 . . G5 . . . . . F5 . . . . . E5 . C5 C5 . .
+             B4 . . D5 . . F5 . . . . . E5 . . . . . D5 . B4 B4 . .
+             A4 . . C5 . . E5 . . A5 . . G#5 . . . . . E5 . . B4 . .
+             C5 . E5 E5 . . A5 . E5 E5 . C5 D5 . F#5 A5 . . A5 . A5 F#5 . .
+             C5 . E5 E5 . A5 C6 . A5 A5 . E5 G#5 . . E5 . . B4 . . - . .
+             E5 . A5 C6 . . E6 . C6 A5 . . A5 . . A5 . . F#5 . D5 A4 . .
+             A5 . F5 C5 . C5 B4 . G#4 E4 . . F#4 . . . . . - . . . . .
+             E5 A5 A5 C6 A5 A5 E5 . E5 E5 . . D5 . F#5 A5 . A5 . . A5 F#5 . D5
+             C6 . A5 A5 . E5 E5 . E5 A5 . . A5 . . . . . A5 F#5 D5 A4 . .
+             C6 . . A5 . . F5 . C5 C5 . . B4 . B4 E5 . G#5 B5 . . G#5 . .
+             A5 . G5 E5 . E5 C5 . . E5 . . E5 . . . . . G#5 . . - . .",
+            0.8,
             -0.45,
             2,
         ),
     ],
 };
 
-/// I tetti: Em, Cmaj7, Am7, B7, lento, con l'eco lunga.
+/// I tetti, 32 battute lente in Mi minore sotto la luna: A (Em Cmaj7 Am7 B7), un ponte in Sol maggiore che si apre, A con la
+/// melodia che parte dall'alto, e una coda che scende (Cmaj7 Bm7 Am7 D) e torna a casa. La campanella arpeggia le quattro
+/// note di ogni accordo, il triangolo tiene il basso con l'ottava e la quinta, e nello strato intenso una seconda
+/// campanella canta sotto la melodia.
 const ROOFS: Song = Song {
     bpm: 100.0,
     rows: 16,
@@ -142,55 +230,141 @@ const ROOFS: Song = Song {
     tracks: &[
         track(
             DEEP,
-            "E2 . . . . . . . E3 . . . B2 . . .
-             C2 . . . . . . . C3 . . . G2 . . .
-             A1 . . . . . . . A2 . . . E2 . . .
-             B1 . . . . . . . B2 . . . F#2 . D#2 .",
+            "E2 . . . . . . . E3 . . . B2 . . . C2 . . . . . . . C3 . . . G2 . . .
+             A1 . . . . . . . A2 . . . E2 . . . B1 . . . . . . . B2 . . . F#2 . . .
+             E2 . . . . . . . E3 . . . B2 . . . C2 . . . . . . . C3 . . . G2 . . .
+             A1 . . . . . . . A2 . . . E2 . . . B1 . . . . . . . B2 . . . F#2 . D#2 .
+             G1 . . . . . . . G2 . . . D2 . . . D2 . . . . . . . D3 . . . A2 . . .
+             E2 . . . . . . . E3 . . . B2 . . . C2 . . . . . . . C3 . . . G2 . . .
+             A1 . . . . . . . A2 . . . E2 . . . D2 . . . . . . . D3 . . . A2 . . .
+             G1 . . . . . . . G2 . . . D2 . . . B1 . . . . . . . B2 . . . F#2 . D#2 .
+             E2 . . . . . . . E3 . . . B2 . . . C2 . . . . . . . C3 . . . G2 . . .
+             A1 . . . . . . . A2 . . . E2 . . . B1 . . . . . . . B2 . . . F#2 . . .
+             E2 . . . . . . . E3 . . . B2 . . . C2 . . . . . . . C3 . . . G2 . . .
+             A1 . . . . . . . A2 . . . E2 . . . B1 . . . . . . . B2 . . . F#2 . D#2 .
+             C2 . . . . . . . C3 . . . G2 . . . B1 . . . . . . . B2 . . . F#2 . . .
+             A1 . . . . . . . A2 . . . E2 . . . D2 . . . . . . . D3 . . . A2 . . .
+             C2 . . . . . . . C3 . . . G2 . . . B1 . . . . . . . B2 . . . F#2 . . .
+             E2 . . . . . . . E3 . . . B2 . . . B1 . . . . . . . B2 . . . F#2 . D#2 .",
             1.0,
             0.0,
             0,
         ),
         track(
             MOON,
-            "E4 . G4 . B4 . E5 . G5 . E5 . B4 . G4 .
-             C4 . E4 . G4 . B4 . E5 . B4 . G4 . E4 .
-             A3 . C4 . E4 . G4 . C5 . G4 . E4 . C4 .
-             B3 . D#4 . F#4 . A4 . B4 . A4 . F#4 . D#4 .",
+            "B3 . E4 . G4 . B4 . E5 . B4 . G4 . E4 . B3 . C4 . E4 . G4 . B4 . G4 . E4 . C4 .
+             A3 . C4 . E4 . G4 . A4 . G4 . E4 . C4 . A3 . B3 . D#4 . F#4 . A4 . F#4 . D#4 . B3 .
+             B3 . E4 . G4 . B4 . E5 . B4 . G4 . E4 . B3 . C4 . E4 . G4 . B4 . G4 . E4 . C4 .
+             A3 . C4 . E4 . G4 . A4 . G4 . E4 . C4 . A3 . B3 . D#4 . F#4 . A4 . F#4 . D#4 . B3 .
+             B3 . D4 . F#4 . G4 . B4 . G4 . F#4 . D4 . A3 . D4 . F#4 . A4 . D5 . A4 . F#4 . D4 .
+             B3 . D4 . E4 . G4 . B4 . G4 . E4 . D4 . B3 . C4 . E4 . G4 . B4 . G4 . E4 . C4 .
+             A3 . C4 . E4 . G4 . A4 . G4 . E4 . C4 . A3 . D4 . F#4 . A4 . D5 . A4 . F#4 . D4 .
+             B3 . D4 . F#4 . G4 . B4 . G4 . F#4 . D4 . A3 . B3 . D#4 . F#4 . A4 . F#4 . D#4 . B3 .
+             B3 . E4 . G4 . B4 . E5 . B4 . G4 . E4 . B3 . C4 . E4 . G4 . B4 . G4 . E4 . C4 .
+             A3 . C4 . E4 . G4 . A4 . G4 . E4 . C4 . A3 . B3 . D#4 . F#4 . A4 . F#4 . D#4 . B3 .
+             B3 . E4 . G4 . B4 . E5 . B4 . G4 . E4 . B3 . C4 . E4 . G4 . B4 . G4 . E4 . C4 .
+             A3 . C4 . E4 . G4 . A4 . G4 . E4 . C4 . A3 . B3 . D#4 . F#4 . A4 . F#4 . D#4 . B3 .
+             B3 . C4 . E4 . G4 . B4 . G4 . E4 . C4 . A3 . B3 . D4 . F#4 . A4 . F#4 . D4 . B3 .
+             A3 . C4 . E4 . G4 . A4 . G4 . E4 . C4 . A3 . D4 . F#4 . A4 . D5 . A4 . F#4 . D4 .
+             B3 . C4 . E4 . G4 . B4 . G4 . E4 . C4 . A3 . B3 . D#4 . F#4 . A4 . F#4 . D#4 . B3 .
+             B3 . E4 . G4 . B4 . E5 . B4 . G4 . E4 . A3 . B3 . D#4 . F#4 . A4 . F#4 . D#4 . B3 .",
             1.0,
             -0.35,
             0,
         ),
         track(
             PAD,
-            "B3 . . . . . . . . . . . . . . -
-             B3 . . . . . . . . . . . . . . -
-             C4 . . . . . . . . . . . . . . -
-             A3 . . . . . . . . . . . . . . -",
+            "G3 . . . . . . . . . . . . . . - B3 . . . . . . . . . . . . . . -
+             C4 . . . . . . . . . . . . . . - A3 . . . . . . . . . . . . . . -
+             G3 . . . . . . . . . . . . . . - B3 . . . . . . . . . . . . . . -
+             C4 . . . . . . . . . . . . . . - A3 . . . . . . . . . . . . . . -
+             B3 . . . . . . . . . . . . . . - A3 . . . . . . . . . . . . . . -
+             G3 . . . . . . . . . . . . . . - B3 . . . . . . . . . . . . . . -
+             C4 . . . . . . . . . . . . . . - D4 . . . . . . . . . . . . . . -
+             B3 . . . . . . . . . . . . . . - A3 . . . . . . . . . . . . . . -
+             G3 . . . . . . . . . . . . . . - B3 . . . . . . . . . . . . . . -
+             C4 . . . . . . . . . . . . . . - A3 . . . . . . . . . . . . . . -
+             G3 . . . . . . . . . . . . . . - B3 . . . . . . . . . . . . . . -
+             C4 . . . . . . . . . . . . . . - A3 . . . . . . . . . . . . . . -
+             B3 . . . . . . . . . . . . . . - A3 . . . . . . . . . . . . . . -
+             G3 . . . . . . . . . . . . . . - A3 . . . . . . . . . . . . . . -
+             B3 . . . . . . . . . . . . . . - A3 . . . . . . . . . . . . . . -
+             G3 . . . . . . . . . . . . . . - A3 . . . . . . . . . . . . . . -",
             1.0,
             0.35,
             0,
         ),
         track(
             STAR,
-            "B4 . . . E5 . . . G5 . . . F#5 . E5 .
-             G5 . . . . . . . E5 . . . - . . .
-             A5 . . . G5 . . . E5 . . . C5 . . .
-             D#5 . . . F#5 . . . B5 . . . A5 . . .
-             G5 . . . B5 . . . E6 . . . D6 . B5 .
-             C6 . . . B5 . . . G5 . . . E5 . . .
-             A5 . . . C6 . . . B5 . . . A5 . G5 .
-             F#5 . . . . . . . D#5 . . . - . . .",
+            "B4 . . . E5 . . . G5 . . . F#5 . E5 . G5 . . . . . . . E5 . . . - . . .
+             A5 . . . G5 . . . E5 . . . C5 . . . D#5 . . . F#5 . . . B5 . . . A5 . . .
+             G5 . . . B5 . . . E6 . . . D6 . B5 . C6 . . . B5 . . . G5 . . . E5 . . .
+             A5 . . . C6 . . . B5 . . . A5 . G5 . F#5 . . . . . . . D#5 . . . - . . .
+             D5 . . . F#5 . . . A5 . . . B5 . . . A5 . . . . . . . F#5 . . . D5 . . .
+             G5 . . . B5 . . . D6 . . . B5 . . . E6 . . . . . . . . . . . - . . .
+             C6 . . . B5 . . . A5 . . . E5 . . . F#5 . . . A5 . . . D6 . . . C6 . . .
+             B5 . . . . . . . A5 . . . G5 . F#5 . F#5 . . . . . . . D#5 . . . B4 . . .
+             E6 . . . . . . . B5 . . . G5 . . . E5 . . . G5 . . . B5 . . . - . . .
+             C6 . . . . . . . B5 . A5 . G5 . E5 . F#5 . . . . . . . A5 . . . - . . .
+             G5 . . . F#5 . . . E5 . . . B4 . . . C5 . . . E5 . . . G5 . . . B5 . . .
+             A5 . . . . . . . C6 . . . B5 . A5 . B5 . . . . . . . - . . . . . . .
+             G5 . . . . . E5 . . . G5 . B5 . . . A5 . . . . . F#5 . . . D5 . F#5 . . .
+             G5 . . . . . E5 . . . C5 . E5 . . . F#5 . . . . . . . A5 . . . D6 . . .
+             E6 . . . . . . . D6 . . . B5 . . . D#6 . . . . . . . B5 . . . A5 . F#5 .
+             G5 . . . . . . . . . . . E5 . . . F#5 . . . . . . . . . . . - . . .",
             1.0,
             0.1,
             1,
         ),
-        track(KICK, "C3 - . . . . . . C3 - . . . . . .", 0.8, 0.0, 1),
-        track(SNARE, ". . . . . . . . F#6 - . . . . . .", 1.0, -0.1, 2),
-        track(HAT, "D8 - D8 - D8 - D8 - D8 - D8 - D8 - D8 -", 0.8, 0.4, 2),
+        track(
+            KICK,
+            "C3 - . . . . . . C3 - . . . . . . C3 - . . . . . . C3 - . . . . . .
+             C3 - . . . . . . C3 - . . . . . . C3 - . . . . . . C3 - . . . . . .
+             C3 - . . . . . . C3 - . . . . . . C3 - . . . . . . C3 - . . . . . .
+             C3 - . . . . . . C3 - . . . . . . C3 - . . . . . . C3 - . . C3 - C3 -",
+            0.8,
+            0.0,
+            1,
+        ),
+        track(
+            SNARE,
+            ". . . . . . . . F#6 - . . . . . . . . . . . . . . F#6 - . . . . . .
+             . . . . . . . . F#6 - . . . . . . . . . . . . . . F#6 - . . . . . .
+             . . . . . . . . F#6 - . . . . . . . . . . . . . . F#6 - . . . . . .
+             . . . . . . . . F#6 - . . . . . . . . . . . . . . F#6 - . f#6 F#6 f#6 F#6 F#6",
+            1.0,
+            -0.1,
+            2,
+        ),
+        track(HAT, "D8 - d8 - D8 - d8 - D8 - d8 - D8 - d8 d8", 0.8, 0.4, 2),
+        track(
+            BELL,
+            "G4 . . . B4 . . . E5 . . . B4 . B4 . E5 . . . . . . . C5 . . . - . . .
+             E5 . . . E5 . . . C5 . . . A4 . . . B4 . . . D#5 . . . F#5 . . . F#5 . . .
+             E5 . . . G5 . . . B5 . . . B5 . G5 . G5 . . . G5 . . . E5 . . . C5 . . .
+             E5 . . . A5 . . . G5 . . . E5 . E5 . D#5 . . . . . . . B4 . . . - . . .
+             B4 . . . D5 . . . F#5 . . . G5 . . . F#5 . . . . . . . D5 . . . A4 . . .
+             E5 . . . G5 . . . B5 . . . G5 . . . C6 . . . . . . . . . . . - . . .
+             A5 . . . G5 . . . E5 . . . C5 . . . D5 . . . F#5 . . . A5 . . . A5 . . .
+             G5 . . . . . . . F#5 . . . D5 . D5 . D#5 . . . . . . . B4 . . . F#4 . . .
+             B5 . . . . . . . G5 . . . E5 . . . C5 . . . E5 . . . G5 . . . - . . .
+             A5 . . . . . . . G5 . E5 . E5 . C5 . D#5 . . . . . . . F#5 . . . - . . .
+             E5 . . . B4 . . . B4 . . . G4 . . . G4 . . . C5 . . . E5 . . . G5 . . .
+             E5 . . . . . . . A5 . . . G5 . E5 . F#5 . . . . . . . - . . . . . . .
+             E5 . . . . . C5 . . . E5 . G5 . . . F#5 . . . . . D5 . . . B4 . D5 . . .
+             E5 . . . . . C5 . . . A4 . C5 . . . D5 . . . . . . . F#5 . . . A5 . . .
+             C6 . . . . . . . B5 . . . G5 . . . B5 . . . . . . . F#5 . . . F#5 . D#5 .
+             E5 . . . . . . . . . . . B4 . . . D#5 . . . . . . . . . . . - . . .",
+            0.7,
+            -0.4,
+            2,
+        ),
     ],
 };
 
-/// Il porto: D, G, D, A, D, Bm, G, A, in dodici ottavi.
+/// Il porto, 32 battute in Re maggiore all'alba, in dodici ottavi come una giga di marinai: A, A che risponde e chiude su
+/// Re, un ponte in Si minore più largo, e A che torna e sale fino al Fa# alto. Il basso salta fra fondamentale e quinta, la
+/// fisarmonica batte i contrattempi con le note guida, e nello strato intenso una seconda voce sotto la melodia.
 const HARBOUR: Song = Song {
     bpm: 108.0,
     rows: 12,
@@ -198,74 +372,132 @@ const HARBOUR: Song = Song {
     tracks: &[
         track(
             WALK,
-            "D2 . . A2 . . D2 . . A2 . .
-             G2 . . D3 . . G2 . . D3 . .
-             D2 . . A2 . . D2 . . A2 . .
-             A2 . . E2 . . A2 . . C#3 . .
-             D2 . . A2 . . D2 . . A2 . .
-             B2 . . F#2 . . B2 . . F#2 . .
-             G2 . . D3 . . G2 . . D3 . .
-             A2 . . E2 . . A2 . . C#3 . .",
+            "D2 . . A2 . . D2 . . A2 . . G1 . . D2 . . G1 . . D2 . .
+             D2 . . A2 . . D2 . . A2 . . A1 . . E2 . . A1 . . E2 . .
+             D2 . . A2 . . D2 . . A2 . . B1 . . F#2 . . B1 . . F#2 . .
+             G1 . . D2 . . G1 . . D2 . . A1 . . E2 . . A1 . . C#2 . .
+             D2 . . A2 . . D2 . . A2 . . G1 . . D2 . . G1 . . D2 . .
+             D2 . . A2 . . D2 . . A2 . . A1 . . E2 . . A1 . . E2 . .
+             D2 . . A2 . . D2 . . A2 . . B1 . . F#2 . . B1 . . F#2 . .
+             G1 . . D2 . . A1 . . C#2 . . D2 . . A2 . . D2 . . A2 . .
+             B1 . . F#2 . . B1 . . F#2 . . G1 . . D2 . . G1 . . D2 . .
+             D2 . . A2 . . D2 . . A2 . . A1 . . E2 . . A1 . . E2 . .
+             B1 . . F#2 . . B1 . . F#2 . . E2 . . B2 . . E2 . . B2 . .
+             G1 . . D2 . . G1 . . D2 . . A1 . . E2 . . A1 . . C#2 . .
+             D2 . . A2 . . D2 . . A2 . . G1 . . D2 . . G1 . . D2 . .
+             D2 . . A2 . . D2 . . A2 . . A1 . . E2 . . A1 . . E2 . .
+             D2 . . A2 . . D2 . . A2 . . B1 . . F#2 . . B1 . . F#2 . .
+             G1 . . D2 . . A1 . . C#2 . . D2 . . A2 . . D2 . . A2 . .",
             1.0,
             0.0,
             0,
         ),
         track(
             BELLOWS,
-            ". F#4 - . F#4 - . F#4 - . F#4 -
-             . G4 - . G4 - . G4 - . G4 -
-             . F#4 - . F#4 - . F#4 - . F#4 -
-             . E4 - . E4 - . E4 - . G4 -
-             . F#4 - . F#4 - . F#4 - . F#4 -
-             . F#4 - . F#4 - . F#4 - . F#4 -
-             . G4 - . G4 - . G4 - . G4 -
-             . E4 - . E4 - . E4 - . G4 -",
+            ". F#4 - . F#4 - . F#4 - . F#4 - . G4 - . G4 - . G4 - . G4 -
+             . F#4 - . F#4 - . F#4 - . F#4 - . E4 - . E4 - . E4 - . E4 -
+             . F#4 - . F#4 - . F#4 - . F#4 - . D4 - . D4 - . D4 - . D4 -
+             . D4 - . D4 - . D4 - . D4 - . E4 - . E4 - . E4 - . E4 -
+             . F#4 - . F#4 - . F#4 - . F#4 - . G4 - . G4 - . G4 - . G4 -
+             . F#4 - . F#4 - . F#4 - . F#4 - . E4 - . E4 - . E4 - . E4 -
+             . F#4 - . F#4 - . F#4 - . F#4 - . D4 - . D4 - . D4 - . D4 -
+             . D4 - . D4 - . E4 - . E4 - . F#4 - . F#4 - . F#4 - . F#4 -
+             . D4 - . D4 - . D4 - . D4 - . D4 - . D4 - . D4 - . D4 -
+             . F#4 - . F#4 - . F#4 - . F#4 - . E4 - . E4 - . E4 - . E4 -
+             . D4 - . D4 - . D4 - . D4 - . G4 - . G4 - . G4 - . G4 -
+             . G4 - . G4 - . G4 - . G4 - . E4 - . E4 - . E4 - . E4 -
+             . F#4 - . F#4 - . F#4 - . F#4 - . G4 - . G4 - . G4 - . G4 -
+             . F#4 - . F#4 - . F#4 - . F#4 - . E4 - . E4 - . E4 - . E4 -
+             . F#4 - . F#4 - . F#4 - . F#4 - . D4 - . D4 - . D4 - . D4 -
+             . D4 - . D4 - . E4 - . E4 - . F#4 - . F#4 - . F#4 - . F#4 -",
             1.0,
             -0.3,
             0,
         ),
         track(
             BELLOWS,
-            ". A4 - . A4 - . A4 - . A4 -
-             . B4 - . B4 - . B4 - . B4 -
-             . A4 - . A4 - . A4 - . A4 -
-             . A4 - . A4 - . A4 - . C#5 -
-             . A4 - . A4 - . A4 - . A4 -
-             . B4 - . B4 - . B4 - . B4 -
-             . B4 - . B4 - . B4 - . B4 -
-             . A4 - . A4 - . A4 - . C#5 -",
+            ". A4 - . A4 - . A4 - . A4 - . B4 - . B4 - . B4 - . B4 -
+             . A4 - . A4 - . A4 - . A4 - . C#5 - . C#5 - . C#5 - . C#5 -
+             . A4 - . A4 - . A4 - . A4 - . B4 - . B4 - . B4 - . B4 -
+             . B4 - . B4 - . B4 - . B4 - . C#5 - . C#5 - . C#5 - . C#5 -
+             . A4 - . A4 - . A4 - . A4 - . B4 - . B4 - . B4 - . B4 -
+             . A4 - . A4 - . A4 - . A4 - . C#5 - . C#5 - . C#5 - . C#5 -
+             . A4 - . A4 - . A4 - . A4 - . B4 - . B4 - . B4 - . B4 -
+             . B4 - . B4 - . C#5 - . C#5 - . A4 - . A4 - . A4 - . A4 -
+             . B4 - . B4 - . B4 - . B4 - . B4 - . B4 - . B4 - . B4 -
+             . A4 - . A4 - . A4 - . A4 - . C#5 - . C#5 - . C#5 - . C#5 -
+             . B4 - . B4 - . B4 - . B4 - . B4 - . B4 - . B4 - . B4 -
+             . B4 - . B4 - . B4 - . B4 - . C#5 - . C#5 - . C#5 - . C#5 -
+             . A4 - . A4 - . A4 - . A4 - . B4 - . B4 - . B4 - . B4 -
+             . A4 - . A4 - . A4 - . A4 - . C#5 - . C#5 - . C#5 - . C#5 -
+             . A4 - . A4 - . A4 - . A4 - . B4 - . B4 - . B4 - . B4 -
+             . B4 - . B4 - . C#5 - . C#5 - . A4 - . A4 - . A4 - . A4 -",
             1.0,
             0.3,
             0,
         ),
         track(
             LEAD,
-            "A4 D5 F#5 A5 . F#5 D5 . F#5 A5 . .
-             B5 . A5 G5 . B5 D6 . B5 G5 . .
-             F#5 . E5 D5 . F#5 A5 . F#5 D5 . F#5
-             E5 . . C#5 . E5 A5 . . - . .
-             D6 . C#6 D6 . A5 F#5 . A5 D6 . .
-             B5 . A5 B5 . F#5 D5 . F#5 B5 . .
-             G5 . A5 B5 . G5 E5 . F#5 G5 . E5
-             C#5 . E5 A5 . G5 F#5 . E5 D5 . .",
+            "A4 D5 F#5 A5 . F#5 D5 . F#5 A5 . . B5 . A5 G5 . B5 D6 . B5 G5 . .
+             F#5 . E5 D5 . F#5 A5 . F#5 D5 . F#5 E5 . . C#5 . E5 A5 . . - . .
+             D6 . C#6 D6 . A5 F#5 . A5 D6 . . B5 . A5 B5 . F#5 D5 . F#5 B5 . .
+             G5 . A5 B5 . G5 E5 . F#5 G5 . E5 C#5 . E5 A5 . G5 F#5 . E5 C#5 . .
+             A5 . F#5 D5 . F#5 A5 . D6 A5 . F#5 G5 . B5 D6 . . B5 . G5 D5 . .
+             F#5 . A5 D6 . C#6 B5 . A5 F#5 . . E5 . F#5 G5 . E5 C#5 . . A4 . .
+             D5 . F#5 A5 . D6 F#6 . . E6 . D6 C#6 . . B5 . . F#5 . . D5 . .
+             E5 . G5 B5 . A5 G5 . E5 C#5 . . D5 . . . . . - . . F#5 G5 A5
+             B5 . . . . . F#5 . . D5 . . G5 . . . . . B5 . . D6 . .
+             A5 . . . . . F#5 . E5 D5 . . E5 . . . . . C#5 . . A4 . .
+             D5 . . F#5 . . B5 . . A5 . . G5 . . . . . E5 . F#5 G5 . .
+             B5 . . A5 . . G5 . . F#5 . . E5 . . . . . . . . - . .
+             A4 D5 F#5 A5 . F#5 D5 . F#5 A5 . . B5 . A5 G5 . B5 D6 . B5 G5 . .
+             F#5 . E5 D5 . F#5 A5 . F#5 D5 . F#5 E5 . . C#5 . E5 A5 . . - . .
+             D6 . C#6 D6 . A5 F#5 . A5 D6 . . B5 . A5 B5 . D6 F#6 . . D6 . .
+             G5 . A5 B5 . D6 C#6 . A5 E5 . . D5 . . . . . - . . A4 . .",
             1.0,
             0.1,
             1,
         ),
-        track(KICK, "C3 - . . . . C3 - . . . .", 0.9, 0.0, 1),
-        track(HAT, "D8 - D8 D8 - D8 D8 - D8 D8 - D8", 0.8, 0.35, 1),
-        track(SNARE, ". . . F#6 - . . . . F#6 - .", 1.0, -0.1, 2),
         track(
-            ARP,
-            "D5 F#5 A5 D5 F#5 A5 D5 F#5 A5 D5 F#5 A5
-             D5 G5 B5 D5 G5 B5 D5 G5 B5 D5 G5 B5
-             D5 F#5 A5 D5 F#5 A5 D5 F#5 A5 D5 F#5 A5
-             C#5 E5 A5 C#5 E5 A5 C#5 E5 A5 C#5 E5 A5
-             D5 F#5 A5 D5 F#5 A5 D5 F#5 A5 D5 F#5 A5
-             D5 F#5 B5 D5 F#5 B5 D5 F#5 B5 D5 F#5 B5
-             D5 G5 B5 D5 G5 B5 D5 G5 B5 D5 G5 B5
-             C#5 E5 A5 C#5 E5 A5 C#5 E5 A5 C#5 E5 A5",
+            KICK,
+            "C3 - . . . . C3 - . . . . C3 - . . . . C3 - . . . .
+             C3 - . . . . C3 - . . . . C3 - . . . . C3 - . . . .
+             C3 - . . . . C3 - . . . . C3 - . . . . C3 - . . . .
+             C3 - . . . . C3 - . . . . C3 - . . . . C3 - . C3 - .",
+            0.9,
+            0.0,
+            1,
+        ),
+        track(HAT, "D8 - d8 D8 - d8 D8 - d8 D8 - d8", 0.8, 0.35, 1),
+        track(
+            SNARE,
+            ". . . F#6 - . . . . F#6 - . . . . F#6 - . . . . F#6 - .
+             . . . F#6 - . . . . F#6 - . . . . F#6 - . . . . F#6 - .
+             . . . F#6 - . . . . F#6 - . . . . F#6 - . . . . F#6 - .
+             . . . F#6 - . . . . F#6 - . . . . F#6 - . F#6 f#6 F#6 F#6 F#6 F#6!",
             1.0,
+            -0.1,
+            2,
+        ),
+        track(
+            SECOND,
+            "F#4 A4 D5 F#5 . D5 A4 . D5 F#5 . . G5 . D5 D5 . G5 B5 . G5 D5 . .
+             D5 . A4 A4 . D5 F#5 . D5 A4 . D5 C#5 . . A4 . C#5 E5 . . - . .
+             A5 . A5 A5 . F#5 D5 . F#5 A5 . . F#5 . F#5 F#5 . D5 B4 . D5 F#5 . .
+             D5 . D5 G5 . D5 B4 . D5 D5 . B4 A4 . C#5 E5 . E5 C#5 . C#5 A4 . .
+             F#5 . D5 A4 . D5 F#5 . A5 F#5 . D5 D5 . G5 B5 . . G5 . D5 B4 . .
+             D5 . F#5 A5 . A5 F#5 . F#5 D5 . . C#5 . C#5 E5 . C#5 A4 . . E4 . .
+             A4 . D5 F#5 . A5 D6 . . A5 . A5 F#5 . . F#5 . . D5 . . B4 . .
+             B4 . D5 G5 . D5 E5 . C#5 A4 . . A4 . . . . . - . . D5 D5 F#5
+             F#5 . . . . . D5 . . B4 . . D5 . . . . . G5 . . B5 . .
+             F#5 . . . . . D5 . A4 A4 . . C#5 . . . . . A4 . . E4 . .
+             B4 . . D5 . . F#5 . . F#5 . . E5 . . . . . B4 . B4 E5 . .
+             G5 . . D5 . . D5 . . D5 . . C#5 . . . . . . . . - . .
+             F#4 A4 D5 F#5 . D5 A4 . D5 F#5 . . G5 . D5 D5 . G5 B5 . G5 D5 . .
+             D5 . A4 A4 . D5 F#5 . D5 A4 . D5 C#5 . . A4 . C#5 E5 . . - . .
+             A5 . A5 A5 . F#5 D5 . F#5 A5 . . F#5 . F#5 F#5 . B5 D6 . . B5 . .
+             D5 . D5 G5 . B5 A5 . E5 C#5 . . A4 . . . . . - . . F#4 . .",
+            0.8,
             -0.45,
             2,
         ),

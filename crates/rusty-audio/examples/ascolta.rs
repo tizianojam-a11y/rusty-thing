@@ -105,6 +105,19 @@ fn bank(dir: &Path, path: &Path) {
         println!("  brano {i}: {} bpm, {:.1} s; strati {}; con gli effetti {}; {took:.2}% di un core del PC", song.bpm, all.len() as f32 / 2.0 / RATE as f32, measure(&all), measure(&mix));
         all.extend_from_slice(&mix);
         wav(&dir.join(format!("{name}-brano-{i}.wav")), &all);
+        // Il brano intero, pieno e poi intenso, una volta: la traccia più lunga dice quanto dura.
+        let rows = song.tracks.iter().map(|t| rusty_audio::seq::Cursor::count(t.notes)).max().unwrap_or(0);
+        let mut a = mixer();
+        a.play(song);
+        let mut whole = Vec::new();
+        for level in [1, 2] {
+            a.intensity(level);
+            let mut out = vec![0i16; 2 * (song.samples_per_row() * rows as f32) as usize];
+            a.render(&mut out);
+            whole.extend_from_slice(&out);
+        }
+        println!("    intero: {} battute, {:.1} s per giro, {}", rows / song.rows as usize, whole.len() as f32 / 4.0 / RATE as f32, measure(&whole));
+        wav(&dir.join(format!("{name}-brano-{i}-intero.wav")), &whole);
     }
 }
 

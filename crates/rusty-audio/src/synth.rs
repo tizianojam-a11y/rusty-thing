@@ -61,13 +61,18 @@ pub struct Instrument {
     pub slide: f32,
     /// Quanto cambia la larghezza della quadra al secondo; si ferma tra 0,05 e 0,95.
     pub sweep: f32,
+    /// La larghezza della quadra passo per passo, in ottavi (1 sottile, 4 piena), uno ogni `duty_ms`; poi resta l'ultimo.
+    /// È il timbro che cambia nei primi istanti della nota, come facevano i musicisti delle console: `[4, 2]` attacca
+    /// pieno e poi si fa nasale. Vuoto: la larghezza dell'onda e `sweep`.
+    pub duty: &'static [u8],
+    pub duty_ms: f32,
     /// Quanto di questo strumento va nell'eco, da 0 a 1.
     pub echo: f32,
 }
 
 impl Instrument {
     pub const fn new(wave: Wave, envelope: Envelope, volume: f32) -> Self {
-        Self { wave, envelope, volume, vibrato: (0.0, 0.0, 0.0), arp: &[], arp_ms: 0.0, slide: 0.0, sweep: 0.0, echo: 0.0 }
+        Self { wave, envelope, volume, vibrato: (0.0, 0.0, 0.0), arp: &[], arp_ms: 0.0, slide: 0.0, sweep: 0.0, duty: &[], duty_ms: 0.0, echo: 0.0 }
     }
 
     /// Lo strumento usa memoria in `span` (onda disegnata o arpeggio)? Serve a chi cambia quella memoria.
@@ -76,7 +81,7 @@ impl Instrument {
             Wave::Table(t) => span.contains(&(t.as_ptr() as usize)),
             _ => false,
         };
-        table || (!self.arp.is_empty() && span.contains(&(self.arp.as_ptr() as usize)))
+        table || (!self.arp.is_empty() && span.contains(&(self.arp.as_ptr() as usize))) || (!self.duty.is_empty() && span.contains(&(self.duty.as_ptr() as usize)))
     }
 }
 
@@ -213,7 +218,10 @@ impl Voice {
             let turns = (self.age - delay) / 1000.0 * rate;
             note -= depth * sine((turns - floorf(turns)) * core::f32::consts::TAU - core::f32::consts::PI);
         }
-        if i.sweep != 0.0 {
+        if !i.duty.is_empty() {
+            let k = if i.duty_ms > 0.0 { (self.age / i.duty_ms) as usize } else { 0 };
+            self.duty = (i.duty[k.min(i.duty.len() - 1)] as f32 / 8.0).clamp(0.05, 0.95);
+        } else if i.sweep != 0.0 {
             self.duty = (self.duty + i.sweep * CONTROL as f32 / RATE as f32).clamp(0.05, 0.95);
         }
         // Il rumore scorre 16 volte la frequenza della nota, al più una volta per campione: così il La 4 è già un fruscio,
@@ -340,6 +348,29 @@ mod tests {
         let mut echo = out.clone();
         v.add(&mut out, &mut echo);
         out
+    }
+
+    /// La larghezza a passi: piena all'attacco, poi quella dopo, e l'ultima resta.
+    #[test]
+    fn duty_steps_then_holds() {
+        let i = Instrument { duty: &[4, 2, 1], duty_ms: 10.0, ..Instrument::new(Wave::Pulse(0.3), Envelope::hold(1.0, 10.0), 1.0) };
+        let mut v = Voice::silent();
+        v.start(&i, 69.0, 1.0, 0.0, 0);
+        let mut seen = alloc::vec::Vec::new();
+        for _ in 0..40 {
+            let mut out = [0.0; 2 * CONTROL];
+            let mut echo = [0.0; 2 * CONTROL];
+            v.add(&mut out, &mut echo);
+            v.age += 1.0;
+            seen.push(v.duty);
+        }
+        assert_eq!(seen[0], 0.5);
+        assert!(seen.contains(&0.25) && seen.contains(&0.125));
+        assert_eq!(*seen.last().unwrap(), 0.125);
+        // Senza passi resta la larghezza dell'onda.
+        let mut v = Voice::silent();
+        v.start(&Instrument::new(Wave::Pulse(0.3), Envelope::hold(1.0, 10.0), 1.0), 69.0, 1.0, 0.0, 0);
+        assert_eq!(v.duty, 0.3);
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! Brani ed effetti scritti come righe di tracker.
 //!
 //! Una traccia è una riga di testo, un passo per parola: `C4`, `F#5`, `Bb3` suonano una nota; `.` lascia suonare quella
-//! di prima; `-` la lascia andare; `x` ripete l'ultima. I passi vanno a tempo: nei brani `rows` per battuta, negli
+//! di prima; `-` la lascia andare; `x` ripete l'ultima. Con l'iniziale minuscola la nota è piano (`c4`, `bb3`: le note
+//! fantasma e l'eco finta dei chip, la stessa nota più piano un passo dopo); con `!` in fondo è accentata (`C4!`). I passi vanno a tempo: nei brani `rows` per battuta, negli
 //! effetti `step_ms` l'uno. Il testo resta nel programma e si legge mentre suona: nessuna memoria in più.
 
 use crate::synth::Instrument;
@@ -9,12 +10,17 @@ use crate::synth::Instrument;
 /// Un passo della traccia.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
-    /// Una nota nuova, in semitoni MIDI.
-    Note(f32),
+    /// Una nota nuova, in semitoni MIDI, e quanto forte: 1 com'è scritta, [`SOFT`] piano, [`ACCENT`] accentata.
+    Note(f32, f32),
     Hold,
     Off,
     Again,
 }
+
+/// Il volume delle note con l'iniziale minuscola.
+pub const SOFT: f32 = 0.5;
+/// Il volume delle note con `!`.
+pub const ACCENT: f32 = 1.3;
 
 /// Legge una parola: `None` se non è un passo.
 pub fn step(word: &str) -> Option<Step> {
@@ -24,8 +30,13 @@ pub fn step(word: &str) -> Option<Step> {
         "x" => return Some(Step::Again),
         _ => {}
     }
+    let (word, accent) = match word.strip_suffix('!') {
+        Some(w) => (w, true),
+        None => (word, false),
+    };
     let b = word.as_bytes();
-    let base = match b.first()? {
+    let soft = b.first()?.is_ascii_lowercase();
+    let base = match b.first()?.to_ascii_uppercase() {
         b'C' => 0,
         b'D' => 2,
         b'E' => 4,
@@ -41,7 +52,12 @@ pub fn step(word: &str) -> Option<Step> {
         _ => (0, &word[1..]),
     };
     let octave: i32 = rest.parse().ok()?;
-    Some(Step::Note(((octave + 1) * 12 + base + shift) as f32))
+    let velocity = match (soft, accent) {
+        (true, _) => SOFT,
+        (false, true) => ACCENT,
+        (false, false) => 1.0,
+    };
+    Some(Step::Note(((octave + 1) * 12 + base + shift) as f32, velocity))
 }
 
 /// Una traccia di un brano: uno strumento e le sue note, sempre in giro.
@@ -132,13 +148,18 @@ mod tests {
 
     #[test]
     fn le_note() {
-        assert_eq!(step("A4"), Some(Step::Note(69.0)));
-        assert_eq!(step("C4"), Some(Step::Note(60.0)));
-        assert_eq!(step("F#5"), Some(Step::Note(78.0)));
-        assert_eq!(step("Bb3"), Some(Step::Note(58.0)));
-        assert_eq!(step("C-1"), Some(Step::Note(0.0)));
+        assert_eq!(step("A4"), Some(Step::Note(69.0, 1.0)));
+        assert_eq!(step("C4"), Some(Step::Note(60.0, 1.0)));
+        assert_eq!(step("F#5"), Some(Step::Note(78.0, 1.0)));
+        assert_eq!(step("Bb3"), Some(Step::Note(58.0, 1.0)));
+        assert_eq!(step("C-1"), Some(Step::Note(0.0, 1.0)));
         assert_eq!(step("."), Some(Step::Hold));
         assert_eq!(step("H4"), None);
+        assert_eq!(step("bb3"), Some(Step::Note(58.0, SOFT)));
+        assert_eq!(step("f#5"), Some(Step::Note(78.0, SOFT)));
+        assert_eq!(step("E5!"), Some(Step::Note(76.0, ACCENT)));
+        assert_eq!(step("!"), None);
+        assert_eq!(step("x!"), None);
     }
 
     #[test]
@@ -146,9 +167,9 @@ mod tests {
         let mut c = Cursor::default();
         let t = " C4  .\n- ";
         let got: alloc::vec::Vec<_> = (0..5).map(|_| c.next(t, true)).collect();
-        assert_eq!(got, [Some(Step::Note(60.0)), Some(Step::Hold), Some(Step::Off), Some(Step::Note(60.0)), Some(Step::Hold)]);
+        assert_eq!(got, [Some(Step::Note(60.0, 1.0)), Some(Step::Hold), Some(Step::Off), Some(Step::Note(60.0, 1.0)), Some(Step::Hold)]);
         let mut c = Cursor::default();
-        assert_eq!((0..4).map(|_| c.next("E5 B5", false)).collect::<alloc::vec::Vec<_>>(), [Some(Step::Note(76.0)), Some(Step::Note(83.0)), None, None]);
+        assert_eq!((0..4).map(|_| c.next("E5 B5", false)).collect::<alloc::vec::Vec<_>>(), [Some(Step::Note(76.0, 1.0)), Some(Step::Note(83.0, 1.0)), None, None]);
         assert_eq!(Cursor::default().next("   ", true), None);
     }
 }
