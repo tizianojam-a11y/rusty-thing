@@ -44,7 +44,59 @@ pub struct Video {
     /// Quadri mostrati e saltati perché in ritardo.
     pub drawn: u32,
     pub skipped: u32,
+    /// Quadri B non decodificati, per recuperare il ritardo.
+    pub dropped: u32,
+    /// In ritardo: i quadri che nessuno usa come riferimento non si decodificano finché non si recupera.
+    late: bool,
+    /// Il tempo dell'ultimo quadro mostrato.
+    last: u64,
     fed: u32,
+    /// Misure, per il registro.
+    pub stats: Stats,
+    /// Copie per il PPA riservate: dicono quanti quadri possono aspettare d'essere mostrati.
+    packs: usize,
+}
+
+/// Dove va il tempo del lettore.
+#[derive(Default, Debug)]
+pub struct Stats {
+    /// Il tempo passato a dare i campioni al decodificatore, in microsecondi: le immagini di riferimento si decodificano
+    /// lì, le altre si mettono solo da parte.
+    pub here_us: u64,
+    /// Immagini date al secondo core, e quelle riprese e fatte qui col loro tempo.
+    pub sent: u32,
+    pub helped: u32,
+    pub helped_us: u64,
+    /// Durata dei campioni letti, nei tic della traccia.
+    pub ticks: u64,
+}
+
+/// Oltre quanti microsecondi dal suo momento un quadro è in ritardo.
+const LATE: u64 = 80_000;
+/// Il tempo fra due quadri, finché non lo si sa: 25 al secondo.
+const FRAME_GAP: u64 = 40_000;
+
+/// Memoria lasciata a tutto il resto dell'app mentre si guarda: pezzi scaricati, rete, interfaccia.
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
+const SPARE: usize = 1500 << 10;
+
+/// Quanti quadri e quante copie per il PPA riservare: al più 6 e 10, almeno 5 e 7 (senza, si tenta lo stesso).
+fn plan(bytes: Option<(usize, usize)>) -> (usize, usize) {
+    let Some((set, pack)) = bytes else { return (0, 0) };
+    #[cfg(target_os = "none")]
+    let free = {
+        let (used, total) = rusty_sdk::memory();
+        total.saturating_sub(used + SPARE)
+    };
+    #[cfg(not(target_os = "none"))]
+    let free = usize::MAX;
+    let mut plan = (5, 7);
+    for more in [(5, 8), (6, 8), (6, 9), (6, 10)] {
+        if more.0 * set + more.1 * pack <= free {
+            plan = more;
+        }
+    }
+    plan
 }
 
 impl Video {
@@ -76,11 +128,13 @@ impl Video {
             // Una testa rotta la si vede dal primo quadro che non esce.
             let _ = d.nal(n);
         }
-        // Tutti i quadri che servono, subito (vedi `Decoder::reserve`): 3 di riferimento, quello in corso e quello al
-        // secondo core; le copie per il PPA anche per i quadri in uscita e quello sullo schermo.
+        // Tutti i quadri che servono, subito (vedi `Decoder::reserve`): 3 di riferimento, quello in corso e uno o due al
+        // secondo core; le copie per il PPA anche per i quadri in uscita e quello sullo schermo. Quanti ne entrano, lasciando
+        // posto ai pezzi scaricati.
         let t = rusty_sdk::now();
-        let bytes = d.reserve(5, 8);
-        rusty_sdk::log!("video: {} KB per i quadri in {} ms", bytes / 1024, (rusty_sdk::now() - t) / 1000);
+        let (sets, packs) = plan(d.frame_bytes());
+        let bytes = d.reserve(sets, packs);
+        rusty_sdk::log!("video: {sets} quadri e {packs} copie per il PPA, {} KB in {} ms", bytes / 1024, (rusty_sdk::now() - t) / 1000);
         Ok(Self {
             d,
             nal_length: *nal_length,
@@ -92,17 +146,25 @@ impl Video {
             shown: None,
             drawn: 0,
             skipped: 0,
+            dropped: 0,
+            late: false,
+            last: 0,
             fed: 0,
+            stats: Stats::default(),
+            packs,
         })
     }
 
     /// Decodifica un campione di `piece`, il pezzo scaricato (i byte di `moof` + `mdat`).
     pub fn sample(&mut self, piece: &[u8], s: &Sample) {
         let Some(bytes) = piece.get(s.at..s.at + s.len as usize) else { return };
+        let t = rusty_sdk::now();
         for nal in rusty_mp4::nals(bytes, self.nal_length) {
             // Una NAL rotta perde un pezzo di quadro, non il video.
             let _ = self.d.nal(nal);
         }
+        self.stats.here_us += rusty_sdk::now() - t;
+        self.stats.ticks += s.duration as u64;
         self.times.push(s.shown());
         self.pump(false);
         self.fed += 1;
@@ -113,6 +175,11 @@ impl Video {
             let memory = 0;
             rusty_sdk::log!("video: campione {}, pronti {}, al secondo core {}, nel decodificatore {:?}, memoria in uso {memory} KB", self.fed, self.ready.len(), self.out, self.d.held());
         }
+    }
+
+    /// Quadri al secondo del video, dalle durate dei campioni letti.
+    pub fn fps(&self) -> f32 {
+        if self.stats.ticks == 0 { 0.0 } else { self.fed as f32 * self.timescale as f32 / self.stats.ticks as f32 }
     }
 
     /// Il video è finito: escono anche gli ultimi quadri.
@@ -126,16 +193,37 @@ impl Video {
         self.ready.len()
     }
 
+    /// Quanti quadri possono essere usciti e non ancora mostrati con la memoria riservata: ogni copia per il PPA serve a uno
+    /// di loro, oltre a quelle dei 3 quadri di riferimento, di quello in corso e di quello sullo schermo.
+    pub fn room(&self) -> usize {
+        self.packs.saturating_sub(5).max(2)
+    }
+
     /// Raccoglie le immagini finite dal secondo core: anche quando non si decodifica, perché chi aspetta di decodificare
     /// aspetta proprio loro.
     pub fn collect(&mut self) {
         self.pump(false);
     }
 
+    /// Se il secondo core ha immagini in coda e non ancora iniziate, ne fa una qui. Per chi altrimenti aspetterebbe: nei
+    /// video di YouTube i quadri B sono quasi tutti, e da solo il secondo core resta indietro (misurato col profilatore:
+    /// 64% del lavoro a lui, il primo quasi sempre fermo).
+    pub fn help(&mut self) -> bool {
+        let Some(job) = TALK.with(|t| t.todo.pop_back()) else { return false };
+        let t = rusty_sdk::now();
+        let done = job.run_with(self.d.mover.as_mut());
+        self.stats.helped += 1;
+        self.stats.helped_us += rusty_sdk::now() - t;
+        self.d.done(done);
+        self.out -= 1;
+        self.pump(false);
+        true
+    }
+
     /// Quadri già usciti dal buffer di riordino e non ancora mostrati: pronti, in coda nel decodificatore o al secondo
     /// core. Ognuno tiene memoria: chi decodifica si ferma quando sono abbastanza.
     pub fn in_flight(&self) -> usize {
-        self.ready.len() + self.out + self.d.held().1
+        self.ready.len() + self.d.held().1
     }
 
     /// Quando va mostrato il prossimo quadro, in microsecondi dal primo.
@@ -146,16 +234,21 @@ impl Video {
     /// Mette a schermo l'ultimo quadro il cui tempo è arrivato (`clock`, microsecondi dal primo) e butta quelli prima,
     /// in ritardo. `screen` è la misura dello schermo. Vero se ha disegnato: allora va chiamato `Screen::show`.
     pub fn show(&mut self, clock: u64, screen: (usize, usize)) -> bool {
+        let before = self.skipped;
         while self.ready.len() > 1 && self.ready[1].0 <= clock {
             let (_, late) = self.ready.pop_front().unwrap();
             self.d.recycle(late);
             self.skipped += 1;
         }
+        // In ritardo se si è appena saltato un quadro, o se il prossimo (o, senza, quello che manca) andava mostrato da un po'.
+        let since = self.ready.front().map_or(self.last + FRAME_GAP, |r| r.0);
+        self.late = self.skipped > before || clock > since + LATE;
         match self.ready.front() {
             Some(&(t, _)) if t <= clock => {}
             _ => return false,
         }
-        let (_, frame) = self.ready.pop_front().unwrap();
+        let (t, frame) = self.ready.pop_front().unwrap();
+        self.last = t;
         let Some(packed) = &frame.packed else { return false };
         let crop = self.d.crop.map(|c| c as usize);
         let (w, h) = (packed.width - crop[0] - crop[1], packed.height - crop[2] - crop[3]);
@@ -177,9 +270,23 @@ impl Video {
     /// Con `all` aspetta anche le ultime.
     fn pump(&mut self, all: bool) {
         while let Some(job) = self.d.job() {
+            if self.late {
+                self.d.done(job.skip());
+                self.dropped += 1;
+                continue;
+            }
             TALK.with(|t| t.todo.push_back(job));
             self.out += 1;
+            self.stats.sent += 1;
             aside::ring();
+        }
+        if self.late {
+            // Anche quelle in coda e non ancora iniziate.
+            for job in TALK.with(|t| core::mem::take(&mut t.todo)) {
+                self.d.done(job.skip());
+                self.dropped += 1;
+                self.out -= 1;
+            }
         }
         loop {
             for done in TALK.with(|t| core::mem::take(&mut t.done)) {
@@ -204,6 +311,10 @@ impl Video {
                 continue;
             };
             let t = self.times.swap_remove(i);
+            if frame.dropped {
+                self.d.recycle(frame);
+                continue;
+            }
             let first = *self.first.get_or_insert(t);
             let us = (t - first).max(0) as u64 * 1_000_000 / self.timescale;
             self.ready.push_back((us, frame));

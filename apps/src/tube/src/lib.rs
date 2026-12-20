@@ -61,6 +61,9 @@ const FEEDS_AT_ONCE: usize = 3;
 const RETRY: u64 = 8_000_000;
 /// Miniature tenute in memoria (73 KB l'una).
 const THUMBS_KEPT: usize = 36;
+
+/// Le righe del video più alto che si sceglie (vedi docs/bench/bench.md).
+const MOST_LINES: u32 = 240;
 /// Video per canale nella playlist mista.
 const PER_CHANNEL: usize = 2;
 
@@ -383,8 +386,7 @@ impl Tube {
             1 => {
                 self.store.seen(&o.video);
                 let it = self.face.lang == Lang::It;
-                // 360 righe: quanto la scheda decodifica al passo (docs/bench/bench.md).
-                let pick = self.streams.iter().filter(|s| s.is_avc() && s.height <= 360 && s.init.is_some() && s.index.is_some()).max_by_key(|s| (s.height, s.bitrate));
+                let pick = self.streams.iter().filter(|s| s.is_avc() && s.height <= MOST_LINES && s.init.is_some() && s.index.is_some()).max_by_key(|s| (s.height, s.bitrate));
                 match pick {
                     Some(s) if self.preparing.is_none() && self.play.is_none() => {
                         self.picked = Some(s.clone());

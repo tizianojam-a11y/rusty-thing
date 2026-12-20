@@ -15,7 +15,7 @@ use rusty_web::{Connect, Error, Options};
 /// La versione dell'app Android che ci si presenta (yt-dlp, marzo 2025: il server l'accetta ancora a dicembre 2026).
 pub const ANDROID_VERSION: &str = "20.10.38";
 
-const PLAYER: &str = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
+pub const PLAYER: &str = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 
 /// Un flusso: solo video o solo suono.
 #[derive(Clone, Debug, Default, PartialEq)]

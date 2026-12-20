@@ -20,6 +20,8 @@ pub struct Frame {
     pub col: Vec<Mb>,
     /// Lo stesso quadro nel formato del PPA, se il decodificatore lo prepara ([`crate::Decoder::packed`]).
     pub packed: Option<crate::packed::Packed>,
+    /// Non decodificato ([`crate::Job::skip`]): il contenuto non vale niente, conta solo il posto nell'ordine.
+    pub dropped: bool,
 }
 
 /// L'immagine in costruzione.

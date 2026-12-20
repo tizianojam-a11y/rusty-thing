@@ -12,6 +12,17 @@ use std::time::Instant;
 fn main() {
     let id = std::env::args().nth(1).expect("l'ID del video");
     let mut pc = prendi::pc();
+    if std::env::var("GUARDA_CHIAVI").is_ok() {
+        // Solo i nomi delle voci di `streamingData` e quanti flussi ha: i valori portano indirizzi e IP.
+        let body = rusty_tube::watch::player_body(&id, 0);
+        let o = rusty_web::Options { accept: "application/json", most: 2 << 20, ..Default::default() };
+        let r = prendi::futures_lite(rusty_web::post(&mut pc, rusty_tube::watch::PLAYER, "application/json", body.as_bytes(), &o)).expect("player");
+        let text = String::from_utf8_lossy(&r.body);
+        for key in ["hlsManifestUrl", "dashManifestUrl", "serverAbrStreamingUrl", "adaptiveFormats", "formats", "expiresInSeconds"] {
+            println!("{key}: {}", text.contains(&format!("\"{key}\"")));
+        }
+        return;
+    }
     let t = Instant::now();
     let d = prendi::futures_lite(rusty_tube::watch::details(&mut pc, &id, 0)).expect("dettagli");
     println!("«{}» di {} | {:?} s | {:?} viste | {:?} | in {:?}", d.video.title, d.video.channel, d.video.length, d.video.views, d.playable, t.elapsed());

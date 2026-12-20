@@ -4,7 +4,7 @@ use crate::recon::clip;
 
 /// Byte in più in fondo ai piani e alla finestra: il filtro vettoriale legge blocchi interi da 16 byte, anche oltre
 /// l'ultimo campione che usa.
-const MARGIN: usize = 32;
+pub(crate) const MARGIN: usize = 32;
 
 /// Le predizioni da mescolare: 16 righe da 16 byte e il margine.
 pub const BUF: usize = 256 + MARGIN;

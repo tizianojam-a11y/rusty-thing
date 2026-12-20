@@ -6,6 +6,22 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: il lettore di YouTube, fluido a 240p
+
+- Il lettore va a **25 quadri al secondo a 240p**. Tre regole nuove in `rusty-play`: il primo core, quando non ha altro,
+  prende i quadri B in coda per il secondo; quando si è in ritardo i quadri B non si decodificano proprio (`Job::skip`);
+  la coda dei quadri pronti è lunga quanto la memoria riservata, che si sceglie dalla memoria libera dell'app.
+- A 360p no: metà dei quadri sono di riferimento e costano 81 ms l'uno sul primo core, troppo per 25 al secondo. Per ora si
+  sceglie il 240p; il 360p torna quando il filtro di sblocco (un terzo del tempo) userà le istruzioni vettoriali.
+- **Le app aperte dalla microSD hanno 1,6 MB in più**: il file del programma, letto prima di dare la memoria all'app, ora sta
+  in cima e poi lascia il posto all'app (`rusty-mem`: `take_top`, `grow`). Vale per YouTube, ufficio, PDF e posta.
+- **Limite di YouTube**: dal decimo pezzo (~50 s) il server risponde 403. Il cliente ANDROID ora chiede un gettone di
+  provenienza (PO token) che si fa solo col JavaScript di Google (BotGuard); un indirizzo nuovo non serve. Secondo la guida
+  di yt-dlp (luglio 2026) gli unici clienti senza gettone sono `tv` (flussi cifrati senza account) e `web_embedded`
+  (serve il JavaScript del sito); `ANDROID_VR` riceve 403 da agosto. Il lettore ora si ferma pulito a quel punto.
+- Visto una volta su sei prove: il sistema ripartito da solo con un salto all'indirizzo 0 all'apertura di YouTube, subito
+  dopo l'avvio (indirizzo di ritorno in `programs::to_card`). Non si è più ripetuto; da capire.
+
 ## 2026-12-20: il lettore di YouTube
 
 - **YouTube ha il suo lettore**: "Guarda" sceglie il flusso H.264 fino a 360p, scarica testa e indice, poi i pezzi

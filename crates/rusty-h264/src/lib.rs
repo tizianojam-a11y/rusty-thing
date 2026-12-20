@@ -166,7 +166,13 @@ impl Job {
             }
         }
         deblock::filter(&mut self.pic, self.chroma_qp_offset, mover);
-        Done { id: self.id, frame: Frame { planes: self.pic.planes, poc: self.poc, id: self.id, long_term: false, col: self.pic.mbs, packed: self.pic.packed } }
+        Done { id: self.id, frame: Frame { planes: self.pic.planes, poc: self.poc, id: self.id, long_term: false, col: self.pic.mbs, packed: self.pic.packed, dropped: false } }
+    }
+
+    /// Non la decodifica: torna subito, segnata come [`Frame::dropped`]. Per chi è in ritardo e la salterebbe comunque;
+    /// nessun'altra immagine ne dipende.
+    pub fn skip(self) -> Done {
+        Done { id: self.id, frame: Frame { planes: self.pic.planes, poc: self.poc, id: self.id, long_term: false, col: self.pic.mbs, packed: self.pic.packed, dropped: true } }
     }
 }
 
@@ -335,6 +341,13 @@ impl Decoder {
         bytes
     }
 
+    /// Byte di un quadro (piani e macroblocchi) e della sua copia per il PPA, per il primo SPS arrivato.
+    pub fn frame_bytes(&self) -> Option<(usize, usize)> {
+        let sps = self.sps.iter().flatten().next()?;
+        let (w, h) = (sps.width_mbs as usize, sps.height_mbs as usize);
+        Some((w * h * (384 + core::mem::size_of::<Mb>()) + 3 * inter::MARGIN, w * h * 384))
+    }
+
     /// Quadri che il decodificatore tiene: nel buffer delle immagini, in uscita, e da riusare.
     pub fn held(&self) -> (usize, usize, usize) {
         (self.dpb.len(), self.out.len(), self.pool.len() + self.packs.len())
@@ -377,7 +390,7 @@ impl Decoder {
         }
         let empty = |p: &Plane| Plane { data: Vec::new(), width: p.width, height: p.height };
         let planes = [empty(&f.planes[0]), empty(&f.planes[1]), empty(&f.planes[2])];
-        let thin = Frame { planes, poc: f.poc, id: f.id, long_term: false, col: Vec::new(), packed: f.packed };
+        let thin = Frame { planes, poc: f.poc, id: f.id, long_term: false, col: Vec::new(), packed: f.packed, dropped: f.dropped };
         if self.pool.len() < POOL {
             self.pool.push((f.planes, f.col));
         }
@@ -628,7 +641,7 @@ impl Decoder {
             }
             poc = 0;
         }
-        let frame = Frame { planes: cur.pic.planes, poc, id, long_term: long.is_some(), col: cur.pic.mbs, packed: cur.pic.packed };
+        let frame = Frame { planes: cur.pic.planes, poc, id, long_term: long.is_some(), col: cur.pic.mbs, packed: cur.pic.packed, dropped: false };
         let frame = Slot::Ready(Arc::new(if h.nal_ref_idc == 0 { self.thin(frame) } else { frame }));
         if h.nal_ref_idc != 0 {
             self.prev_msb = if mmco5 { 0 } else { cur.poc_msb };

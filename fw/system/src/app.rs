@@ -932,7 +932,8 @@ impl Hall {
         }
         let psram = &mut self.psram;
         let read = files::load(&path, |size| {
-            let room = psram.take(FILE, size.max(1), 128).ok()?;
+            // In cima: sotto resta un buco solo per l'app, che poi si allunga dove stava il file (`grow`).
+            let room = psram.take_top(FILE, size.max(1), 128).ok()?;
             // SAFETY: la regione è presa adesso da memoria data a `Hall` per sempre, e si lascia qui sotto, quando non la usa
             // più nessuno.
             Some(unsafe { core::slice::from_raw_parts_mut(room.start as *mut u8, room.len) })
@@ -948,11 +949,15 @@ impl Hall {
                     }
                     _ => self.load(launch.id, &file[..size], launch.quota),
                 };
+                let mut image = image;
                 if print.is_some() {
                     info!("{}: impronta controllata in {} us", launch.id, rt::now() - t);
                 }
                 // Il file non serve più: la sua memoria torna libera prima che l'app parta.
                 self.psram.release(FILE);
+                if let Ok(image) = &mut image {
+                    self.grow(launch.id, image, launch.quota);
+                }
                 return self.start(t, launch.id, image, launch.quota, stage, note, lane, helper);
             }
             Err(e) => {
@@ -962,6 +967,23 @@ impl Hall {
         };
         self.psram.release(FILE);
         end
+    }
+
+    /// Se l'app ha avuto meno memoria di quanta ne chiede, la allunga nel posto lasciato dal file del programma: mentre lo
+    /// si leggeva occupava la PSRAM (1,6 MB per YouTube), e l'app ne aveva tanto di meno.
+    fn grow(&mut self, name: &str, image: &mut Image, quota: Quota) {
+        let (want, have) = (quota.memory as usize * 1024, image.room.len - image.size);
+        if have >= want {
+            return;
+        }
+        let start = image.piles.map_or(image.room.start, |p| p.start);
+        let more = self.psram.grow(APP, start, want - have);
+        if more > 0 {
+            // SAFETY: memoria appena aggiunta alla regione dell'app, dove stava il file, che nessuno usa più.
+            unsafe { core::slice::from_raw_parts_mut(image.room.end() as *mut u8, more) }.fill(0);
+            image.room.len += more;
+            info!("{name}: col posto del programma letto, {} KB", (image.room.len - image.size) / 1024);
+        }
     }
 
     /// Prende la memoria dell'app e ci mette il programma. La lascia [`Hall::start`].

@@ -90,6 +90,36 @@ impl<const N: usize, const GRAIN: usize> Regions<N, GRAIN> {
         Ok(Span { start, len })
     }
 
+    /// Come [`Self::take`], ma in cima al buco più grande: per ciò che dura poco, così chi viene dopo trova sotto un buco
+    /// solo, e quando questo se ne va lo può allungare con [`Self::grow`].
+    pub fn take_top(&mut self, owner: Owner, bytes: usize, align: usize) -> Result<Span, Error> {
+        debug_assert!(align.is_power_of_two());
+        let full = Error::Full { largest: self.largest() };
+        let len = up(bytes.max(1), GRAIN).ok_or(full)?;
+        if self.count == N {
+            return Err(Error::TooMany);
+        }
+        let i = (0..=self.count).max_by_key(|&i| self.gap(i).len).ok_or(full)?;
+        let gap = self.gap(i);
+        let start = gap.end().checked_sub(len).ok_or(full)? & !(align.max(GRAIN) - 1);
+        if !gap.holds(start, len) {
+            return Err(full);
+        }
+        self.taken.copy_within(i..self.count, i + 1);
+        self.taken[i] = (owner, Span { start, len });
+        self.count += 1;
+        Ok(Span { start, len })
+    }
+
+    /// Allunga la regione di `owner` che comincia a `start` nel buco subito dopo, di al più `more` byte (arrotondati in
+    /// giù a `GRAIN`). Restituisce di quanto l'ha allungata.
+    pub fn grow(&mut self, owner: Owner, start: usize, more: usize) -> usize {
+        let Some(i) = (0..self.count).find(|&i| self.taken[i].0 == owner && self.taken[i].1.start == start) else { return 0 };
+        let add = (more & !(GRAIN - 1)).min(self.gap(i + 1).len);
+        self.taken[i].1.len += add;
+        add
+    }
+
     /// Riprende tutto ciò che è di `owner`. Restituisce quanti byte.
     pub fn release(&mut self, owner: Owner) -> usize {
         let (mut kept, mut back) = (0, 0);
@@ -145,6 +175,25 @@ mod tests {
     }
 
     const MB: usize = 1 << 20;
+
+    #[test]
+    fn a_file_on_top_gives_its_room_back_to_the_app() {
+        let (file, app) = (2, 3);
+        let mut m = Regions::<8, 128>::new(0, 10 * MB);
+        let f = m.take_top(file, 2 * MB - 5, 128).unwrap();
+        assert_eq!(f.end(), 10 * MB, "il file sta in cima");
+        assert!(m.take(app, 9 * MB, 4096).is_err());
+        let a = m.take(app, 8 * MB, 4096).unwrap();
+        assert_eq!(a.start, 0);
+        assert_eq!(m.grow(app, a.start, MB), 0, "col file sopra non si allunga");
+        m.release(file);
+        assert_eq!(m.grow(app, a.start, MB + 100), MB, "arrotondato al grano");
+        assert_eq!(m.grow(app, a.start, 5 * MB), MB, "non oltre la fine");
+        assert_eq!(m.grow(app, 128, MB), 0, "solo dall'inizio di una regione");
+        assert_eq!(m.of(app).next().unwrap().len, 10 * MB);
+        assert_eq!(m.free(), 0);
+        assert_eq!(m.release(app), 10 * MB);
+    }
 
     #[test]
     fn a_day_of_opening_and_closing_loses_nothing() {

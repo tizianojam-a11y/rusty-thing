@@ -10,13 +10,9 @@ use rusty_sdk::{files::Task, log, now};
 use rusty_tube::watch::Stream;
 use rusty_web::{Error, Options, net::Net};
 
-/// Quadri pronti prima di partire, e quelli da tenere pronti mentre si guarda. Ognuno pesa circa 1 MB (l'immagine, la
-/// sua copia per il PPA e i vettori del moto): con quelli di riferimento e quelli al secondo core devono stare nei 12 MB
-/// dell'app (`apps/youtube.suite/tube.app/app.toml`).
+/// Quadri pronti prima di partire. Poi se ne tengono pronti quanti la memoria riservata ne permette
+/// ([`rusty_play::Video::room`]).
 const START_AHEAD: usize = 2;
-const KEEP_AHEAD: usize = 2;
-/// Quadri decodificati e non ancora mostrati al massimo, ovunque siano (vedi [`rusty_play::Video::in_flight`]).
-const MOST: usize = 2;
 /// Il pezzo dopo si comincia a scaricare quando quello in corso ha meno di questi campioni da decodificare.
 const FETCH_BEFORE: usize = 90;
 
@@ -33,10 +29,15 @@ pub fn memory() -> alloc::string::String {
 
 /// Scarica i byte da `from` a `to` compresi del flusso.
 async fn bytes(s: Stream, from: u64, to: u64) -> Result<Vec<u8>, Error> {
+    piece(s, from, to).await.map_err(|e| e.0)
+}
+
+/// Come [`bytes`]; l'errore dice anche il codice della risposta (0 se non c'è stata).
+async fn piece(s: Stream, from: u64, to: u64) -> Result<Vec<u8>, (Error, u16)> {
     let o = Options { accept: "*/*", most: (to - from + 1) as usize + 4096, patience: 30_000_000, ..Options::default() };
-    let r = rusty_web::get(&mut Net::web(), &s.piece(from, to), &o).await?;
+    let r = rusty_web::get(&mut Net::web(), &s.piece(from, to), &o).await.map_err(|e| (e, 0))?;
     if r.status() != 200 && r.status() != 206 {
-        return Err(Error::Strange);
+        return Err((Error::Strange, r.status()));
     }
     Ok(r.body)
 }
@@ -68,7 +69,15 @@ pub struct Play {
     pub video: Video,
     /// Il prossimo pezzo da scaricare.
     want: usize,
-    fetching: Option<Task<Result<Vec<u8>, Error>>>,
+    fetching: Option<Task<Result<Vec<u8>, (Error, u16)>>>,
+    /// Il server ha rifiutato un pezzo (403): senza il gettone di provenienza di YouTube (PO token, fatto dal suo
+    /// JavaScript) si scaricano solo i pezzi del primo minuto circa, con qualunque indirizzo (provato il 2026-12-20). Si
+    /// guarda fin lì, poi il video finisce.
+    pub blocked: bool,
+    /// Quando è partito lo scaricamento in corso, e i microsecondi passati senza campioni da decodificare.
+    fetch_began: u64,
+    pub starved_us: u64,
+    starved_since: Option<u64>,
     now_piece: Option<Piece>,
     queued: Option<Piece>,
     /// Quando si è mostrato il primo quadro (tempo della scheda).
@@ -81,7 +90,7 @@ pub struct Play {
 
 impl Play {
     pub fn new(stream: Stream, track: Track, index: Index, video: Video) -> Self {
-        Self { stream, track, index, video, want: 0, fetching: None, now_piece: None, queued: None, start: None, ended: false, black: 3, began: now() }
+        Self { stream, track, index, video, blocked: false, want: 0, fetching: None, fetch_began: 0, starved_us: 0, starved_since: None, now_piece: None, queued: None, start: None, ended: false, black: 3, began: now() }
     }
 
     fn take_piece(&self, bytes: Vec<u8>) -> Option<Piece> {
@@ -96,26 +105,33 @@ impl Play {
         if let Some(r) = rusty_sdk::files::poll(&mut self.fetching) {
             match r {
                 Ok(b) => {
-                    log!("player: pezzo {} di {} KB (posto per {} KB), memoria {}", self.want - 1, b.len() / 1024, b.capacity() / 1024, memory());
+                    let left = self.now_piece.as_ref().map_or(0, |p| p.samples.len() - p.next);
+                    log!("player: pezzo {} di {} KB in {} ms, ne restavano {left} campioni; memoria {}", self.want - 1, b.len() / 1024, (t - self.fetch_began) / 1000, memory());
                     let p = self.take_piece(b);
                     if self.now_piece.is_none() { self.now_piece = p } else { self.queued = p }
                 }
+                Err((_, 403)) => {
+                    log!("player: pezzo {} rifiutato (403): YouTube non lascia andare oltre", self.want - 1);
+                    self.blocked = true;
+                }
                 Err(e) => {
-                    log!("player: pezzo {} non arrivato: {e:?}, si riprova", self.want - 1);
+                    log!("player: pezzo {} non arrivato: {:?} ({}), si riprova", self.want - 1, e.0, e.1);
                     self.want -= 1;
                 }
             }
         }
         let left = self.now_piece.as_ref().map_or(0, |p| p.samples.len() - p.next);
-        if self.fetching.is_none() && self.queued.is_none() && left < FETCH_BEFORE && self.want < self.index.pieces.len() {
+        if self.fetching.is_none() && !self.blocked && self.queued.is_none() && left < FETCH_BEFORE && self.want < self.index.pieces.len() {
             let p = &self.index.pieces[self.want];
-            self.fetching = Some(alloc::boxed::Box::pin(bytes(self.stream.clone(), p.at, p.at + p.len as u64 - 1)));
+            self.fetching = Some(alloc::boxed::Box::pin(piece(self.stream.clone(), p.at, p.at + p.len as u64 - 1)));
+            self.fetch_began = t;
             self.want += 1;
         }
         // Si decodifica finché ci sono abbastanza quadri pronti, ma senza tenere ferma l'app più di 40 ms.
-        let enough = if self.start.is_some() { KEEP_AHEAD } else { START_AHEAD };
+        let most = self.video.room();
+        let enough = if self.start.is_some() { most } else { START_AHEAD };
         self.video.collect();
-        while self.video.ahead() < enough && self.video.in_flight() < MOST && now() - t < 40_000 {
+        while self.video.ahead() < enough && self.video.in_flight() < most && now() - t < 40_000 {
             let Some(p) = self.now_piece.as_mut() else { break };
             if p.next < p.samples.len() {
                 let s = p.samples[p.next].clone();
@@ -123,7 +139,7 @@ impl Play {
                 self.video.sample(&p.bytes, &s);
             } else {
                 self.now_piece = self.queued.take();
-                if self.now_piece.is_none() && self.fetching.is_none() && self.want >= self.index.pieces.len() && !self.ended {
+                if self.now_piece.is_none() && self.fetching.is_none() && (self.want >= self.index.pieces.len() || self.blocked) && !self.ended {
                     self.ended = true;
                     self.video.end();
                 }
@@ -132,6 +148,18 @@ impl Play {
                 }
             }
         }
+        // Senza campioni da decodificare, si aspetta la rete.
+        let hungry = self.now_piece.is_none() && !self.ended;
+        match (hungry, self.starved_since) {
+            (true, None) => self.starved_since = Some(t),
+            (false, Some(s)) => {
+                self.starved_us += t - s;
+                self.starved_since = None;
+            }
+            _ => {}
+        }
+        // Il tempo che resta prima del prossimo quadro lo si passa ad aiutare il secondo core.
+        while now() - t < 30_000 && self.video.help() {}
         let due = self.video.due();
         if due.is_none() && self.ended {
             return None;
@@ -154,6 +182,10 @@ impl Play {
 
     /// Una riga per il registro: quadri mostrati e saltati, tempo.
     pub fn report(&self) -> String {
-        alloc::format!("{} quadri mostrati, {} saltati in {} s", self.video.drawn, self.video.skipped, self.clock() / 1_000_000)
+        let (v, s) = (&self.video, &self.video.stats);
+        alloc::format!(
+            "{} quadri mostrati, {} saltati e {} non decodificati in {} s, {} ms senza dati{}; video a {:.2} quadri al secondo; decodifica qui {} ms, {} immagini al secondo core, {} riprese qui in {} ms",
+            v.drawn, v.skipped, v.dropped, self.clock() / 1_000_000, self.starved_us / 1000, if self.blocked { ", fermato da YouTube" } else { "" }, v.fps(), s.here_us / 1000, s.sent, s.helped, s.helped_us / 1000
+        )
     }
 }
