@@ -83,8 +83,10 @@ fn main(mut app: App) {
             }
         }
     });
-    for (round, (skip, two)) in [(0, false), (0, true)].into_iter().enumerate() {
-        rusty_h264::profile::SKIP.store(skip, core::sync::atomic::Ordering::Relaxed);
+    // L'ultimo giro controlla: l'impronta FNV-1a dei quadri visibili dev'essere quella del file `.yuv` di ffmpeg
+    // (`tests/ffmpeg.rs`, `come_youtube_360p`). I suoi tempi contano anche l'impronta.
+    for (round, (check, two)) in [(false, false), (false, true), (true, true)].into_iter().enumerate() {
+        let mut print = 0xcbf29ce484222325u64;
         let mut d = Decoder::new();
         d.parallel = two;
         // I quadri escono anche nel formato del PPA: li copia il filtro dei bordi, a righe ancora in cache.
@@ -142,6 +144,17 @@ fn main(mut app: App) {
             while let Some(frame) = d.take() {
                 frames += 1;
                 let crop = d.crop.map(|c| c as usize);
+                if check {
+                    let [l, r, t, b] = crop;
+                    for (i, p) in frame.planes.iter().enumerate() {
+                        let k = if i == 0 { 1 } else { 2 };
+                        for row in p.data.chunks_exact(p.width).take(p.height - b / k).skip(t / k) {
+                            for &v in &row[l / k..p.width - r / k] {
+                                print = (print ^ v as u64).wrapping_mul(0x100000001b3);
+                            }
+                        }
+                    }
+                }
                 let t = now();
                 // Il quadro di prima va a schermo adesso: il PPA ha lavorato mentre si decodificava questo. Poi la sua
                 // memoria torna al decodificatore.
@@ -181,9 +194,12 @@ fn main(mut app: App) {
         let all = now() - t0;
         mover = d.mover.take();
         let per = |x: u64| x / frames.max(1) as u64;
+        if check {
+            log!("cinema: impronta {print:#x}, {}", if print == 0xc9921efe96426b76 { "uguale a ffmpeg" } else { "DIVERSA da ffmpeg" });
+        }
         log!("cinema: col PPA, a quadro: sfondo {} us, chiamata {} us, attesa dello schermo {} us", per(pack), per(call), per(show));
         log!(
-            "cinema: giro {round}, senza {skip}, due core {two} ({here} qui, {there} là, attesa {wait} us): {frames} quadri, decodifica {} us a quadro (il NAL più lento {} us), disegno {} us, in tutto {} ms ({} quadri al secondo)",
+            "cinema: giro {round}, due core {two} ({here} qui, {there} là, attesa {wait} us): {frames} quadri, decodifica {} us a quadro (il NAL più lento {} us), disegno {} us, in tutto {} ms ({} quadri al secondo)",
             decode / frames.max(1) as u64,
             worst,
             draw / frames.max(1) as u64,

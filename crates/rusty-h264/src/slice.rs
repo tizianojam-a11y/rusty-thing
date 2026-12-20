@@ -82,6 +82,11 @@ pub struct Slice<'a, 'b> {
     dc: [i32; 16],
     cdc: [[i32; 4]; 2],
     cac: [[[i32; 16]; 4]; 2],
+    /// Quali blocchi hanno coefficienti: `coef` (bit `r`), `cac` (bit `cc * 4 + b`), `cdc` (bit `cc`). Le tabelle valgono
+    /// solo dove il bit è acceso: così non si azzerano a ogni macroblocco (memset era il 6% sulla scheda).
+    nz: u16,
+    cnz: u8,
+    cdcnz: u8,
     /// Le due predizioni di un blocco prima di mescolarle, e la memoria di lavoro: vivono quanto la slice, così non si
     /// azzerano a ogni blocco.
     bufs: [[u8; 256]; 2],
@@ -114,6 +119,9 @@ impl<'a, 'b> Slice<'a, 'b> {
             dc: [0; 16],
             cdc: [[0; 4]; 2],
             cac: [[[0; 16]; 4]; 2],
+            nz: 0,
+            cnz: 0,
+            cdcnz: 0,
             bufs: [[0; 256]; 2],
             scratch: inter::Scratch::default(),
         })
@@ -640,6 +648,7 @@ impl<'a, 'b> Slice<'a, 'b> {
             self.last_dqp = false;
         }
         self.set_qp();
+        (self.nz, self.cnz, self.cdcnz) = (0, 0, 0);
         let mut list = [0i32; 16];
         if i16 {
             self.dc = [0; 16];
@@ -653,7 +662,6 @@ impl<'a, 'b> Slice<'a, 'b> {
         for blk in 0..16 {
             let (bx, by) = BLK_XY[blk];
             let r = by * 4 + bx;
-            self.coef[r] = [0; 16];
             if cbp >> (blk / 4) & 1 == 0 {
                 continue;
             }
@@ -664,16 +672,16 @@ impl<'a, 'b> Slice<'a, 'b> {
                 recon::unzig(&list[..max], 16 - max, &mut c);
                 recon::scale(&mut c, self.qp, i16);
                 self.coef[r] = c;
+                self.nz |= 1 << r;
             }
         }
-        self.cdc = [[0; 4]; 2];
-        self.cac = [[[0; 16]; 4]; 2];
         if cbp >> 4 != 0 {
             for cc in 0..2 {
                 if self.cbf(3, 0, cc) {
                     self.levels(3, 4, &mut list);
                     let q = self.mb().qpc[cc] as i32;
                     self.cdc[cc] = recon::chroma_dc(&[list[0], list[1], list[2], list[3]], q);
+                    self.cdcnz |= 1 << cc;
                 }
             }
         }
@@ -687,6 +695,7 @@ impl<'a, 'b> Slice<'a, 'b> {
                         let q = self.mb().qpc[cc] as i32;
                         recon::scale(&mut c, q, true);
                         self.cac[cc][b] = c;
+                        self.cnz |= 1 << (cc * 4 + b);
                     }
                 }
             }
@@ -697,32 +706,36 @@ impl<'a, 'b> Slice<'a, 'b> {
     /// Somma il residuo luma del blocco `r` (ordine di riga) alla predizione già scritta.
     fn add_luma(&mut self, r: usize, i16: bool) {
         crate::skip!(4);
-        let mut c = self.coef[r];
-        if i16 {
-            c[0] = self.dc[r];
-        }
-        if c.iter().all(|&v| v == 0) {
-            return;
-        }
+        let dc = if i16 { self.dc[r] } else { 0 };
         let p = &mut self.pic.planes[0];
         let at = (self.my as usize * 16 + (r / 4) * 4) * p.width + self.mx as usize * 16 + (r % 4) * 4;
         let w = p.width;
-        recon::idct_add(&c, &mut p.data, at, w);
+        if self.nz >> r & 1 == 0 {
+            recon::dc_add(dc, &mut p.data, at, w);
+            return;
+        }
+        let c = &mut self.coef[r];
+        if i16 {
+            c[0] = dc;
+        }
+        recon::idct_add(c, &mut p.data, at, w);
     }
 
     fn add_chroma(&mut self) {
         crate::skip!(4);
         for cc in 0..2 {
             for b in 0..4 {
-                let mut c = self.cac[cc][b];
-                c[0] = self.cdc[cc][b];
-                if c.iter().all(|&v| v == 0) {
-                    continue;
-                }
+                let dc = if self.cdcnz >> cc & 1 != 0 { self.cdc[cc][b] } else { 0 };
                 let p = &mut self.pic.planes[1 + cc];
                 let at = (self.my as usize * 8 + (b / 2) * 4) * p.width + self.mx as usize * 8 + (b % 2) * 4;
                 let w = p.width;
-                recon::idct_add(&c, &mut p.data, at, w);
+                if self.cnz >> (cc * 4 + b) & 1 == 0 {
+                    recon::dc_add(dc, &mut p.data, at, w);
+                    continue;
+                }
+                let c = &mut self.cac[cc][b];
+                c[0] = dc;
+                recon::idct_add(c, &mut p.data, at, w);
             }
         }
     }

@@ -86,6 +86,21 @@ fn ld(s: &[u8]) -> u32 {
     u32::from_le_bytes([s[0], s[1], s[2], s[3]])
 }
 
+/// Scrive quattro byte, il primo dal byte basso, con una sola istruzione (vedi [`ld`]). Una copia a parole scritta in
+/// Rust il compilatore la trasforma in una chiamata a `memcpy`, che per righe di 4-16 byte costa più della copia (era il
+/// 10% sulla scheda).
+#[inline(always)]
+fn put(o: &mut [u8], v: u32) {
+    let o = &mut o[..4];
+    #[cfg(all(feature = "unaligned", target_arch = "riscv32"))]
+    // SAFETY: `o` ha 4 byte da scrivere; con `unaligned` la CPU accetta indirizzi non allineati.
+    unsafe {
+        core::arch::asm!("sw {0}, 0({1})", in(reg) v, in(reg) o.as_mut_ptr(), options(nostack, preserves_flags))
+    };
+    #[cfg(not(all(feature = "unaligned", target_arch = "riscv32")))]
+    o.copy_from_slice(&v.to_le_bytes());
+}
+
 /// La media arrotondata per eccesso, `(a + b + 1) >> 1`, di quattro coppie di byte insieme.
 #[inline(always)]
 fn avg4(a: u32, b: u32) -> u32 {
@@ -96,7 +111,8 @@ fn avg4(a: u32, b: u32) -> u32 {
 #[inline(always)]
 fn avg_row(out: &mut [u8], src: &[u8]) {
     for (o, s) in out.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-        o.copy_from_slice(&avg4(ld(o), ld(s)).to_le_bytes());
+        let v = avg4(ld(o), ld(s));
+        put(o, v);
     }
 }
 
@@ -104,7 +120,7 @@ fn avg_row(out: &mut [u8], src: &[u8]) {
 #[inline(always)]
 fn copy_row(out: &mut [u8], src: &[u8]) {
     for (o, s) in out.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-        o.copy_from_slice(s);
+        put(o, ld(s));
     }
 }
 
@@ -239,7 +255,7 @@ pub fn chroma(r: &Plane, x: i32, y: i32, mv: [i16; 2], w: usize, h: usize, out: 
                         let (x, y) = (ld(&d[t + 4 * c..]), ld(&d[t + 4 * c + step..]));
                         let even = ((a * (x & M) + b * (y & M) + 0x0004_0004) >> 3) & M;
                         let odd = ((a * ((x >> 8) & M) + b * ((y >> 8) & M) + 0x0004_0004) >> 3) & M;
-                        o.copy_from_slice(&(even | odd << 8).to_le_bytes());
+                        put(o, even | odd << 8);
                     }
                 }
                 _ => {
@@ -248,7 +264,7 @@ pub fn chroma(r: &Plane, x: i32, y: i32, mv: [i16; 2], w: usize, h: usize, out: 
                         let (x, y, u, v) = (ld(&d[i..]), ld(&d[i + 1..]), ld(&d[i + st..]), ld(&d[i + st + 1..]));
                         let even = ((wa * (x & M) + wb * (y & M) + wc * (u & M) + wd * (v & M) + 0x0020_0020) >> 6) & M;
                         let odd = ((wa * ((x >> 8) & M) + wb * ((y >> 8) & M) + wc * ((u >> 8) & M) + wd * ((v >> 8) & M) + 0x0020_0020) >> 6) & M;
-                        o.copy_from_slice(&(even | odd << 8).to_le_bytes());
+                        put(o, even | odd << 8);
                     }
                 }
             }
@@ -301,7 +317,7 @@ pub fn mix(m: Mix, a: Option<&[u8; 256]>, b: Option<&[u8; 256]>, w: usize, h: us
     match (m, a, b) {
         (Mix::Plain, Some(a), Some(b)) if w % 4 == 0 => rows(dst, &mut |r, d| {
             for ((d, x), y) in d.chunks_exact_mut(4).zip(a[r * 16..r * 16 + w].chunks_exact(4)).zip(b[r * 16..r * 16 + w].chunks_exact(4)) {
-                d.copy_from_slice(&avg4(ld(x), ld(y)).to_le_bytes());
+                put(d, avg4(ld(x), ld(y)));
             }
         }),
         (Mix::Plain, Some(a), Some(b)) => rows(dst, &mut |r, d| {
@@ -309,6 +325,7 @@ pub fn mix(m: Mix, a: Option<&[u8; 256]>, b: Option<&[u8; 256]>, w: usize, h: us
                 *d = ((x as u16 + y as u16 + 1) >> 1) as u8;
             }
         }),
+        (Mix::Plain, Some(p), None) | (Mix::Plain, None, Some(p)) if w % 4 == 0 => rows(dst, &mut |r, d| copy_row(d, &p[r * 16..r * 16 + w])),
         (Mix::Plain, Some(p), None) | (Mix::Plain, None, Some(p)) => rows(dst, &mut |r, d| d.copy_from_slice(&p[r * 16..r * 16 + w])),
         (Mix::Weighted { log_wd, w: ww, o }, Some(a), Some(b)) => {
             let (round, off) = (1 << log_wd, (o[0] + o[1] + 1) >> 1);

@@ -1230,8 +1230,8 @@ fn samples_report(name: &str, start: u32, size: u32) {
         p[1] = if pc < size && ra < size { k_ra } else { u32::MAX };
     }
     ring.sort_unstable();
-    let mut top = [(0u32, 0u32); 200];
-    let mut pairs = [(0u32, 0u32); 120];
+    let mut top = [(0u32, 0u32); 80];
+    let mut pairs = [(0u32, 0u32); 80];
     let mut i = 0;
     while i < ring.len() && ring[i] != u32::MAX {
         let j = i + ring[i..].iter().take_while(|&&k| k == ring[i]).count();
@@ -1245,10 +1245,13 @@ fn samples_report(name: &str, start: u32, size: u32) {
     top.sort_unstable_by_key(|t| core::cmp::Reverse(t.1));
     pairs.sort_unstable_by_key(|t| core::cmp::Reverse(t.1));
     info!("campioni {name}: {taken} presi, {} tenuti, {called} col chiamante nel programma", ring.len() / 2);
+    // Piano: il registro via USB, a righe tutte insieme, ne perde.
     for (k, n) in top.iter().filter(|t| t.1 > 0) {
         info!("campione {name} {:#x} core {} {n}", (k >> 1) * 16, k & 1);
+        rt::sleep(3_000);
     }
     for (k, n) in pairs.iter().filter(|t| t.1 > 0) {
         info!("chiamata {name} {:#x} da {:#x} {n}", (k >> 15 & 0xFFFF) * 16, (k & 0x7FFF) * 16);
+        rt::sleep(3_000);
     }
 }

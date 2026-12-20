@@ -47,6 +47,20 @@ pub fn idct_add(d: &[i32; 16], dst: &mut [u8], at: usize, stride: usize) {
     }
 }
 
+/// Come [`idct_add`] per un blocco col solo coefficiente DC `dc`: la trasformata dà `(dc + 32) >> 6` in tutti i 16
+/// punti (8.5.12.2, con le altre righe e colonne a zero), uguale bit per bit.
+pub fn dc_add(dc: i32, dst: &mut [u8], at: usize, stride: usize) {
+    let v = (dc + 32) >> 6;
+    if v == 0 {
+        return;
+    }
+    for i in 0..4 {
+        for p in &mut dst[at + i * stride..at + i * stride + 4] {
+            *p = clip(*p as i32 + v);
+        }
+    }
+}
+
 /// DC della luma di un Intra_16x16 (8.5.10): `c` in ordine di riga, il risultato pure (blocco alla riga i, colonna j).
 pub fn luma_dc(c: &[i32; 16], qp: i32) -> [i32; 16] {
     let mut t = [0i32; 16];

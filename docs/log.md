@@ -6,6 +6,16 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: il decodificatore senza azzeramenti né memcpy
+
+- **Profilatore che dice chi chiama**: le righe ora si stampano con 3 ms fra l'una e l'altra (il registro via USB ne perdeva
+  la metà). `memcpy` veniva dal croma e dalla somma del residuo, `memset` dal residuo.
+- **Residuo**: un bit per blocco dice se ha coefficienti, e le tabelle (600 byte a macroblocco) non si azzerano più; i
+  blocchi col solo DC sommano `(dc + 32) >> 6` a tutti i punti, come la trasformata intera.
+- **Copie a parole** con istruzioni esplicite: scritte in Rust, il compilatore le trasformava in chiamate a `memcpy`.
+- **Misure sulla scheda**: un core da 80,7 a 71,2 ms a quadro, due core 19 quadri al secondo; l'app `cinema` ha un giro di
+  verifica che calcola l'impronta dei quadri sulla scheda: uguale a ffmpeg.
+
 ## 2026-12-20: i video li disegna il PPA
 
 - **Servizio di sistema per i video** (strada A): la chiamata `VIDEO` (ABI 13, `rusty_abi::video`) prende un quadro YUV
