@@ -17,6 +17,7 @@ extern crate alloc;
 
 pub mod json;
 pub mod lang;
+pub mod watch;
 
 use alloc::{format, string::String, vec::Vec};
 use json::Json;
@@ -46,6 +47,8 @@ pub struct Video {
     pub age: String,
     /// Un pezzo della descrizione, quello che la ricerca mostra.
     pub snippet: String,
+    /// Pubblicato, in secondi dal 1970: c'è nei feed dei canali, non in ricerca.
+    pub when: Option<i64>,
 }
 
 impl Video {
@@ -218,6 +221,7 @@ fn video(v: Json) -> Option<Video> {
         views: count(&text(v.get("viewCountText"))),
         age: text(v.get("publishedTimeText")),
         snippet: v.at(&["detailedMetadataSnippets", "0", "snippetText"]).map(|s| text(Some(s))).unwrap_or_default(),
+        when: None,
     })
 }
 
@@ -249,7 +253,7 @@ fn lockup(v: Json) -> Option<Video> {
     }
     let mut length = None;
     json::each(v.0, &["thumbnailBadgeViewModel"], |_, b| length = length.or_else(|| duration(&text(b.get("text")))));
-    Some(Video { id, title, channel, channel_id, length, views, age, snippet: String::new() })
+    Some(Video { id, title, channel, channel_id, length, views, age, ..Video::default() })
 }
 
 /// `20:58` o `1:02:03` in secondi.

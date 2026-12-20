@@ -155,6 +155,8 @@ static PROGRAMS: &[(&str, Program)] = &[
     ("rusty.office.xcel", big_program!("xcel")),
     #[cfg(not(any(feature = "app-test", feature = "carico")))]
     ("rusty.office.prez", big_program!("prez")),
+    #[cfg(not(any(feature = "app-test", feature = "carico")))]
+    ("rusty.youtube.tube", big_program!("tube")),
 ];
 static PROGRAM_IDS: [&str; PROGRAMS.len()] = {
     let mut ids = [""; PROGRAMS.len()];
@@ -570,7 +572,7 @@ fn robot(screen: Task) -> ! {
 /// riapertura. Nel log solo numeri.
 /// Un dito finto per il lampo: apre e chiude tre volte Rusty-Cat, l'app più pesante, e una volta Rustis e Rusty-troopers.
 /// Nel log restano le misure del lampo.
-#[cfg(feature = "lampo-test")]
+#[cfg(all(feature = "lampo-test", not(feature = "tube-test")))]
 fn robot(screen: Task) -> ! {
     let put = |at: Option<(i32, i32)>| {
         let mut t = TouchState::default();
@@ -597,6 +599,7 @@ fn robot(screen: Task) -> ! {
         "rusty.office.word",
         "rusty.office.xcel",
         "rusty.office.prez",
+        "rusty.youtube.tube",
     ];
     for id in ids {
         critical_section::with(|cs| AIM.borrow(cs).set(Some((id, None))));
@@ -613,6 +616,77 @@ fn robot(screen: Task) -> ! {
         rusty_rt::user::kill();
         rt::sleep(3_000_000);
     }
+    info!("robot: finito");
+    loop {
+        rt::park();
+    }
+}
+
+/// Un dito finto usa YouTube: apre l'app, va su "Cerca", scrive "rust" coi tasti della tastiera a schermo, apre il primo
+/// video, torna alla griglia, la scorre ed esce. Non tocca i tasti che salvano sulla microSD. I tempi li scrive l'app nel log.
+#[cfg(feature = "tube-test")]
+fn robot(screen: Task) -> ! {
+    use rusty_ui::keyboard::{Key, Keyboard};
+    let put = |at: Option<(i32, i32)>| {
+        let mut t = TouchState::default();
+        if let Some((x, y)) = at {
+            t.points[0] = rusty_hal::TouchPoint { id: 0, x: x as u16, y: y as u16 };
+            t.count = 1;
+        }
+        put_fingers(t, rt::now());
+        screen.unpark();
+        rt::sleep(10_000);
+    };
+    // Un tocco breve: giù per tre passi, poi su.
+    let tap = |x: i32, y: i32| {
+        (0..3).for_each(|_| put(Some((x, y))));
+        put(None);
+        rt::sleep(250_000);
+    };
+    rt::sleep(14_000_000);
+    let id = "rusty.youtube.tube";
+    critical_section::with(|cs| AIM.borrow(cs).set(Some((id, None))));
+    screen.unpark();
+    rt::sleep(1_500_000);
+    let Some((_, Some(at))) = critical_section::with(|cs| AIM.borrow(cs).take()) else {
+        info!("robot: YouTube non si trova");
+        loop {
+            rt::park();
+        }
+    };
+    info!("robot: apre YouTube");
+    (0..5).for_each(|_| put(Some(at)));
+    put(None);
+    rt::sleep(3_000_000);
+    // "Cerca" nel binario: la tastiera si apre da sola.
+    info!("robot: Cerca");
+    tap(96, 128);
+    rt::sleep(1_000_000);
+    let keys = Keyboard::new(600 - Keyboard::HEIGHT);
+    for c in "rust".chars() {
+        if let Some(r) = keys.find(Key::Char(c)) {
+            tap(r.x + r.w / 2, r.y + r.h / 2);
+        }
+    }
+    info!("robot: invio");
+    if let Some(r) = keys.find(Key::Enter) {
+        tap(r.x + r.w / 2, r.y + r.h / 2);
+    }
+    rt::sleep(12_000_000);
+    info!("robot: apre il primo video");
+    tap(328, 156);
+    rt::sleep(8_000_000);
+    info!("robot: scorre la griglia");
+    tap(96, 128);
+    rt::sleep(1_000_000);
+    for y in (150..=450).rev().step_by(20) {
+        put(Some((600, y)));
+    }
+    put(None);
+    rt::sleep(6_000_000);
+    info!("robot: esce");
+    tap(96, 542);
+    rt::sleep(3_000_000);
     info!("robot: finito");
     loop {
         rt::park();
@@ -1415,6 +1489,7 @@ fn main() -> ! {
                     Some("games") => "Giochi",
                     Some("office") => "Ufficio",
                     Some("foto") => "Foto",
+                    Some("youtube") => "YouTube",
                     _ => "SD",
                 };
                 aim.set(Some((id, screen.aim(world, id))));

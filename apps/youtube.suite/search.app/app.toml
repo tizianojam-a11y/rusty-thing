@@ -1,5 +1,0 @@
-id = rusty.youtube.search
-name = Cerca
-name.en = Search
-version = 0.1.0
-main = bin/search

@@ -1,5 +1,0 @@
-id = rusty.youtube.watch
-name = Guarda
-name.en = Watch
-version = 0.1.0
-main = bin/watch

@@ -554,10 +554,6 @@ fn pulse(p: P) -> bool {
     polyline(p, &[(4.0, 17.0), (10.0, 17.0), (13.0, 7.5), (18.5, 25.5), (21.5, 17.0), (28.0, 17.0)]) < THIN
 }
 
-fn lens(p: P) -> bool {
-    ring(p, (14.0, 14.0), 8.3).min(segment(p, (20.2, 20.2), (27.0, 27.0))) < THIN + 0.1
-}
-
 fn parachute(p: P) -> bool {
     let dome = arc(p, (16.0, 14.0), 10.5, 180.0, 360.0);
     let hem = arc(p, (9.0, 14.4), 3.5, 187.0, 353.0).min(arc(p, (16.0, 14.4), 3.5, 187.0, 353.0)).min(arc(p, (23.0, 14.4), 3.5, 187.0, 353.0));
@@ -684,7 +680,7 @@ pub const APP_SIZE: usize = 64;
 
 /// Le suite e le app di `apps/`: la cartella e l'icona.
 pub fn apps() -> Vec<(&'static str, Image)> {
-    let shapes: [(&'static str, fn(P) -> bool); 31] = [
+    let shapes: [(&'static str, fn(P) -> bool); 30] = [
         ("settings.suite", gear),
         ("settings.suite/wifi.app", wifi),
         ("settings.suite/bluetooth.app", bluetooth),
@@ -698,8 +694,7 @@ pub fn apps() -> Vec<(&'static str, Image)> {
         ("house.suite/climate.app", thermometer),
         ("house.suite/sensors.app", pulse),
         ("youtube.suite", screen),
-        ("youtube.suite/search.app", lens),
-        ("youtube.suite/watch.app", play),
+        ("youtube.suite/tube.app", play),
         ("games.suite", gamepad),
         ("games.suite/troopers.app", parachute),
         ("games.suite/rusty-cat.app", cat),

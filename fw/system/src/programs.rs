@@ -87,8 +87,9 @@ impl Program {
     /// `None` se all'avvio la flash non si è trovata.
     pub fn read<T>(self, f: impl FnOnce(&[u8]) -> T) -> Option<T> {
         let _turn = Turn::take();
-        // Quelli spostati sulla microSD qui non ci sono più: la loro memoria è delle app.
-        (READY.load(Ordering::Acquire) && (self.1.is_none() || card::moved().is_none())).then(|| f(self.0))
+        // Quelli spostati sulla microSD qui non ci sono più: la loro memoria è delle app. Con l'avvio dal PC quelli grandi
+        // qui sono compressi, e si leggono solo dalla microSD.
+        (READY.load(Ordering::Acquire) && (self.1.is_none() || !cfg!(feature = "usb-boot") && card::moved().is_none())).then(|| f(self.0))
     }
 }
 
@@ -104,13 +105,14 @@ macro_rules! program {
     }};
 }
 
-/// Come [`program!`], per un programma grande: con l'avvio dal PC si copia sulla microSD, e il suo posto va alle app.
+/// Come [`program!`], per un programma grande: con l'avvio dal PC viaggia compresso (`build.rs`), si scioglie sulla
+/// microSD, e il suo posto va alle app.
 #[macro_export]
 macro_rules! big_program {
     ($name:literal) => {{
-        const SIZE: usize = include_bytes!(concat!(env!("APPS"), "/", $name)).len();
+        const SIZE: usize = include_bytes!(concat!(env!("PACKED"), "/", $name)).len();
         #[unsafe(link_section = ".apps.card")]
-        static FILE: $crate::programs::File<SIZE> = $crate::programs::File(*include_bytes!(concat!(env!("APPS"), "/", $name)));
+        static FILE: $crate::programs::File<SIZE> = $crate::programs::File(*include_bytes!(concat!(env!("PACKED"), "/", $name)));
         // SAFETY: lo dice la riga sopra.
         unsafe { $crate::programs::Program::big(&FILE, $name) }
     }};
@@ -192,7 +194,10 @@ pub fn to_card(card: &mut rusty_sd::Sd, desk: &mut rusty_fs::Desk, room: &mut [u
     }
     let _turn = Turn::take();
     for (name, data) in big() {
-        card::remember(name, fingerprint(data));
+        match packed(data) {
+            Some(p) => card::remember(name, p.print),
+            None => log::error!("programmi grandi: {name} non è compresso come dice build.rs"),
+        }
     }
     let printed = rt::now();
     let mut wrote = 0;
@@ -243,14 +248,16 @@ fn shelve<'a>(
         }
         Err(e) => return Err(e),
     };
+    let (window, room) = room.split_at_mut(WINDOW);
     for (name, data) in big {
-        let print = fingerprint(data);
+        let Some(p) = packed(data) else { continue };
+        let print = p.print;
         let mut stamp: heapless::String<40> = heapless::String::new();
         let _ = core::fmt::write(&mut stamp, format_args!("{name}.impronta"));
         // Uguale se l'impronta scritta accanto è la sua e il file è lungo uguale: allora non si riscrive.
         let same = match (volume.find(shelf.clone(), name), volume.find(shelf.clone(), &stamp)) {
             (Ok(program), Ok(seal)) => match (program.file(), seal.file()) {
-                (Some(program), Some(mut seal)) if program.size() == data.len() as u64 && seal.size() == 32 => {
+                (Some(program), Some(mut seal)) if program.size() == p.len as u64 && seal.size() == 32 => {
                     let got = volume.read(&mut seal, 0, &mut room[..512])?;
                     got == 32 && room[..32] == print
                 }
@@ -262,15 +269,90 @@ fn shelve<'a>(
             continue;
         }
         // Prima il programma, poi l'impronta: se si spegne a metà, alla prossima non tornano e si riscrive.
-        let mut draft = volume.draft(data.len() as u64)?;
-        for piece in data.chunks(room.len()) {
-            room[..piece.len()].copy_from_slice(piece);
-            volume.push(&mut draft, &room[..piece.len()])?;
+        let mut draft = volume.draft(p.len as u64)?;
+        let mut filled = 0;
+        let out = unpack(p.stream, window, |piece| {
+            // Si raccoglie in `room`, a righe di cache, e si scrive quando è piena.
+            let mut piece = piece;
+            while !piece.is_empty() {
+                let n = piece.len().min(room.len() - filled);
+                room[filled..filled + n].copy_from_slice(&piece[..n]);
+                filled += n;
+                piece = &piece[n..];
+                if filled == room.len() {
+                    volume.push(&mut draft, room)?;
+                    filled = 0;
+                }
+            }
+            Ok(())
+        })?;
+        if filled > 0 {
+            volume.push(&mut draft, &room[..filled])?;
+        }
+        if out != p.len as usize {
+            log::error!("programmi grandi: {name} sciolto è lungo {out} invece di {}", p.len);
+            return Err(Fault::Broken);
         }
         volume.save(draft, &shelf, name, now)?;
         volume.put(&shelf, &stamp, &print, now)?;
         volume.sync()?;
-        *wrote += data.len();
+        *wrote += out;
     }
     Ok(())
+}
+
+#[cfg(feature = "usb-boot")]
+type Fault = rusty_fs::Fault<rusty_sd::Fault>;
+
+/// La finestra del flusso deflate: 32 KB, il più lontano a cui può guardare indietro.
+#[cfg(feature = "usb-boot")]
+const WINDOW: usize = 32 * 1024;
+
+/// Un programma grande come lo scrive `build.rs`.
+#[cfg(feature = "usb-boot")]
+struct Packed<'a> {
+    len: u32,
+    print: [u8; 32],
+    stream: &'a [u8],
+}
+
+#[cfg(feature = "usb-boot")]
+fn packed(data: &[u8]) -> Option<Packed<'_>> {
+    let (head, stream) = data.split_at_checked(40)?;
+    (head[..4] == *b"RZ1\0").then(|| Packed { len: u32::from_le_bytes(head[4..8].try_into().unwrap()), print: head[8..40].try_into().unwrap(), stream })
+}
+
+/// Lo stato di chi scioglie: 11 KB, fuori dalla pila. Tutto a zero è il suo inizio: lo dice `DecompressorOxide::new` di
+/// miniz_oxide 0.9 ("all fields set to 0"), e il primo stato, `Start`, vale 0.
+#[cfg(feature = "usb-boot")]
+static INFLATE: static_cell::ConstStaticCell<core::mem::MaybeUninit<miniz_oxide::inflate::core::DecompressorOxide>> =
+    static_cell::ConstStaticCell::new(core::mem::MaybeUninit::zeroed());
+
+/// Scioglie `stream` nella finestra, e passa i pezzi sciolti a `put`. Torna quanti byte sono venuti.
+#[cfg(feature = "usb-boot")]
+fn unpack(stream: &[u8], window: &mut [u8], mut put: impl FnMut(&[u8]) -> Result<(), Fault>) -> Result<usize, Fault> {
+    use miniz_oxide::inflate::{TINFLStatus, core::decompress};
+    static STATE: core::sync::atomic::AtomicPtr<miniz_oxide::inflate::core::DecompressorOxide> = core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
+    let mut state = STATE.load(Ordering::Acquire);
+    if state.is_null() {
+        // SAFETY: si prende una volta sola, ed è tutta a zero, che per lei è un valore valido (vedi `INFLATE`).
+        state = unsafe { INFLATE.take().assume_init_mut() };
+        STATE.store(state, Ordering::Release);
+    }
+    // SAFETY: la usa solo questa funzione, dal task della microSD, una chiamata per volta.
+    let d = unsafe { &mut *state };
+    d.init();
+    let (mut at, mut pos, mut total) = (0, 0, 0);
+    loop {
+        let (status, used, made) = decompress(d, &stream[at..], window, pos, 0);
+        at += used;
+        put(&window[pos..pos + made])?;
+        total += made;
+        pos = (pos + made) & (window.len() - 1);
+        match status {
+            TINFLStatus::Done => return Ok(total),
+            TINFLStatus::HasMoreOutput => {}
+            _ => return Err(rusty_fs::Fault::Broken),
+        }
+    }
 }

@@ -1,0 +1,11 @@
+id = rusty.youtube.tube
+name = YouTube
+version = 0.1.0
+main = bin/tube
+# Canali seguiti e liste stanno nella cartella YouTube della microSD.
+card = yes
+net = yes
+# Come la posta: il collegamento cifrato, con la verifica dei certificati, vuole circa 70 KB di pila.
+stack = 80
+# 36 miniature da 73 KB, quella grande, le risposte della ricerca e fino a sette collegamenti insieme.
+memory = 12288

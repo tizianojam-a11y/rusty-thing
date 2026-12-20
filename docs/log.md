@@ -6,6 +6,27 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: YouTube sulla scheda; i programmi grandi viaggiano compressi
+
+- **L'app YouTube** (una sola, al posto di "Cerca" e "Guarda" finte), come nella proposta: a sinistra Per te, Cerca,
+  Canali, Dopo, Preferiti, Visti; griglia di miniature 256×144 con durata, canale, data e visualizzazioni; ricerca con
+  la tastiera a schermo (risultati nella lingua del sistema, altre pagine scorrendo); pagina del video con la miniatura
+  grande, la descrizione intera e i tasti Segui il canale, Guarda, Manda alla TV, Dopo, Preferito. "Per te" è la
+  playlist mista dei canali seguiti (dai feed pubblici, al massimo 2 video per canale), coi gruppi in alto; nei Canali
+  si cambia gruppo e si smette di seguire. Dito e controller (frecce, A, B, LB/RB i gruppi, Y la ricerca).
+- Canali e liste in `YouTube/youtube.txt` sulla microSD, testo a righe: la cartella nasce solo la prima volta che c'è
+  qualcosa da ricordare (`rusty-thing` è del sistema e le app non ci scrivono: il primo tentativo era rifiutato).
+- `rusty-tube::watch`: dettagli e flussi dalla richiesta `player` col cliente Android (gli altri chiedono l'accesso o il
+  JavaScript del sito), scelta del flusso H.264 e AAC, playlist mista, "2 ore fa".
+- Le prese di rete di un'app sono 4: con 5 richieste insieme le miniature restavano ferme 6–10 s. Ora un tetto comune, i
+  dettagli del video passano davanti, e una miniatura non arrivata si riprova.
+- **I programmi grandi (Posta, PDF, Word, Excel, Presentazioni, YouTube) viaggiano compressi** nell'immagine del sistema:
+  YouTube non ci stava (11,5 MB pieni). `build.rs` li comprime e ne calcola l'impronta; all'avvio il sistema li scioglie
+  sulla microSD, dove già li copiava. 4,4 MB liberati, l'avvio legge 10,8 MB invece di 12,7.
+- Prove: un dito finto (`tube-test`) apre YouTube, cerca "rust", apre il primo video, scorre ed esce: tempi nel
+  [banco](bench/bench.md). Non preme i tasti che salvano. Restano: **Guarda** (serve un decodificatore H.264 "Main" e AAC
+  in software: il chip non li ha) e **Manda alla TV**.
+
 ## 2026-12-20: i video hanno il suono
 
 - **Girando**, l'app Video (ora con `mic = yes`) accende il microfono e scrive il suono nello stesso AVI come secondo

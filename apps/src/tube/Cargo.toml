@@ -1,0 +1,23 @@
+[package]
+name = "tube"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "YouTube senza account: video dei canali seguiti, ricerca, liste sulla microSD."
+
+[dependencies]
+rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc", "jpeg"] }
+rusty-image = { path = "../../../crates/rusty-image" }
+rusty-ui = { path = "../../../crates/rusty-ui" }
+rusty-hal = { path = "../../../crates/rusty-hal" }
+rusty-tube = { path = "../../../crates/rusty-tube" }
+rusty-web = { path = "../../../crates/rusty-web", features = ["net"] }
+libm = "0.2"
+
+[[bin]]
+name = "tube"
+path = "src/bin/tube.rs"
+test = false
+bench = false

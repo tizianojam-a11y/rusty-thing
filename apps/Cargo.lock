@@ -1369,6 +1369,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-feed"
+version = "0.0.1"
+dependencies = [
+ "rusty-zip",
+]
+
+[[package]]
 name = "rusty-files"
 version = "0.0.1"
 dependencies = [
@@ -1498,6 +1505,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-tube"
+version = "0.0.1"
+dependencies = [
+ "rusty-feed",
+ "rusty-web",
+]
+
+[[package]]
 name = "rusty-type"
 version = "0.0.1"
 dependencies = [
@@ -1518,6 +1533,15 @@ dependencies = [
  "rusty-hal",
  "rusty-math",
  "rusty-time",
+]
+
+[[package]]
+name = "rusty-web"
+version = "0.0.1"
+dependencies = [
+ "miniz_oxide 0.9.1",
+ "rusty-sdk",
+ "rusty-tls",
 ]
 
 [[package]]
@@ -1803,6 +1827,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 dependencies = [
  "core_maths",
+]
+
+[[package]]
+name = "tube"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-hal",
+ "rusty-image",
+ "rusty-sdk",
+ "rusty-tube",
+ "rusty-ui",
+ "rusty-web",
 ]
 
 [[package]]

@@ -25,11 +25,39 @@ fn main() {
     }
     fs::write(out.join("fonts.bin"), &shelf).unwrap();
     fs::write(out.join("fonts.rs"), format!("/// Dove comincia ogni faccia, e quanto è lunga.\npub const FACES: [(usize, usize); 4] = {faces:?};\n")).unwrap();
-    println!("cargo:rustc-env=APPS={}", apps.join("target/riscv32imafc-unknown-none-elf/release").canonicalize().unwrap().display());
-    let script = if env::var_os("CARGO_FEATURE_USB_BOOT").is_some() { "apps-usb.x" } else { "apps.x" };
+    let programs = apps.join("target/riscv32imafc-unknown-none-elf/release").canonicalize().unwrap();
+    println!("cargo:rustc-env=APPS={}", programs.display());
+    let usb = env::var_os("CARGO_FEATURE_USB_BOOT").is_some();
+    println!("cargo:rustc-env=PACKED={}", if usb { pack(&programs, &out).display().to_string() } else { programs.display().to_string() });
+    let script = if usb { "apps-usb.x" } else { "apps.x" };
     println!("cargo:rustc-link-arg=-T{}", root.join("fw/system").join(script).canonicalize().unwrap().display());
     println!("cargo:rerun-if-changed={script}");
     for part in ["apps/src", "apps/Cargo.toml", "apps/Cargo.lock", "apps/.cargo/config.toml", "crates", "vendor"] {
         println!("cargo:rerun-if-changed={}", root.join(part).display());
     }
+}
+
+/// I programmi grandi (`big_program!` in `src/main.rs`): con l'avvio dal PC il sistema li copia sulla microSD, e lì li
+/// legge. Nell'immagine viaggiano compressi; li scioglie la copia (`programs::card`).
+const BIG: [&str; 6] = ["mail", "pdf", "word", "xcel", "prez", "tube"];
+
+/// Ogni programma grande compresso: `RZ1\0`, la lunghezza sciolta (32 bit, little endian), l'impronta SHA-256 del
+/// programma sciolto, e il flusso deflate senza intestazione. Torna la cartella.
+fn pack(programs: &Path, out: &Path) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let to = out.join("packed");
+    fs::create_dir_all(&to).unwrap();
+    for name in BIG {
+        let data = fs::read(programs.join(name)).expect("un programma grande");
+        let mut file = b"RZ1\0".to_vec();
+        file.extend((data.len() as u32).to_le_bytes());
+        file.extend(Sha256::digest(&data));
+        file.extend(miniz_oxide::deflate::compress_to_vec(&data, 9));
+        let path = to.join(name);
+        // Solo se è cambiato: cargo rilancia questo script a ogni modifica delle app.
+        if fs::read(&path).ok().as_deref() != Some(&file[..]) {
+            fs::write(&path, &file).unwrap();
+        }
+    }
+    to
 }

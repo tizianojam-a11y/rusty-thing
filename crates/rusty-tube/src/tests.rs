@@ -83,3 +83,53 @@ fn prima_la_lingua_del_sistema() {
     prefer(&mut list, 1);
     assert_eq!(list[0].id, "1");
 }
+
+/// La forma della risposta di `player` col cliente Android (dicembre 2026), scritta a mano: gli indirizzi veri portano
+/// l'IP di chi chiede.
+const PLAYER: &str = r#"{"responseContext":{},"playabilityStatus":{"status":"OK","playableInEmbed":true},
+"streamingData":{"expiresInSeconds":"21540","adaptiveFormats":[
+ {"itag":134,"url":"https://rr1.example/videoplayback?id=1&itag=134","mimeType":"video/mp4; codecs=\"avc1.4D401E\"","bitrate":450863,"width":640,"height":360,
+  "initRange":{"start":"0","end":"740"},"indexRange":{"start":"741","end":"1228"},"contentLength":"8390921","fps":25},
+ {"itag":135,"url":"https://rr1.example/videoplayback?id=1&itag=135","mimeType":"video/mp4; codecs=\"avc1.4D401E\"","bitrate":690764,"width":854,"height":480,"contentLength":"14103519","fps":25},
+ {"itag":160,"url":"https://rr1.example/videoplayback?id=1&itag=160","mimeType":"video/mp4; codecs=\"avc1.4D400C\"","bitrate":109973,"width":256,"height":144,"contentLength":"2058142","fps":25},
+ {"itag":278,"url":"https://rr1.example/videoplayback?id=1&itag=278","mimeType":"video/webm; codecs=\"vp9\"","bitrate":95000,"width":256,"height":144},
+ {"itag":139,"url":"https://rr1.example/videoplayback?id=1&itag=139","mimeType":"audio/mp4; codecs=\"mp4a.40.5\"","bitrate":50152},
+ {"itag":140,"url":"https://rr1.example/videoplayback?id=1&itag=140","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","bitrate":130677,
+  "initRange":{"start":"0","end":"722"},"indexRange":{"start":"723","end":"1018"},"contentLength":"3449447"},
+ {"itag":251,"signatureCipher":"s=AB&url=https%3A%2F%2Fx","mimeType":"audio/webm; codecs=\"opus\"","bitrate":140000}]},
+"videoDetails":{"videoId":"AAAAAAAAAAA","title":"Ruggine \u00e8 bella","lengthSeconds":"213","channelId":"UCuno","shortDescription":"Riga uno\nRiga due",
+ "viewCount":"1234567","author":"Canale Uno","isLiveContent":false}}"#;
+
+#[test]
+fn dettagli_e_flussi() {
+    let d = watch::parse_details(PLAYER).unwrap();
+    assert_eq!((d.video.id.as_str(), d.video.title.as_str(), d.video.channel.as_str()), ("AAAAAAAAAAA", "Ruggine è bella", "Canale Uno"));
+    assert_eq!((d.video.length, d.video.views, d.live, d.playable.clone()), (Some(213), Some(1_234_567), false, Ok(())));
+    assert_eq!(d.description, "Riga uno\nRiga due");
+    // Quello cifrato si salta.
+    assert_eq!(d.streams.len(), 6);
+    let (v, a) = d.pick(360);
+    let v = v.unwrap();
+    assert_eq!((v.itag, v.width, v.height, v.fps, v.size, v.init, v.index), (134, 640, 360, 25, 8_390_921, Some((0, 740)), Some((741, 1228))));
+    assert_eq!(v.piece(0, 1228), "https://rr1.example/videoplayback?id=1&itag=134&range=0-1228");
+    assert_eq!(a.unwrap().itag, 140);
+    assert_eq!(d.pick(200).0.unwrap().itag, 160);
+    assert_eq!(d.pick(100).0, None);
+    let no = watch::parse_details(r#"{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Accedi"},"videoDetails":{"videoId":"B"}}"#).unwrap();
+    assert_eq!((no.playable, no.streams.len()), (Err("Accedi".into()), 0));
+    assert!(watch::player_body("A\"", 1).contains(r#""clientName":"ANDROID""#) && watch::player_body("A\"", 1).contains(r#""videoId":"A\"""#));
+}
+
+#[test]
+fn playlist_mista() {
+    let v = |id: &str, ch: &str, when: i64| Video { id: id.into(), channel_id: ch.into(), when: Some(when), ..Video::default() };
+    // Il canale A pubblica tanto: non più di 2 dei suoi.
+    let a = alloc::vec![v("a1", "A", 100), v("a2", "A", 90), v("a3", "A", 80), v("a4", "A", 70)];
+    let b = alloc::vec![v("b1", "B", 50), v("b2", "B", 85)];
+    let c = alloc::vec![v("c1", "C", 95), v("a1", "C", 100)];
+    let m = watch::mix(alloc::vec![a, b, c], 2);
+    assert_eq!(m.iter().map(|v| v.id.as_str()).collect::<alloc::vec::Vec<_>>(), ["a1", "c1", "a2", "b2", "b1"]);
+    assert_eq!(watch::ago(10_000, 10_000 - 7200, false), "2 ore fa");
+    assert_eq!(watch::ago(10_000_000, 10_000_000 - 86_400, true), "1 day ago");
+    assert_eq!(watch::ago(5, 9, false), "1 minuto fa");
+}

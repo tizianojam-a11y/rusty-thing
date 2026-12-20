@@ -18,6 +18,8 @@ touch-test = []
 camera-test = []
 # Un dito finto apre e chiude otto app dalla home: misura il lampo dell'apertura.
 lampo-test = []
+# Un dito finto apre YouTube, cerca "rust" con la tastiera a schermo, apre il primo video e scorre la griglia. Nel log i tempi.
+tube-test = ["lampo-test"]
 # Legge la microSD senza sosta, a pezzi di varie misure, e ne dice la velocità. Sola lettura.
 sd-test = []
 # **Cancella la microSD inserita**: la formatta, ci scrive dei file e li rilegge. Va una volta sola per accensione.
@@ -83,6 +85,13 @@ static_cell = "2"
 heapless = "0.9"
 sha2 = { version = "0.11", default-features = false }
 critical-section = "1.2"
+# Scioglie i programmi grandi, che l'avvio dal PC porta compressi (`programs::card`).
+miniz_oxide = { version = "0.9", default-features = false }
+
+[build-dependencies]
+# Comprime i programmi grandi e ne calcola l'impronta, sul PC.
+miniz_oxide = "0.9"
+sha2 = "0.11"
 
 [profile.release]
 debug = true
