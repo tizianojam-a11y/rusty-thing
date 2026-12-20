@@ -17,7 +17,7 @@ fn main() {
         let p = prendi::futures_lite(rusty_tube::search(&mut pc, &query, next.as_deref(), 0)).expect("ricerca");
         println!("pagina {page}: {} video in {:?}, pagina dopo: {}", p.videos.len(), t.elapsed(), p.next.is_some());
         for v in p.videos.iter().take(3) {
-            println!("  {} | {} ({}) | {:?} s | {:?} viste | {}", v.title, v.channel, v.channel_id, v.length, v.views, v.age);
+            println!("  {} | {} | {} ({}) | {:?} s | {:?} viste | {}", v.id, v.title, v.channel, v.channel_id, v.length, v.views, v.age);
         }
         let complete = p.videos.iter().filter(|v| !v.title.is_empty() && v.channel_id.starts_with("UC") && v.views.is_some()).count();
         println!("  completi {complete} su {}", p.videos.len());

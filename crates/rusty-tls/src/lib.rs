@@ -294,8 +294,12 @@ impl Stream {
     async fn turn(&mut self) -> Result<(), Error> {
         let before = (self.tls.ready, self.tls.plain.len() - self.tls.seen);
         while self.tls.step()? {
-            // Ogni passo può essere una firma da controllare: in mezzo l'app guarda le dita.
-            breathe().await;
+            // Nell'apertura ogni passo può essere una firma da controllare: in mezzo l'app guarda le dita. Dopo sono solo
+            // byte da decifrare (16 KB in ~2 ms): cedere il turno a ogni boccone faceva aspettare il prossimo giro dell'app,
+            // e il lettore di YouTube, che gira ogni ~70 ms, scaricava a 60 KB/s (2026-12-20).
+            if !self.tls.ready {
+                breathe().await;
+            }
         }
         self.flush().await?;
         if self.tls.over || before != (self.tls.ready, self.tls.plain.len() - self.tls.seen) {

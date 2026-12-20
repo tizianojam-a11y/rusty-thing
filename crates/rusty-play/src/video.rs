@@ -76,9 +76,10 @@ const LATE: u64 = 80_000;
 /// Il tempo fra due quadri, finché non lo si sa: 25 al secondo.
 const FRAME_GAP: u64 = 40_000;
 
-/// Memoria lasciata a tutto il resto dell'app mentre si guarda: pezzi scaricati, rete, interfaccia.
+/// Memoria lasciata a tutto il resto dell'app mentre si guarda: rete, indice dei campioni, interfaccia. I posti per i
+/// pezzi scaricati chi guarda li prende prima di cominciare.
 #[cfg_attr(not(target_os = "none"), allow(dead_code))]
-const SPARE: usize = 1500 << 10;
+const SPARE: usize = 900 << 10;
 
 /// Quanti quadri e quante copie per il PPA riservare: al più 6 e 10, almeno 5 e 7 (senza, si tenta lo stesso).
 fn plan(bytes: Option<(usize, usize)>) -> (usize, usize) {

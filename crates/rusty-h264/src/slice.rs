@@ -37,6 +37,9 @@ pub struct Picture {
     pub filter: Vec<(u32, i32, i32)>,
     /// Dove il filtro dei bordi copia i punti finiti nel formato del PPA.
     pub packed: Option<crate::packed::Packed>,
+    /// File di macroblocchi già filtrate, e coppie di righe già copiate nel formato del PPA.
+    pub filtered: usize,
+    pub copied: usize,
 }
 
 const PCM: u8 = 3;
@@ -130,6 +133,12 @@ impl<'a, 'b> Slice<'a, 'b> {
     }
 
     pub fn run(&mut self) -> Result<(), Error> {
+        self.run_with(None)
+    }
+
+    /// Come [`Self::run`]: finita una fila di macroblocchi filtra quella sopra, e la copia nel formato del PPA col
+    /// [`crate::packed::Mover`] del filo, se c'è.
+    pub fn run_with(&mut self, mut mover: Option<&mut crate::packed::Mover>) -> Result<(), Error> {
         let total = self.pic.w * self.pic.h;
         let mut addr = self.h.first_mb as usize;
         loop {
@@ -147,7 +156,11 @@ impl<'a, 'b> Slice<'a, 'b> {
                 std::eprintln!("poc {} mb {addr}: skip {skip} intra {} cbp {:x} refi {:?} mv0 {:?} mv1 {:?} {r:?}", self.pic.poc, m.intra, m.cbp, m.refi, m.mv[0][0], m.mv[1][0]);
             }
             r?;
-            if self.c.terminate() == 1 {
+            let last = self.c.terminate() == 1;
+            if (addr + 1) % self.pic.w == 0 && addr >= self.pic.w {
+                crate::deblock::rows(self.pic, self.pps.chroma_qp_offset, addr / self.pic.w, mover.as_deref_mut());
+            }
+            if last {
                 return Ok(());
             }
             addr += 1;

@@ -1,6 +1,7 @@
 //! Un video da guardare: i dettagli e i flussi (`POST /youtubei/v1/player`), e la playlist mista dei canali seguiti.
 //!
-//! Il cliente è quello dell'app Android: risponde con gli indirizzi dei flussi già pronti, senza la firma da sciogliere
+//! Il cliente è quello dei creatori per iPhone ([`IOS_PRODUCER`]), e se non va quello Android: rispondono con gli indirizzi
+//! dei flussi già pronti, senza la firma da sciogliere
 //! col JavaScript del sito (provato il 2026-12-20: `WEB` chiede di ricaricare la pagina, `ANDROID_VR` e `TVHTML5`
 //! vogliono l'accesso, `ANDROID` e `IOS` rispondono; i pezzi si scaricano a ~38 Mbit/s, senza freno). Fonti: yt-dlp
 //! (`extractor/youtube/_base.py`, `INNERTUBE_CLIENTS`) e NewPipeExtractor (`YoutubeStreamExtractor`).
@@ -75,19 +76,58 @@ impl Details {
     }
 }
 
-/// Il corpo della richiesta.
+/// Chi ci si presenta a `player`: nome e versione dell'app, il suo numero, e le altre voci di `context.client`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Client {
+    pub name: &'static str,
+    pub version: &'static str,
+    pub number: &'static str,
+    /// Voci JSON in più, già scritte, che cominciano con la virgola.
+    pub extra: &'static str,
+}
+
+/// L'app Android. Da dicembre 2026 molti video, senza il gettone di prova (PO token), si fermano dopo il primo minuto.
+pub const ANDROID: Client =
+    Client { name: "ANDROID", version: ANDROID_VERSION, number: "3", extra: r#","androidSdkVersion":30,"osName":"Android","osVersion":"11""# };
+/// L'app dei creatori per iPhone (yt-dlp `ios_producer`, luglio 2026): niente gettone per i flussi, solo H.264 e AAC.
+pub const IOS_PRODUCER: Client = Client { name: "IOS_PRODUCER", version: "0.147.945", number: "92", extra: r#","deviceMake":"Apple","deviceModel":"iPhone16,2""# };
+/// Il visore di Apple (yt-dlp `visionos`, luglio 2026): niente gettone per i flussi.
+pub const VISIONOS: Client =
+    Client { name: "VISIONOS", version: "1.02", number: "101", extra: r#","deviceModel":"RealityDevice17,1","osName":"visionOS","osVersion":"26.5.23O471""# };
+
+/// Il corpo della richiesta, col cliente Android.
 pub fn player_body(id: &str, language: u32) -> String {
+    player_body_as(&ANDROID, id, language)
+}
+
+/// Il corpo della richiesta, col cliente `c`.
+pub fn player_body_as(c: &Client, id: &str, language: u32) -> String {
     let (hl, gl) = locale(language);
     format!(
-        r#"{{"context":{{"client":{{"clientName":"ANDROID","clientVersion":"{ANDROID_VERSION}","androidSdkVersion":30,"osName":"Android","osVersion":"11","hl":"{hl}","gl":"{gl}"}}}},"videoId":"{}","contentCheckOk":true,"racyCheckOk":true}}"#,
+        r#"{{"context":{{"client":{{"clientName":"{}","clientVersion":"{}"{},"hl":"{hl}","gl":"{gl}"}}}},"videoId":"{}","contentCheckOk":true,"racyCheckOk":true}}"#,
+        c.name,
+        c.version,
+        c.extra,
         escape(id)
     )
 }
 
-/// Chiede dettagli e flussi di un video.
+/// Chiede dettagli e flussi di un video: prima come [`IOS_PRODUCER`], che non chiede il gettone di prova; se non dà un
+/// video da guardare, come [`ANDROID`]. Con `ANDROID` molti video si fermano dopo il primo minuto: il server rifiuta (403)
+/// ogni pezzo oltre i primi ~2,7 MB del file, comunque lo si chieda (provato dal PC il 2026-12-20, anche con pause e
+/// partendo a metà); con `IOS_PRODUCER` lo stesso video si scarica anche a 100 MB dall'inizio.
 pub async fn details(c: &mut impl Connect, id: &str, language: u32) -> Result<Details, Error> {
-    let body = player_body(id, language);
-    let o = Options { accept: "application/json", most: 2 << 20, ..Options::default() };
+    match details_as(c, &IOS_PRODUCER, id, language).await {
+        Ok(d) if d.playable.is_ok() && d.streams.iter().any(Stream::is_avc) => Ok(d),
+        _ => details_as(c, &ANDROID, id, language).await,
+    }
+}
+
+/// Come [`details`], presentandosi come `client`.
+pub async fn details_as(c: &mut impl Connect, client: &Client, id: &str, language: u32) -> Result<Details, Error> {
+    let body = player_body_as(client, id, language);
+    let headers = [("X-YouTube-Client-Name", client.number), ("X-YouTube-Client-Version", client.version)];
+    let o = Options { accept: "application/json", most: 2 << 20, headers: &headers, ..Options::default() };
     let r = rusty_web::post(c, PLAYER, "application/json", body.as_bytes(), &o).await?;
     if r.status() != 200 {
         return Err(Error::Strange);

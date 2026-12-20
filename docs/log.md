@@ -6,6 +6,29 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: YouTube oltre il primo minuto, filtro di sblocco a file
+
+- **Lo stop a ~50 s era un limite del cliente ANDROID**, non del tempo: senza gettone di prova (PO token) il server rifiuta
+  (403) ogni richiesta che parte oltre i primi ~2,7 MB del file, anche con pause o partendo a metà (provato dal PC con
+  `examples/guarda.rs`, `GUARDA_PEZZI`, `GUARDA_PAUSA`, `GUARDA_SALTO`). `rusty-tube::watch::details` ora si presenta prima
+  come **`IOS_PRODUCER`** (l'app dei creatori per iPhone, da `INNERTUBE_CLIENTS` di yt-dlp, luglio 2026: niente gettone per i
+  flussi, solo H.264 e AAC) e torna ad ANDROID se non va: dal PC lo stesso video si scarica anche a 100 MB dall'inizio. Sul
+  tablet risponde (8 flussi) e nessun pezzo è stato rifiutato; oltre il nono pezzo sul tablet non è ancora stato visto, perché
+  la rete era lenta.
+- **Filtro di sblocco a file**: la slice filtra la fila di macroblocchi sopra appena ne finisce una (`deblock::rows`), con una
+  fila di ritardo per la predizione intra; `Picture.filtered/copied` tengono il segno. Identico a ffmpeg. Il guadagno è poco
+  (prova `cinema`, un core: 57,3 → 57,0 ms a quadro): il filtro ora non aspetta più la memoria ma fa conti, ed è ancora il 36%
+  del primo core nel lettore a 360p. Il prossimo passo è farlo con le istruzioni vettoriali.
+- **Pezzi in posti fissi**: con la rete veloce un pezzo nuovo arrivava mentre si decodificava il vecchio e l'app finiva la
+  memoria (`alloc.rs:699`). Ora il lettore prende due posti grandi quanto il pezzo più grosso prima dei quadri e li riusa
+  (`rusty_web::Options::room`); `SPARE` del video da 1500 a 900 KB. Memoria ferma a 7958 KB per tutto il video.
+- **La rete del tablet cambia da un avvio all'altro**: un collegamento solo porta 60–75 KB/s in certi avvii e più del triplo
+  in altri (dal PC lo stesso server dà ~375 KB/s). Contatori provvisori: un pacchetto per lettura dal chip radio, nessuna
+  richiesta di rallentare; 75 contro 220 pacchetti al secondo. Da capire: la riconnessione all'ingresso (motivo 8) e la radio
+  a 11 dBm quando il tablet prende corrente dal PC. Due metà in parallelo per pezzo: fuori memoria, tolte.
+- Il TLS cede il turno all'app solo durante l'apertura, non più a ogni boccone di dati.
+- Il lettore resta a 240p finché il 360p non regge i 25 quadri.
+
 ## 2026-12-20: il lettore di YouTube, fluido a 240p
 
 - Il lettore va a **25 quadri al secondo a 240p**. Tre regole nuove in `rusty-play`: il primo core, quando non ha altro,

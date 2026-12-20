@@ -158,11 +158,11 @@ impl Job {
     }
 
     /// Come [`Self::run`], col [`packed::Mover`] del filo che lo fa.
-    pub fn run_with(mut self, mover: Option<&mut packed::Mover>) -> Done {
+    pub fn run_with(mut self, mut mover: Option<&mut packed::Mover>) -> Done {
         for p in &self.parts {
             let refs: [Vec<&Frame>; 2] = [p.refs[0].iter().map(|f| &**f).collect(), p.refs[1].iter().map(|f| &**f).collect()];
             if let Ok(mut s) = Slice::new(&p.header, &p.pps, &p.sps, [&refs[0], &refs[1]], &mut self.pic, &p.data, p.at) {
-                let _ = s.run();
+                let _ = s.run_with(mover.as_deref_mut());
             }
         }
         deblock::filter(&mut self.pic, self.chroma_qp_offset, mover);
@@ -463,7 +463,7 @@ impl Decoder {
         }
         let refs: [Vec<&Frame>; 2] = [lists[0].iter().map(|&i| self.dpb[i].frame.frame()).collect(), lists[1].iter().map(|&i| self.dpb[i].frame.frame()).collect()];
         let mut s = Slice::new(&h, &pps, &sps, [&refs[0], &refs[1]], &mut cur.pic, data, at)?;
-        s.run()
+        s.run_with(self.mover.as_mut())
     }
 
     /// La prima slice di un'immagine: ordine di uscita (8.2.1) e immagine vuota.
@@ -542,7 +542,7 @@ impl Decoder {
         };
         let packed = self.packs.pop();
         let packed = self.packed.then(|| packed.filter(|k| (k.width, k.height) == (w * 16, hh * 16)).unwrap_or_else(|| packed::Packed::new(w * 16, hh * 16)));
-        let pic = Picture { planes, mbs, w, h: hh, poc, base: self.slices, filter: Vec::new(), packed };
+        let pic = Picture { planes, mbs, w, h: hh, poc, base: self.slices, filter: Vec::new(), packed, filtered: 0, copied: 0 };
         self.crop = sps.crop;
         self.full_range = sps.full_range;
         self.bt709 = sps.bt709;

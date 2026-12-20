@@ -104,13 +104,21 @@ enum Chunk {
 
 impl Body {
     pub fn new(framing: Framing, most: usize) -> Self {
+        Self::new_in(framing, most, None)
+    }
+
+    /// Come [`Self::new`], scrivendo in `room` se c'è (svuotato, e ingrandito se non basta).
+    pub fn new_in(framing: Framing, most: usize, room: Option<Vec<u8>>) -> Self {
         let state = if framing == Framing::Length(0) { Chunk::Done } else { Chunk::Size };
         // Con la lunghezza nota lo spazio si prende tutto e subito: crescendo a raddoppi un corpo da 256 KB passava per
         // sette blocchi, copiandosi ogni volta e lasciando buchi che frammentano la memoria (misurato col lettore video).
-        let out = match framing {
-            Framing::Length(n) if n <= most => Vec::with_capacity(n),
-            _ => Vec::new(),
-        };
+        let mut out = room.unwrap_or_default();
+        out.clear();
+        if let Framing::Length(n) = framing
+            && n <= most
+        {
+            out.reserve_exact(n);
+        }
         Self { framing, state, line: Vec::new(), out, most }
     }
 

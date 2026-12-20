@@ -77,11 +77,24 @@ pub struct Options<'a> {
     pub modified: Option<&'a str>,
     /// Altre intestazioni, nome e valore.
     pub headers: &'a [(&'a str, &'a str)],
+    /// Dove mettere il corpo, se lo si ha già: chi scarica pezzi grossi di continuo riusa sempre gli stessi due posti, e la
+    /// memoria non si frammenta. Si prende all'arrivo della testa; se manca, il corpo se ne fa uno.
+    pub room: Option<&'a Room>,
+}
+
+/// Un posto per il corpo di una risposta, da riusare: vedi [`Options::room`].
+#[derive(Default)]
+pub struct Room(pub core::cell::Cell<Vec<u8>>);
+
+impl core::fmt::Debug for Room {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Room")
+    }
 }
 
 impl Default for Options<'_> {
     fn default() -> Self {
-        Self { most: 4 << 20, hops: 5, patience: 20_000_000, accept: "*/*", etag: None, modified: None, headers: &[] }
+        Self { most: 4 << 20, hops: 5, patience: 20_000_000, accept: "*/*", etag: None, modified: None, headers: &[], room: None }
     }
 }
 
@@ -198,7 +211,7 @@ async fn once(c: &mut impl Connect, url: &Url, sent: Sent<'_>, o: &Options<'_>, 
         all.extend_from_slice(&bite[..n]);
     };
     // Compresso, il corpo può essere al più grande quanto il limite.
-    let mut body = Body::new(head.framing()?, o.most);
+    let mut body = Body::new_in(head.framing()?, o.most, o.room.map(|r| r.0.take()));
     body.feed(&rest)?;
     rest.clear();
     while !body.done() {

@@ -13,6 +13,8 @@ use rusty_web::{Error, Options, net::Net};
 /// Quadri pronti prima di partire. Poi se ne tengono pronti quanti la memoria riservata ne permette
 /// ([`rusty_play::Video::room`]).
 const START_AHEAD: usize = 2;
+/// Il posto più grande che si prende per un pezzo: oltre, il pezzo se ne fa uno da sé.
+const ROOM_MOST: usize = 1 << 20;
 /// Il pezzo dopo si comincia a scaricare quando quello in corso ha meno di questi campioni da decodificare.
 const FETCH_BEFORE: usize = 90;
 
@@ -29,12 +31,14 @@ pub fn memory() -> alloc::string::String {
 
 /// Scarica i byte da `from` a `to` compresi del flusso.
 async fn bytes(s: Stream, from: u64, to: u64) -> Result<Vec<u8>, Error> {
-    piece(s, from, to).await.map_err(|e| e.0)
+    piece(s, from, to, Vec::new()).await.map_err(|e| e.0)
 }
 
 /// Come [`bytes`]; l'errore dice anche il codice della risposta (0 se non c'è stata).
-async fn piece(s: Stream, from: u64, to: u64) -> Result<Vec<u8>, (Error, u16)> {
-    let o = Options { accept: "*/*", most: (to - from + 1) as usize + 4096, patience: 30_000_000, ..Options::default() };
+/// Il corpo va in `room`, se basta.
+async fn piece(s: Stream, from: u64, to: u64, room: Vec<u8>) -> Result<Vec<u8>, (Error, u16)> {
+    let room = rusty_web::Room(core::cell::Cell::new(room));
+    let o = Options { accept: "*/*", most: (to - from + 1) as usize + 4096, patience: 30_000_000, room: Some(&room), ..Options::default() };
     let r = rusty_web::get(&mut Net::web(), &s.piece(from, to), &o).await.map_err(|e| (e, 0))?;
     if r.status() != 200 && r.status() != 206 {
         return Err((Error::Strange, r.status()));
@@ -76,6 +80,10 @@ pub struct Play {
     pub blocked: bool,
     /// Quando è partito lo scaricamento in corso, e i microsecondi passati senza campioni da decodificare.
     fetch_began: u64,
+    polls: u32,
+    /// I posti per i pezzi, presi all'inizio prima dei quadri: con la rete veloce un pezzo nuovo arriva mentre si
+    /// decodifica il vecchio, e prenderne uno nuovo ogni volta (fino a 500 KB) frammentava la memoria fino a finirla.
+    rooms: Vec<Vec<u8>>,
     pub starved_us: u64,
     starved_since: Option<u64>,
     now_piece: Option<Piece>,
@@ -90,7 +98,10 @@ pub struct Play {
 
 impl Play {
     pub fn new(stream: Stream, track: Track, index: Index, video: Video) -> Self {
-        Self { stream, track, index, video, blocked: false, want: 0, fetching: None, fetch_began: 0, starved_us: 0, starved_since: None, now_piece: None, queued: None, start: None, ended: false, black: 3, began: now() }
+        // Due pezzi: quello che si decodifica e quello che arriva.
+        let most = index.pieces.iter().map(|p| p.len as usize).max().unwrap_or(0).min(ROOM_MOST);
+        let rooms = (0..2).map(|_| Vec::with_capacity(most)).collect();
+        Self { stream, track, index, video, blocked: false, want: 0, fetching: None, fetch_began: 0, polls: 0, rooms, starved_us: 0, starved_since: None, now_piece: None, queued: None, start: None, ended: false, black: 3, began: now() }
     }
 
     fn take_piece(&self, bytes: Vec<u8>) -> Option<Piece> {
@@ -102,11 +113,12 @@ impl Play {
     pub fn work(&mut self) -> Option<u64> {
         let t = now();
         // Il pezzo arrivato va dopo quello in corso.
+        self.polls += self.fetching.is_some() as u32;
         if let Some(r) = rusty_sdk::files::poll(&mut self.fetching) {
             match r {
                 Ok(b) => {
                     let left = self.now_piece.as_ref().map_or(0, |p| p.samples.len() - p.next);
-                    log!("player: pezzo {} di {} KB in {} ms, ne restavano {left} campioni; memoria {}", self.want - 1, b.len() / 1024, (t - self.fetch_began) / 1000, memory());
+                    log!("player: pezzo {} di {} KB in {} ms, ne restavano {left} campioni, {} giri; memoria {}", self.want - 1, b.len() / 1024, (t - self.fetch_began) / 1000, core::mem::take(&mut self.polls), memory());
                     let p = self.take_piece(b);
                     if self.now_piece.is_none() { self.now_piece = p } else { self.queued = p }
                 }
@@ -123,7 +135,8 @@ impl Play {
         let left = self.now_piece.as_ref().map_or(0, |p| p.samples.len() - p.next);
         if self.fetching.is_none() && !self.blocked && self.queued.is_none() && left < FETCH_BEFORE && self.want < self.index.pieces.len() {
             let p = &self.index.pieces[self.want];
-            self.fetching = Some(alloc::boxed::Box::pin(piece(self.stream.clone(), p.at, p.at + p.len as u64 - 1)));
+            let room = self.rooms.pop().unwrap_or_default();
+            self.fetching = Some(alloc::boxed::Box::pin(piece(self.stream.clone(), p.at, p.at + p.len as u64 - 1, room)));
             self.fetch_began = t;
             self.want += 1;
         }
@@ -138,7 +151,8 @@ impl Play {
                 p.next += 1;
                 self.video.sample(&p.bytes, &s);
             } else {
-                self.now_piece = self.queued.take();
+                let done = core::mem::replace(&mut self.now_piece, self.queued.take());
+                self.rooms.extend(done.map(|p| p.bytes));
                 if self.now_piece.is_none() && self.fetching.is_none() && (self.want >= self.index.pieces.len() || self.blocked) && !self.ended {
                     self.ended = true;
                     self.video.end();
