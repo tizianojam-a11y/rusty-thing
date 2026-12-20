@@ -1,6 +1,7 @@
 //! Apre un video dal PC con le richieste di `rusty-tube` e scarica i primi pezzi dei flussi scelti:
 //! `cargo run -p rusty-tube --example guarda --release -- ID`. Stampa solo numeri e formati, mai gli indirizzi (portano
-//! l'IP di chi chiede).
+//! l'IP di chi chiede). Con `GUARDA_SALVA=cartella` scrive i byte scaricati lì (per provare i decodificatori sul PC:
+//! mai nel progetto), `GUARDA_BYTE` quanti dopo l'indice (di solito 500000), `GUARDA_ALTEZZA` l'altezza (360).
 
 #[path = "../../rusty-web/examples/prendi.rs"]
 #[allow(dead_code)]
@@ -18,12 +19,16 @@ fn main() {
     for s in &d.streams {
         println!("  {} {} {} {}x{} {} fps {} bit/s {} byte", s.itag, s.mime, s.codecs, s.width, s.height, s.fps, s.bitrate, s.size);
     }
-    let (v, a) = d.pick(360);
+    let env = |k: &str, d: u32| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let (v, a) = d.pick(env("GUARDA_ALTEZZA", 360));
     for s in [v, a].into_iter().flatten() {
         let (_, end) = s.index.expect("indice");
         let t = Instant::now();
-        let o = rusty_web::Options { most: 4 << 20, ..Default::default() };
-        let r = prendi::futures_lite(rusty_web::get(&mut prendi::pc(), &s.piece(0, end + 500_000), &o)).expect("pezzo");
+        let o = rusty_web::Options { most: 64 << 20, ..Default::default() };
+        let r = prendi::futures_lite(rusty_web::get(&mut prendi::pc(), &s.piece(0, end + env("GUARDA_BYTE", 500_000) as u64), &o)).expect("pezzo");
+        if let Ok(dir) = std::env::var("GUARDA_SALVA") {
+            std::fs::write(std::path::Path::new(&dir).join(format!("{}.mp4", s.itag)), &r.body).expect("salva");
+        }
         println!("itag {}: {} {} byte in {:?}, comincia con {:?}", s.itag, r.status(), r.body.len(), t.elapsed(), String::from_utf8_lossy(&r.body[4..8]));
     }
 }

@@ -1,0 +1,17 @@
+[package]
+name = "rusty-h264"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "Decodificatore H.264 (profilo Main, CABAC) senza std, per i video di YouTube sulla scheda."
+
+[dependencies]
+
+[features]
+# Stampa dove si ferma una slice rotta (solo sul PC).
+trace = []
+
+[dev-dependencies]
+rusty-mp4 = { path = "../rusty-mp4" }

@@ -1,0 +1,251 @@
+//! Ricostruzione: scala e trasformate inverse (8.5.10–8.5.12) e predizione intra (8.3.1–8.3.4).
+
+use crate::tables::{NORM, ZIGZAG};
+
+#[inline]
+pub fn clip(v: i32) -> u8 {
+    v.clamp(0, 255) as u8
+}
+
+/// Rimette in ordine di riga una lista di livelli (8.5.6), a partire dalla posizione `from` della lista.
+pub fn unzig(list: &[i32], from: usize, out: &mut [i32; 16]) {
+    for (k, &v) in list.iter().enumerate() {
+        out[ZIGZAG[from + k]] = v;
+    }
+}
+
+/// Scala i coefficienti di un blocco 4x4 con le matrici piatte (8.5.12.1): `c * 16 * v << qP / 6 >> 4`, che è esatto.
+/// Con `dc` il primo coefficiente è già scalato (Intra_16x16 e croma).
+pub fn scale(c: &mut [i32; 16], qp: i32, dc: bool) {
+    let (m, s) = ((qp % 6) as usize, qp / 6);
+    for (k, v) in c.iter_mut().enumerate().skip(dc as usize) {
+        if *v != 0 {
+            *v = (*v * NORM[m][k]) << s;
+        }
+    }
+}
+
+/// Trasformata inversa 4x4 (8.5.12.2) sommata alla predizione già in `dst`.
+pub fn idct_add(d: &[i32; 16], dst: &mut [u8], at: usize, stride: usize) {
+    let mut h = [0i32; 16];
+    for i in 0..4 {
+        let r = &d[i * 4..i * 4 + 4];
+        let e = [r[0] + r[2], r[0] - r[2], (r[1] >> 1) - r[3], r[1] + (r[3] >> 1)];
+        h[i * 4] = e[0] + e[3];
+        h[i * 4 + 1] = e[1] + e[2];
+        h[i * 4 + 2] = e[1] - e[2];
+        h[i * 4 + 3] = e[0] - e[3];
+    }
+    for j in 0..4 {
+        let f = [h[j], h[4 + j], h[8 + j], h[12 + j]];
+        let g = [f[0] + f[2], f[0] - f[2], (f[1] >> 1) - f[3], f[1] + (f[3] >> 1)];
+        let r = [g[0] + g[3], g[1] + g[2], g[1] - g[2], g[0] - g[3]];
+        for i in 0..4 {
+            let p = &mut dst[at + i * stride + j];
+            *p = clip(*p as i32 + ((r[i] + 32) >> 6));
+        }
+    }
+}
+
+/// DC della luma di un Intra_16x16 (8.5.10): `c` in ordine di riga, il risultato pure (blocco alla riga i, colonna j).
+pub fn luma_dc(c: &[i32; 16], qp: i32) -> [i32; 16] {
+    let mut t = [0i32; 16];
+    for i in 0..4 {
+        let r = &c[i * 4..i * 4 + 4];
+        t[i * 4] = r[0] + r[1] + r[2] + r[3];
+        t[i * 4 + 1] = r[0] + r[1] - r[2] - r[3];
+        t[i * 4 + 2] = r[0] - r[1] - r[2] + r[3];
+        t[i * 4 + 3] = r[0] - r[1] + r[2] - r[3];
+    }
+    let ls = 16 * NORM[(qp % 6) as usize][0];
+    let mut out = [0i32; 16];
+    for j in 0..4 {
+        let f = [t[j], t[4 + j], t[8 + j], t[12 + j]];
+        let g = [f[0] + f[1] + f[2] + f[3], f[0] + f[1] - f[2] - f[3], f[0] - f[1] - f[2] + f[3], f[0] - f[1] + f[2] - f[3]];
+        for i in 0..4 {
+            out[i * 4 + j] = if qp >= 36 { (g[i] * ls) << (qp / 6 - 6) } else { (g[i] * ls + (1 << (5 - qp / 6))) >> (6 - qp / 6) };
+        }
+    }
+    out
+}
+
+/// DC della croma 4:2:0 (8.5.11): quattro valori in ordine di blocco.
+pub fn chroma_dc(c: &[i32; 4], qp: i32) -> [i32; 4] {
+    let f = [c[0] + c[1] + c[2] + c[3], c[0] - c[1] + c[2] - c[3], c[0] + c[1] - c[2] - c[3], c[0] - c[1] - c[2] + c[3]];
+    let ls = 16 * NORM[(qp % 6) as usize][0];
+    f.map(|f| ((f * ls) << (qp / 6)) >> 5)
+}
+
+/// I vicini di un blocco intra: `edge[4]` è p[-1,-1], `edge[5 + x]` è p[x,-1] (x fino a 15, per la croma e il 16x16),
+/// `edge[3 - y]`... per il 4x4 la colonna sinistra sta in `left`.
+pub struct Near {
+    pub top: [u8; 16],
+    pub left: [u8; 16],
+    pub corner: u8,
+    pub has_top: bool,
+    pub has_left: bool,
+}
+
+/// Predizione Intra_4x4 (8.3.1.2) in `dst`. `near.top` ha 8 valori (quelli a destra già sostituiti se mancano).
+pub fn intra4x4(mode: u8, near: &Near, dst: &mut [u8], at: usize, stride: usize) {
+    // a[4] = p[-1,-1], a[5 + x] = p[x,-1], a[3 - y] = p[-1,y].
+    let mut a = [0i32; 13];
+    for x in 0..8 {
+        a[5 + x] = near.top[x] as i32;
+    }
+    for y in 0..4 {
+        a[3 - y] = near.left[y] as i32;
+    }
+    a[4] = near.corner as i32;
+    let t = |x: i32| a[(5 + x) as usize];
+    let l = |y: i32| a[(3 - y) as usize];
+    let mut put = |x: usize, y: usize, v: i32| dst[at + y * stride + x] = v as u8;
+    for y in 0..4i32 {
+        for x in 0..4i32 {
+            let v = match mode {
+                0 => t(x),
+                1 => l(y),
+                2 => {
+                    let st: i32 = (0..4).map(t).sum();
+                    let sl: i32 = (0..4).map(l).sum();
+                    match (near.has_top, near.has_left) {
+                        (true, true) => (st + sl + 4) >> 3,
+                        (false, true) => (sl + 2) >> 2,
+                        (true, false) => (st + 2) >> 2,
+                        _ => 128,
+                    }
+                }
+                3 => {
+                    if x == 3 && y == 3 {
+                        (t(6) + 3 * t(7) + 2) >> 2
+                    } else {
+                        (t(x + y) + 2 * t(x + y + 1) + t(x + y + 2) + 2) >> 2
+                    }
+                }
+                4 => {
+                    let k = (4 + x - y) as usize;
+                    (a[k - 1] + 2 * a[k] + a[k + 1] + 2) >> 2
+                }
+                5 => {
+                    let z = 2 * x - y;
+                    let x2 = x - (y >> 1);
+                    if z >= 0 && z % 2 == 0 {
+                        (t(x2 - 1) + t(x2) + 1) >> 1
+                    } else if z > 0 {
+                        (t(x2 - 2) + 2 * t(x2 - 1) + t(x2) + 2) >> 2
+                    } else if z == -1 {
+                        (l(0) + 2 * l(-1) + t(0) + 2) >> 2
+                    } else {
+                        (l(y - 1) + 2 * l(y - 2) + l(y - 3) + 2) >> 2
+                    }
+                }
+                6 => {
+                    let z = 2 * y - x;
+                    let y2 = y - (x >> 1);
+                    if z >= 0 && z % 2 == 0 {
+                        (l(y2 - 1) + l(y2) + 1) >> 1
+                    } else if z > 0 {
+                        (l(y2 - 2) + 2 * l(y2 - 1) + l(y2) + 2) >> 2
+                    } else if z == -1 {
+                        (l(0) + 2 * l(-1) + t(0) + 2) >> 2
+                    } else {
+                        (t(x - 1) + 2 * t(x - 2) + t(x - 3) + 2) >> 2
+                    }
+                }
+                7 => {
+                    let x2 = x + (y >> 1);
+                    if y % 2 == 0 { (t(x2) + t(x2 + 1) + 1) >> 1 } else { (t(x2) + 2 * t(x2 + 1) + t(x2 + 2) + 2) >> 2 }
+                }
+                _ => {
+                    let z = x + 2 * y;
+                    let y2 = y + (x >> 1);
+                    if z > 5 {
+                        l(3)
+                    } else if z == 5 {
+                        (l(2) + 3 * l(3) + 2) >> 2
+                    } else if z % 2 == 0 {
+                        (l(y2) + l(y2 + 1) + 1) >> 1
+                    } else {
+                        (l(y2) + 2 * l(y2 + 1) + l(y2 + 2) + 2) >> 2
+                    }
+                }
+            };
+            put(x as usize, y as usize, v);
+        }
+    }
+}
+
+/// Predizione Intra_16x16 (8.3.3).
+pub fn intra16(mode: u8, near: &Near, dst: &mut [u8], at: usize, stride: usize) {
+    let (t, l) = (&near.top, &near.left);
+    match mode {
+        0 => (0..16).for_each(|y| dst[at + y * stride..at + y * stride + 16].copy_from_slice(t)),
+        1 => (0..16).for_each(|y| dst[at + y * stride..at + y * stride + 16].fill(l[y])),
+        2 => {
+            let st: i32 = t.iter().map(|&v| v as i32).sum();
+            let sl: i32 = l.iter().map(|&v| v as i32).sum();
+            let v = match (near.has_top, near.has_left) {
+                (true, true) => (st + sl + 16) >> 5,
+                (false, true) => (sl + 8) >> 4,
+                (true, false) => (st + 8) >> 4,
+                _ => 128,
+            };
+            (0..16).for_each(|y| dst[at + y * stride..at + y * stride + 16].fill(v as u8));
+        }
+        _ => plane(near, 16, 5, dst, at, stride),
+    }
+}
+
+/// Piano (8.3.3.4 e 8.3.4.4) per un lato di `n` (16 la luma, 8 la croma 4:2:0, che usa 34 al posto di 5 * 4... qui
+/// `k`: 5 per la luma con `>> 6` dopo `* 5`, 34 per la croma).
+fn plane(near: &Near, n: usize, k: i32, dst: &mut [u8], at: usize, stride: usize) {
+    let h_ = n as i32 / 2;
+    let top = |x: i32| if x < 0 { near.corner as i32 } else { near.top[x as usize] as i32 };
+    let left = |y: i32| if y < 0 { near.corner as i32 } else { near.left[y as usize] as i32 };
+    let (mut hh, mut vv) = (0, 0);
+    for i in 0..h_ {
+        hh += (i + 1) * (top(h_ + i) - top(h_ - 2 - i));
+        vv += (i + 1) * (left(h_ + i) - left(h_ - 2 - i));
+    }
+    let a = 16 * (left(n as i32 - 1) + top(n as i32 - 1));
+    let (b, c) = ((k * hh + 32) >> 6, (k * vv + 32) >> 6);
+    for y in 0..n {
+        for x in 0..n {
+            dst[at + y * stride + x] = clip((a + b * (x as i32 - h_ + 1) + c * (y as i32 - h_ + 1) + 16) >> 5);
+        }
+    }
+}
+
+/// Predizione della croma 4:2:0 (8.3.4), un blocco 8x8.
+pub fn intra_chroma(mode: u8, near: &Near, dst: &mut [u8], at: usize, stride: usize) {
+    match mode {
+        0 => {
+            for (bx, by) in [(0, 0), (4, 0), (0, 4), (4, 4)] {
+                let st: i32 = near.top[bx..bx + 4].iter().map(|&v| v as i32).sum();
+                let sl: i32 = near.left[by..by + 4].iter().map(|&v| v as i32).sum();
+                let (t, l) = (near.has_top, near.has_left);
+                let both = (st + sl + 4) >> 3;
+                let (top, left) = ((st + 2) >> 2, (sl + 2) >> 2);
+                let v = if (bx, by) == (4, 0) {
+                    if t { top } else if l { left } else { 128 }
+                } else if (bx, by) == (0, 4) {
+                    if l { left } else if t { top } else { 128 }
+                } else if t && l {
+                    both
+                } else if l {
+                    left
+                } else if t {
+                    top
+                } else {
+                    128
+                };
+                for y in 0..4 {
+                    dst[at + (by + y) * stride + bx..at + (by + y) * stride + bx + 4].fill(v as u8);
+                }
+            }
+        }
+        1 => (0..8).for_each(|y| dst[at + y * stride..at + y * stride + 8].fill(near.left[y])),
+        2 => (0..8).for_each(|y| dst[at + y * stride..at + y * stride + 8].copy_from_slice(&near.top[..8])),
+        _ => plane(near, 8, 34, dst, at, stride),
+    }
+}

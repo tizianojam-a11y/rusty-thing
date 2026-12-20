@@ -2127,6 +2127,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-h264"
+version = "0.0.1"
+dependencies = [
+ "rusty-mp4",
+]
+
+[[package]]
 name = "rusty-hal"
 version = "0.0.1"
 
@@ -2179,6 +2186,10 @@ dependencies = [
 
 [[package]]
 name = "rusty-mem"
+version = "0.0.1"
+
+[[package]]
+name = "rusty-mp4"
 version = "0.0.1"
 
 [[package]]

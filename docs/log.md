@@ -6,6 +6,19 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: il decodificatore H.264 e il lettore MP4
+
+- **`rusty-h264`**: decodificatore H.264 scritto da zero, senza `std`, per il profilo Main a quadri interi col CABAC
+  (quello dei video di YouTube): macroblocchi I, P e B, predizione intra 4x4 e 16x16, vettori, modo diretto spaziale e
+  temporale, predizione pesata esplicita e implicita, filtro dei bordi, buffer dei quadri con l'ordine di uscita. Le
+  tabelle (contesti del CABAC, scansione, QP della croma, soglie del filtro) sono prese dalla norma ITU-T H.264
+  (06/2026), scaricata con il permesso di Tiziano e tenuta fuori dal progetto.
+- **`rusty-mp4`**: legge gli MP4 a frammenti come i flussi DASH di YouTube (testa, indice `sidx`, pezzi `moof`/`mdat`),
+  senza copiare.
+- Prove: sul PC un video vero di YouTube a 360p esce **identico a ffmpeg byte per byte per 1670 quadri**, a 144p per
+  131. Nel progetto tre clip nostre (quadri P, B temporali, piramide di B con pesi) con l'impronta dei quadri di ffmpeg.
+- Resta: renderlo veloce per la scheda (ora 4 ms a quadro a 360p sul PC), il suono AAC, e il lettore nell'app.
+
 ## 2026-12-20: YouTube sulla scheda; i programmi grandi viaggiano compressi
 
 - **L'app YouTube** (una sola, al posto di "Cerca" e "Guarda" finte), come nella proposta: a sinistra Per te, Cerca,
