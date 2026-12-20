@@ -17,6 +17,8 @@
 mod guard;
 #[cfg(feature = "latency")]
 pub mod late;
+#[cfg(feature = "samples")]
+pub mod samples;
 pub mod switch;
 pub mod timer;
 pub mod user;
@@ -181,6 +183,10 @@ extern "C" fn switch(frame: *mut u32, lowest: *mut u32) -> Next {
         };
         old.sp = frame;
         old.ticks += spent;
+        // SAFETY: `frame` è la cornice appena scritta da `switch::handler`: `ra` a 4, `mepc` a 128. Fermo in `resume`, `ra`
+        // è ancora quello dell'app: `user::from_user` non lo tocca.
+        #[cfg(feature = "samples")]
+        samples::note(core, unsafe { frame.add(32).read() }, unsafe { frame.add(1).read() });
         // La guardia vede ogni sforamento, ma a interruzioni spente la sua chiamata aspetta: qui si
         // prende chi è arrivato al cambio prima. La parola in fondo è una seconda difesa.
         // SAFETY: `bottom` non nullo è la prima parola di una pila statica.
@@ -195,6 +201,9 @@ extern "C" fn switch(frame: *mut u32, lowest: *mut u32) -> Next {
         }
         let next = k.sched.pick(core, now);
         let alarm = k.sched.next_alarm(core);
+        // Campionando, il timer scatta anche se nessuno lo aspetta.
+        #[cfg(feature = "samples")]
+        let alarm = if samples::on() { alarm.min(now + samples::PERIOD_US * timer::TICKS_PER_US) } else { alarm };
         if alarm != k.alarm[core] {
             k.alarm[core] = alarm;
             timer::set(alarm);

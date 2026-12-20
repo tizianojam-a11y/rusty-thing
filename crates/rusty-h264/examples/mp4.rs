@@ -13,6 +13,16 @@ fn main() {
     let (at, len) = sidx.unwrap();
     let index = rusty_mp4::index(&data[at..at + len], at as u64).unwrap();
     let mut d = rusty_h264::Decoder::new();
+    // Con `H264_PAR=1` le immagini non di riferimento le decodifica un secondo filo.
+    d.parallel = std::env::var("H264_PAR").is_ok();
+    let (to_worker, jobs) = std::sync::mpsc::channel::<rusty_h264::Job>();
+    let (back, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for j in jobs {
+            back.send(j.run()).unwrap();
+        }
+    });
+    let mut sent = 0usize;
     for n in sps.iter().chain(pps) {
         d.nal(n).unwrap();
     }
@@ -27,6 +37,7 @@ fn main() {
                 }
             }
             *frames += 1;
+            d.recycle(f);
         }
     };
     let t = Instant::now();
@@ -43,10 +54,31 @@ fn main() {
                 }
             }
             samples += 1;
+            while let Some(j) = d.job() {
+                to_worker.send(j).unwrap();
+                sent += 1;
+            }
+            // Si aspetta l'altro filo solo quando il prossimo quadro da mostrare è suo.
+            while let Ok(r) = done.try_recv() {
+                d.done(r);
+                sent -= 1;
+            }
             write(&mut d, &mut out, &mut frames);
+            if sent > 1 {
+                d.done(done.recv().unwrap());
+                sent -= 1;
+                write(&mut d, &mut out, &mut frames);
+            }
         }
     }
     d.flush();
+    while let Some(j) = d.job() {
+        to_worker.send(j).unwrap();
+        sent += 1;
+    }
+    for _ in 0..sent {
+        d.done(done.recv().unwrap());
+    }
     write(&mut d, &mut out, &mut frames);
     let ms = t.elapsed().as_secs_f64() * 1000.0;
     eprintln!("{samples} campioni, {frames} quadri in {ms:.1} ms ({:.2} ms a quadro)", ms / frames.max(1) as f64);

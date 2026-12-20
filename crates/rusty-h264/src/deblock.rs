@@ -45,57 +45,58 @@ fn strength(mp: &Mb, bp: usize, mq: &Mb, bq: usize, mb_edge: bool) -> u8 {
     }
 }
 
-/// Filtra una fila di campioni attraverso il bordo: `s[at - k * step]` è p_k-1... qui p0 = s[at - step], q0 = s[at].
-#[inline]
+/// Filtra le fila di campioni attraverso il bordo: p0 = s[at - step], q0 = s[at], e così via.
+#[inline(always)]
 #[allow(clippy::too_many_arguments)]
 fn line(s: &mut [u8], at: usize, step: usize, bs: u8, alpha: i32, beta: i32, tc0: i32, chroma: bool) {
-    let g = |s: &[u8], k: isize| s[(at as isize + k * step as isize) as usize] as i32;
-    let (p0, p1, q0, q1) = (g(s, -1), g(s, -2), g(s, 0), g(s, 1));
+    let (ip0, iq0, ip1, iq1) = (at - step, at, at - 2 * step, at + step);
+    let (p0, q0, p1, q1) = (s[ip0] as i32, s[iq0] as i32, s[ip1] as i32, s[iq1] as i32);
     if (p0 - q0).abs() >= alpha || (p1 - p0).abs() >= beta || (q1 - q0).abs() >= beta {
         return;
     }
-    let set = |s: &mut [u8], k: isize, v: i32| s[(at as isize + k * step as isize) as usize] = v as u8;
     if chroma {
         if bs < 4 {
             let tc = tc0 + 1;
             let d = ((((q0 - p0) << 2) + (p1 - q1) + 4) >> 3).clamp(-tc, tc);
-            set(s, -1, clip(p0 + d) as i32);
-            set(s, 0, clip(q0 - d) as i32);
+            s[ip0] = clip(p0 + d);
+            s[iq0] = clip(q0 - d);
         } else {
-            set(s, -1, (2 * p1 + p0 + q1 + 2) >> 2);
-            set(s, 0, (2 * q1 + q0 + p1 + 2) >> 2);
+            s[ip0] = ((2 * p1 + p0 + q1 + 2) >> 2) as u8;
+            s[iq0] = ((2 * q1 + q0 + p1 + 2) >> 2) as u8;
         }
         return;
     }
-    let (p2, q2) = (g(s, -3), g(s, 2));
+    let (ip2, iq2) = (at - 3 * step, at + 2 * step);
+    let (p2, q2) = (s[ip2] as i32, s[iq2] as i32);
     let (ap, aq) = ((p2 - p0).abs(), (q2 - q0).abs());
     if bs < 4 {
         let tc = tc0 + (ap < beta) as i32 + (aq < beta) as i32;
         let d = ((((q0 - p0) << 2) + (p1 - q1) + 4) >> 3).clamp(-tc, tc);
-        set(s, -1, clip(p0 + d) as i32);
-        set(s, 0, clip(q0 - d) as i32);
+        s[ip0] = clip(p0 + d);
+        s[iq0] = clip(q0 - d);
         if ap < beta {
-            set(s, -2, p1 + ((p2 + ((p0 + q0 + 1) >> 1) - (p1 << 1)) >> 1).clamp(-tc0, tc0));
+            s[ip1] = (p1 + ((p2 + ((p0 + q0 + 1) >> 1) - (p1 << 1)) >> 1).clamp(-tc0, tc0)) as u8;
         }
         if aq < beta {
-            set(s, 1, q1 + ((q2 + ((p0 + q0 + 1) >> 1) - (q1 << 1)) >> 1).clamp(-tc0, tc0));
+            s[iq1] = (q1 + ((q2 + ((p0 + q0 + 1) >> 1) - (q1 << 1)) >> 1).clamp(-tc0, tc0)) as u8;
         }
     } else {
-        let (p3, q3) = (g(s, -4), g(s, 3));
         let strong = (p0 - q0).abs() < ((alpha >> 2) + 2);
         if ap < beta && strong {
-            set(s, -1, (p2 + 2 * p1 + 2 * p0 + 2 * q0 + q1 + 4) >> 3);
-            set(s, -2, (p2 + p1 + p0 + q0 + 2) >> 2);
-            set(s, -3, (2 * p3 + 3 * p2 + p1 + p0 + q0 + 4) >> 3);
+            let p3 = s[at - 4 * step] as i32;
+            s[ip0] = ((p2 + 2 * p1 + 2 * p0 + 2 * q0 + q1 + 4) >> 3) as u8;
+            s[ip1] = ((p2 + p1 + p0 + q0 + 2) >> 2) as u8;
+            s[ip2] = ((2 * p3 + 3 * p2 + p1 + p0 + q0 + 4) >> 3) as u8;
         } else {
-            set(s, -1, (2 * p1 + p0 + q1 + 2) >> 2);
+            s[ip0] = ((2 * p1 + p0 + q1 + 2) >> 2) as u8;
         }
         if aq < beta && strong {
-            set(s, 0, (p1 + 2 * p0 + 2 * q0 + 2 * q1 + q2 + 4) >> 3);
-            set(s, 1, (p0 + q0 + q1 + q2 + 2) >> 2);
-            set(s, 2, (2 * q3 + 3 * q2 + q1 + q0 + p0 + 4) >> 3);
+            let q3 = s[at + 3 * step] as i32;
+            s[iq0] = ((p1 + 2 * p0 + 2 * q0 + 2 * q1 + q2 + 4) >> 3) as u8;
+            s[iq1] = ((p0 + q0 + q1 + q2 + 2) >> 2) as u8;
+            s[iq2] = ((2 * q3 + 3 * q2 + q1 + q0 + p0 + 4) >> 3) as u8;
         } else {
-            set(s, 0, (2 * q1 + q0 + p1 + 2) >> 2);
+            s[iq0] = ((2 * q1 + q0 + p1 + 2) >> 2) as u8;
         }
     }
 }
@@ -108,53 +109,67 @@ fn chroma_qp(m: &Mb, cc: usize, offset: [i32; 2]) -> i32 {
     if m.intra == 3 { qpc(offset[cc]) } else { m.qpc[cc] as i32 }
 }
 
+/// Dentro il macroblocco tutti i bordi hanno forza 0: inter, nessun coefficiente nella luma, un moto solo.
+fn calm(m: &Mb) -> bool {
+    m.intra == 0
+        && m.cbf & 0xFFFF == 0
+        && m.refi.iter().all(|r| r.iter().all(|&x| x == r[0]))
+        && m.mv.iter().all(|l| l.iter().all(|&v| v == l[0]))
+}
+
 pub fn filter(pic: &mut Picture, chroma_offset: [i32; 2]) {
-    let (w, h) = (pic.w, pic.h);
+    crate::skip!(1);
+    let Picture { planes, mbs, w, h, filter, base, .. } = pic;
+    let (w, h, base) = (*w, *h, *base);
+    let [luma, cb, cr] = planes;
+    let mut chroma = [cb, cr];
     for addr in 0..w * h {
-        let q = pic.mbs[addr];
-        if q.slice == 0 {
+        let q = &mbs[addr];
+        if q.slice <= base {
             continue;
         }
-        let (disable, off_a, off_b) = pic.filter[q.slice as usize - 1];
+        let (disable, off_a, off_b) = filter[(q.slice - base) as usize - 1];
         if disable == 1 {
             continue;
         }
         let (mx, my) = (addr % w, addr / w);
+        let inner = !calm(q);
         for dir in 0..2 {
             // dir 0: bordi verticali (p a sinistra), 1: orizzontali (p sopra).
             let has_mb_edge = if dir == 0 { mx > 0 } else { my > 0 };
             let nb = if dir == 0 { addr.wrapping_sub(1) } else { addr.wrapping_sub(w) };
-            let mb_edge_ok = has_mb_edge && !(disable == 2 && pic.mbs[nb].slice != q.slice);
+            let mb_edge_ok = has_mb_edge && !(disable == 2 && mbs[nb].slice != q.slice);
             for e in 0..4 {
-                if e == 0 && !mb_edge_ok {
+                if (e == 0 && !mb_edge_ok) || (e > 0 && !inner) {
                     continue;
                 }
-                let p_mb = if e == 0 { pic.mbs[nb] } else { q };
+                let p_mb = if e == 0 { &mbs[nb] } else { q };
                 let mut bs = [0u8; 4];
                 for (k, b) in bs.iter_mut().enumerate() {
                     let (bq, bp) = if dir == 0 { (k * 4 + e, if e == 0 { k * 4 + 3 } else { k * 4 + e - 1 }) } else { (e * 4 + k, if e == 0 { 12 + k } else { (e - 1) * 4 + k }) };
-                    *b = strength(&p_mb, bp, &q, bq, e == 0);
+                    *b = strength(p_mb, bp, q, bq, e == 0);
                 }
                 if bs == [0; 4] {
                     continue;
                 }
                 // Luma.
-                let qav = (luma_qp(&p_mb) + luma_qp(&q) + 1) >> 1;
+                let qav = (luma_qp(p_mb) + luma_qp(q) + 1) >> 1;
                 let ia = (qav + off_a).clamp(0, 51) as usize;
                 let ib = (qav + off_b).clamp(0, 51) as usize;
                 let (alpha, beta) = (ALPHA[ia] as i32, BETA[ib] as i32);
                 if alpha != 0 && beta != 0 {
-                    let pl = &mut pic.planes[0];
-                    let stride = pl.width;
+                    let stride = luma.width;
+                    let step = if dir == 0 { 1 } else { stride };
+                    let along = if dir == 0 { stride } else { 1 };
                     for (k, &b) in bs.iter().enumerate() {
                         if b == 0 {
                             continue;
                         }
                         let tc0 = if b < 4 { TC0[b as usize - 1][ia] as i32 } else { 0 };
+                        let (x, y) = if dir == 0 { (mx * 16 + e * 4, my * 16 + k * 4) } else { (mx * 16 + k * 4, my * 16 + e * 4) };
+                        let at = y * stride + x;
                         for i in 0..4 {
-                            let (x, y) = if dir == 0 { (mx * 16 + e * 4, my * 16 + k * 4 + i) } else { (mx * 16 + k * 4 + i, my * 16 + e * 4) };
-                            let step = if dir == 0 { 1 } else { stride };
-                            line(&mut pl.data, y * stride + x, step, b, alpha, beta, tc0, false);
+                            line(&mut luma.data, at + i * along, step, b, alpha, beta, tc0, false);
                         }
                     }
                 }
@@ -162,25 +177,26 @@ pub fn filter(pic: &mut Picture, chroma_offset: [i32; 2]) {
                 if e % 2 == 1 {
                     continue;
                 }
-                for cc in 0..2 {
-                    let qav = (chroma_qp(&p_mb, cc, chroma_offset) + chroma_qp(&q, cc, chroma_offset) + 1) >> 1;
+                for (cc, pl) in chroma.iter_mut().enumerate() {
+                    let qav = (chroma_qp(p_mb, cc, chroma_offset) + chroma_qp(q, cc, chroma_offset) + 1) >> 1;
                     let ia = (qav + off_a).clamp(0, 51) as usize;
                     let ib = (qav + off_b).clamp(0, 51) as usize;
                     let (alpha, beta) = (ALPHA[ia] as i32, BETA[ib] as i32);
                     if alpha == 0 || beta == 0 {
                         continue;
                     }
-                    let pl = &mut pic.planes[1 + cc];
                     let stride = pl.width;
+                    let step = if dir == 0 { 1 } else { stride };
+                    let along = if dir == 0 { stride } else { 1 };
+                    let (x, y) = if dir == 0 { (mx * 8 + e * 2, my * 8) } else { (mx * 8, my * 8 + e * 2) };
+                    let at = y * stride + x;
                     for i in 0..8 {
                         let b = bs[i / 2];
                         if b == 0 {
                             continue;
                         }
                         let tc0 = if b < 4 { TC0[b as usize - 1][ia] as i32 } else { 0 };
-                        let (x, y) = if dir == 0 { (mx * 8 + e * 2, my * 8 + i) } else { (mx * 8 + i, my * 8 + e * 2) };
-                        let step = if dir == 0 { 1 } else { stride };
-                        line(&mut pl.data, y * stride + x, step, b, alpha, beta, tc0, true);
+                        line(&mut pl.data, at + i * along, step, b, alpha, beta, tc0, true);
                     }
                 }
             }

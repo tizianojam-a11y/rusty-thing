@@ -26,10 +26,10 @@ mod slice;
 mod tables;
 
 use alloc::collections::VecDeque;
-use alloc::rc::Rc;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use mb::{Col, Mb};
+use mb::Mb;
 use params::{Header, Kind, Pps, Sps};
 pub use slice::Frame;
 use slice::{Picture, Slice};
@@ -48,9 +48,124 @@ pub enum Error {
     Unsupported,
 }
 
+/// Per misurare il costo di ogni fase (opzione `profile`).
+#[cfg(feature = "profile")]
+pub mod profile {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    /// 1: niente filtro; 2: niente compensazione del moto; 4: niente residuo (si legge ma non si somma); 8: niente
+    /// predizione intra; 16: niente moto della croma; 32: moto della luma solo a pixel interi; 64: il moto non si scrive
+    /// nell'immagine.
+    pub static SKIP: AtomicU32 = AtomicU32::new(0);
+    #[inline(always)]
+    pub fn off(bit: u32) -> bool {
+        SKIP.load(Relaxed) & bit != 0
+    }
+}
+
+/// Conta i blocchi della compensazione del moto: area, quante coordinate frazionarie, se è bipredetto (solo `trace`).
+#[cfg(feature = "trace")]
+pub static COUNTS: std::sync::Mutex<std::collections::BTreeMap<(usize, usize, bool), u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+#[cfg(feature = "trace")]
+pub(crate) fn count(area: usize, frac: usize, bi: bool) {
+    *COUNTS.lock().unwrap().entry((area, frac, bi)).or_default() += 1;
+}
+
+/// Nanosecondi passati a predire ogni piano (solo `trace`).
+#[cfg(feature = "trace")]
+pub static PLANE_NS: [core::sync::atomic::AtomicU64; 6] = [const { core::sync::atomic::AtomicU64::new(0) }; 6];
+#[cfg(feature = "trace")]
+pub(crate) struct Timer(pub usize, pub std::time::Instant);
+#[cfg(feature = "trace")]
+impl Drop for Timer {
+    fn drop(&mut self) {
+        PLANE_NS[self.0].fetch_add(self.1.elapsed().as_nanos() as u64, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+macro_rules! skip {
+    ($bit:expr) => {
+        #[cfg(feature = "profile")]
+        if crate::profile::off($bit) {
+            return;
+        }
+    };
+}
+pub(crate) use skip;
+
+/// Un quadro decodificato, o uno che un altro filo sta decodificando ([`Job`]).
+#[derive(Clone)]
+enum Slot {
+    Ready(Arc<Frame>),
+    Pending { id: u32, poc: i32 },
+}
+
+impl Slot {
+    fn poc(&self) -> i32 {
+        match self {
+            Slot::Ready(f) => f.poc,
+            Slot::Pending { poc, .. } => *poc,
+        }
+    }
+
+    /// Il quadro, se è pronto. Quelli in lavorazione non sono mai riferimenti: è un errore chiederli.
+    fn frame(&self) -> &Frame {
+        match self {
+            Slot::Ready(f) => f,
+            Slot::Pending { .. } => unreachable!("un quadro non di riferimento non si usa per predire"),
+        }
+    }
+
+    fn arc(&self) -> Arc<Frame> {
+        match self {
+            Slot::Ready(f) => f.clone(),
+            Slot::Pending { .. } => unreachable!("un quadro non di riferimento non si usa per predire"),
+        }
+    }
+}
+
+/// Una slice da decodificare in un [`Job`]: i suoi parametri, i suoi byte e i suoi riferimenti, già in ordine di lista.
+struct Part {
+    header: Header,
+    pps: Pps,
+    sps: Sps,
+    data: Vec<u8>,
+    at: usize,
+    refs: [Vec<Arc<Frame>>; 2],
+}
+
+/// Un'immagine non di riferimento da decodificare altrove (per esempio sull'altro core): nessun'altra immagine ne
+/// dipende, e i suoi riferimenti sono già pronti. [`Job::run`] la decodifica, [`Decoder::done`] la riporta.
+pub struct Job {
+    id: u32,
+    poc: i32,
+    pic: Picture,
+    parts: Vec<Part>,
+    chroma_qp_offset: [i32; 2],
+}
+
+/// Un [`Job`] finito.
+pub struct Done {
+    id: u32,
+    frame: Frame,
+}
+
+impl Job {
+    /// Decodifica le slice e filtra i bordi. Le slice rotte lasciano i loro macroblocchi come sono.
+    pub fn run(mut self) -> Done {
+        for p in &self.parts {
+            let refs: [Vec<&Frame>; 2] = [p.refs[0].iter().map(|f| &**f).collect(), p.refs[1].iter().map(|f| &**f).collect()];
+            if let Ok(mut s) = Slice::new(&p.header, &p.pps, &p.sps, [&refs[0], &refs[1]], &mut self.pic, &p.data, p.at) {
+                let _ = s.run();
+            }
+        }
+        deblock::filter(&mut self.pic, self.chroma_qp_offset);
+        Done { id: self.id, frame: Frame { planes: self.pic.planes, poc: self.poc, id: self.id, long_term: false, col: self.pic.mbs } }
+    }
+}
+
 /// Un quadro nel buffer dei quadri decodificati.
 struct Stored {
-    frame: Rc<Frame>,
+    frame: Slot,
     frame_num: u32,
     /// Riferimento a breve termine, a lungo termine (con l'indice), o nessuno.
     short: bool,
@@ -68,6 +183,8 @@ struct Current {
     frame_num: u32,
     poc_msb: i32,
     frame_num_offset: i32,
+    /// Le slice tenute per un [`Job`], se l'immagine si decodifica altrove.
+    parts: Option<Vec<Part>>,
 }
 
 /// Quanti quadri tiene il buffer per livello (Tabella A-1, MaxDpbMbs).
@@ -92,7 +209,15 @@ pub struct Decoder {
     pps: Vec<Option<Pps>>,
     dpb: Vec<Stored>,
     cur: Option<Current>,
-    out: VecDeque<Rc<Frame>>,
+    out: VecDeque<Slot>,
+    jobs: VecDeque<Job>,
+    /// Memoria di quadri finiti, da riusare: piani e macroblocchi. Riusarla evita di allocare e azzerare mezzo MB a
+    /// quadro, e di svuotare la cache.
+    pool: Vec<([Plane; 3], Vec<Mb>)>,
+    /// Le slice decodificate finora: i numeri delle prossime partono da qui.
+    slices: u32,
+    /// Le immagini non di riferimento diventano [`Job`] da decodificare altrove, invece di decodificarle subito.
+    pub parallel: bool,
     next_id: u32,
     prev_msb: i32,
     prev_lsb: i32,
@@ -118,6 +243,10 @@ impl Decoder {
             dpb: Vec::new(),
             cur: None,
             out: VecDeque::new(),
+            jobs: VecDeque::new(),
+            pool: Vec::new(),
+            slices: 0,
+            parallel: false,
             next_id: 0,
             prev_msb: 0,
             prev_lsb: 0,
@@ -159,9 +288,57 @@ impl Decoder {
         }
     }
 
-    /// Il prossimo quadro da mostrare.
-    pub fn take(&mut self) -> Option<Rc<Frame>> {
-        self.out.pop_front()
+    /// Il prossimo quadro da mostrare, se è pronto.
+    pub fn take(&mut self) -> Option<Arc<Frame>> {
+        match self.out.front()? {
+            Slot::Ready(_) => match self.out.pop_front() {
+                Some(Slot::Ready(f)) => Some(f),
+                _ => None,
+            },
+            Slot::Pending { .. } => None,
+        }
+    }
+
+    /// Restituisce un quadro mostrato: se nessun altro lo tiene, la sua memoria serve per i prossimi.
+    pub fn recycle(&mut self, f: Arc<Frame>) {
+        if let Ok(f) = Arc::try_unwrap(f)
+            && self.pool.len() < 4
+        {
+            self.pool.push((f.planes, f.col));
+        }
+    }
+
+    /// Toglie dal buffer i quadri che non servono più, riusandone la memoria.
+    fn prune(&mut self) {
+        let mut i = 0;
+        while i < self.dpb.len() {
+            let s = &self.dpb[i];
+            if s.short || s.long.is_some() || s.waiting {
+                i += 1;
+            } else if let Slot::Ready(f) = self.dpb.remove(i).frame {
+                self.recycle(f);
+            }
+        }
+    }
+
+    /// Un'immagine da decodificare altrove (con `parallel`).
+    pub fn job(&mut self) -> Option<Job> {
+        self.jobs.pop_front()
+    }
+
+    /// Quante immagini sono state date via e non sono ancora tornate.
+    pub fn pending(&self) -> usize {
+        self.out.iter().chain(self.dpb.iter().map(|s| &s.frame)).filter(|s| matches!(s, Slot::Pending { .. })).count() + self.jobs.len()
+    }
+
+    /// Riporta un'immagine decodificata altrove.
+    pub fn done(&mut self, d: Done) {
+        let f = Arc::new(d.frame);
+        for s in self.out.iter_mut().chain(self.dpb.iter_mut().map(|s| &mut s.frame)) {
+            if matches!(s, Slot::Pending { id, .. } if *id == d.id) {
+                *s = Slot::Ready(f.clone());
+            }
+        }
     }
 
     /// Fine del flusso: chiude l'immagine in corso e fa uscire tutto.
@@ -188,10 +365,13 @@ impl Decoder {
             return Err(Error::Broken);
         }
         let lists = lists(&self.dpb, &h, cur, &sps);
-        let refs: [Vec<&Frame>; 2] = [lists[0].iter().map(|&i| &*self.dpb[i].frame).collect(), lists[1].iter().map(|&i| &*self.dpb[i].frame).collect()];
-        if refs[0].len() < h.num_ref_idx[0] as usize || refs[1].len() < h.num_ref_idx[1] as usize {
-            // Un riferimento perso: si prova lo stesso, i blocchi che lo usano restano come sono.
+        // Un riferimento perso: si prova lo stesso, i blocchi che lo usano restano come sono.
+        if let Some(parts) = cur.parts.as_mut() {
+            let refs = [lists[0].iter().map(|&i| self.dpb[i].frame.arc()).collect(), lists[1].iter().map(|&i| self.dpb[i].frame.arc()).collect()];
+            parts.push(Part { header: h, pps, sps, data: data.to_vec(), at, refs });
+            return Ok(());
         }
+        let refs: [Vec<&Frame>; 2] = [lists[0].iter().map(|&i| self.dpb[i].frame.frame()).collect(), lists[1].iter().map(|&i| self.dpb[i].frame.frame()).collect()];
         let mut s = Slice::new(&h, &pps, &sps, [&refs[0], &refs[1]], &mut cur.pic, data, at)?;
         s.run()
     }
@@ -263,31 +443,41 @@ impl Decoder {
                 s.short = false;
                 s.long = None;
             }
-            self.dpb.retain(|s| s.waiting);
+            self.prune();
         }
         let (w, hh) = (sps.width_mbs as usize, sps.height_mbs as usize);
-        let pic = Picture {
-            planes: [Plane::new(w * 16, hh * 16), Plane::new(w * 8, hh * 8), Plane::new(w * 8, hh * 8)],
-            mbs: alloc::vec![Mb::default(); w * hh],
-            w,
-            h: hh,
-            poc,
-            filter: Vec::new(),
+        let (planes, mbs) = match self.pool.pop() {
+            Some((p, m)) if p[0].width == w * 16 && p[0].height == hh * 16 && m.len() == w * hh => (p, m),
+            _ => ([Plane::new(w * 16, hh * 16), Plane::new(w * 8, hh * 8), Plane::new(w * 8, hh * 8)], alloc::vec![Mb::default(); w * hh]),
         };
+        let pic = Picture { planes, mbs, w, h: hh, poc, base: self.slices, filter: Vec::new() };
         self.crop = sps.crop;
         self.full_range = sps.full_range;
-        self.cur = Some(Current { pic, header: h.clone(), sps: sps.clone(), pps: pps.clone(), frame_num: h.frame_num, poc_msb: msb, frame_num_offset });
+        let parts = (self.parallel && h.nal_ref_idc == 0).then(Vec::new);
+        self.cur = Some(Current { pic, header: h.clone(), sps: sps.clone(), pps: pps.clone(), frame_num: h.frame_num, poc_msb: msb, frame_num_offset, parts });
         Ok(())
     }
 
     /// Chiude l'immagine in corso: filtro, marcatura dei riferimenti (8.2.5), buffer e uscita.
     fn finish(&mut self) {
         let Some(mut cur) = self.cur.take() else { return };
-        deblock::filter(&mut cur.pic, cur.pps.chroma_qp_offset);
-        let h = &cur.header;
+        // Le slice tenute per un lavoro avranno i loro numeri quando si decodificano: si contano già adesso.
+        self.slices = cur.pic.base + cur.pic.filter.len() as u32 + cur.parts.as_ref().map_or(0, |p| p.len() as u32);
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
-        let col: Vec<Col> = cur.pic.mbs.iter().map(Col::from).collect();
+        if let Some(parts) = cur.parts.take() {
+            // Non di riferimento: niente marcatura, e nessuno la userà per predire. Va altrove; nel buffer resta il posto
+            // per l'ordine di uscita.
+            let poc = cur.pic.poc;
+            self.prev_frame_num = cur.frame_num;
+            self.prev_frame_num_offset = cur.frame_num_offset;
+            self.jobs.push_back(Job { id, poc, pic: cur.pic, parts, chroma_qp_offset: cur.pps.chroma_qp_offset });
+            self.dpb.push(Stored { frame: Slot::Pending { id, poc }, frame_num: cur.frame_num, short: false, long: None, waiting: true });
+            self.bump(Self::reorder(&cur.sps));
+            return;
+        }
+        deblock::filter(&mut cur.pic, cur.pps.chroma_qp_offset);
+        let h = &cur.header;
         let mut poc = cur.pic.poc;
         let max_frame_num = 1i32 << cur.sps.log2_max_frame_num;
         let pic_num = |s: &Stored| if s.frame_num > cur.frame_num { s.frame_num as i32 - max_frame_num } else { s.frame_num as i32 };
@@ -358,19 +548,22 @@ impl Decoder {
             }
             poc = 0;
         }
-        let frame = Rc::new(Frame { planes: cur.pic.planes, poc, id, long_term: long.is_some(), col });
+        let frame = Slot::Ready(Arc::new(Frame { planes: cur.pic.planes, poc, id, long_term: long.is_some(), col: cur.pic.mbs }));
         if h.nal_ref_idc != 0 {
             self.prev_msb = if mmco5 { 0 } else { cur.poc_msb };
             self.prev_lsb = if mmco5 { 0 } else { h.poc_lsb as i32 };
         }
         self.prev_frame_num = if mmco5 { 0 } else { cur.frame_num };
         self.prev_frame_num_offset = if mmco5 { 0 } else { cur.frame_num_offset };
-        self.dpb.retain(|s| s.short || s.long.is_some() || s.waiting);
+        self.prune();
         self.dpb.push(Stored { frame, frame_num: if mmco5 { 0 } else { cur.frame_num }, short: h.nal_ref_idc != 0 && long.is_none(), long, waiting: true });
-        let sps = &cur.sps;
+        self.bump(Self::reorder(&cur.sps));
+    }
+
+    /// Quanti quadri possono aspettare prima di uscire (vedi `bump`).
+    fn reorder(sps: &Sps) -> usize {
         let size = (max_dpb_mbs(sps.level) / (sps.width_mbs * sps.height_mbs)).clamp(1, 16);
-        let reorder = sps.max_num_reorder_frames.unwrap_or(sps.max_dec_frame_buffering.unwrap_or(size)) as usize;
-        self.bump(reorder);
+        sps.max_num_reorder_frames.unwrap_or(sps.max_dec_frame_buffering.unwrap_or(size)) as usize
     }
 
     /// Fa uscire, in ordine, i quadri in attesa finché ne restano al più `keep`.
@@ -380,11 +573,11 @@ impl Decoder {
             if waiting.len() <= keep {
                 break;
             }
-            let i = *waiting.iter().min_by_key(|&&i| self.dpb[i].frame.poc).unwrap();
+            let i = *waiting.iter().min_by_key(|&&i| self.dpb[i].frame.poc()).unwrap();
             self.dpb[i].waiting = false;
             self.out.push_back(self.dpb[i].frame.clone());
         }
-        self.dpb.retain(|s| s.short || s.long.is_some() || s.waiting);
+        self.prune();
     }
 }
 
@@ -406,10 +599,10 @@ fn lists(dpb: &[Stored], h: &Header, cur: &Current, sps: &Sps) -> [Vec<usize>; 2
             out[0].extend(&long);
         }
         Kind::B => {
-            let mut before: Vec<usize> = short.iter().copied().filter(|&i| dpb[i].frame.poc < poc).collect();
-            let mut after: Vec<usize> = short.iter().copied().filter(|&i| dpb[i].frame.poc > poc).collect();
-            before.sort_by_key(|&i| -dpb[i].frame.poc);
-            after.sort_by_key(|&i| dpb[i].frame.poc);
+            let mut before: Vec<usize> = short.iter().copied().filter(|&i| dpb[i].frame.poc() < poc).collect();
+            let mut after: Vec<usize> = short.iter().copied().filter(|&i| dpb[i].frame.poc() > poc).collect();
+            before.sort_by_key(|&i| -dpb[i].frame.poc());
+            after.sort_by_key(|&i| dpb[i].frame.poc());
             out[0] = before.iter().chain(&after).chain(&long).copied().collect();
             out[1] = after.iter().chain(&before).chain(&long).copied().collect();
             if out[1].len() > 1 && out[0] == out[1] {

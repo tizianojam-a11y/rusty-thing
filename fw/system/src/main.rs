@@ -9,6 +9,7 @@
 #![no_std]
 #![no_main]
 
+mod abbina;
 mod app;
 mod camera;
 mod catalog;
@@ -1081,12 +1082,21 @@ fn main() -> ! {
     service::notify(Task::current());
     let storage = STORAGE.take();
     let space = psram.split_off_mut(..storage::SPACE).expect("PSRAM finita");
+    #[cfg(feature = "samples")]
+    {
+        // Un multiplo di 128 byte: chi viene dopo resta allineato alla riga di cache, come il suono vuole.
+        let room = psram.split_off_mut(..256 * 1024).expect("PSRAM finita");
+        assert!(room.as_ptr().align_offset(4) == 0);
+        // SAFETY: PSRAM appena tolta dal resto, allineata alle parole, data per sempre al profilatore.
+        rt::samples::give(unsafe { core::slice::from_raw_parts_mut(room.as_mut_ptr().cast::<core::sync::atomic::AtomicU32>(), room.len() / 4) });
+    }
     let halves = psram.split_off_mut(..2 * catalog::HALF).and_then(|m| m.try_into().ok()).expect("PSRAM finita");
     let halves = catalog::Halves::new(halves);
     lampo::spawn(psram.split_off_mut(..lampo::LIT_BYTES).expect("PSRAM finita"));
     let trip = trip::Trip::new(psram.split_off_mut(..trip::ROOM).expect("PSRAM finita"));
     let wires = psram.split_off_mut(..rusty_net::sockets::MEMORY).expect("PSRAM finita");
     let vault = psram.split_off_mut(..memory::ROOM.next_multiple_of(128)).expect("PSRAM finita");
+    abbina::give(psram.split_off_mut(..abbina::MEMORY.next_multiple_of(128)).expect("PSRAM finita"));
     #[cfg(feature = "h264-test")]
     let cast_memory = psram.split_off_mut(..cast_test::ROOM.next_multiple_of(128)).expect("PSRAM finita");
     #[cfg(feature = "aes-test")]
@@ -1340,6 +1350,15 @@ fn main() -> ! {
         let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, language: 0, opener: &|_| None, baton, preview: None, look: Default::default() };
         info!("registratore: {:?}", hall.open("voice", program!("voice"), quota, stage, note, &mut lane, helper));
     }
+    #[cfg(feature = "cinema-test")]
+    {
+        rt::sleep(20_000_000);
+        let quota = rusty_bundle::Quota { stack: 24, helper: 24, memory: 16 << 10, card: false, camera: false, mic: false, net: false };
+        trip.start(rusty_bundle::Launch { id: "cinema", quota, place: "", file: "" });
+        let (_, note, baton) = trip.now();
+        let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, language: 0, opener: &|_| None, baton, preview: None, look: Default::default() };
+        info!("cinema: {:?}", hall.open("cinema", program!("cinema"), quota, stage, note, &mut lane, helper));
+    }
     #[cfg(feature = "app-test")]
     {
         // Un'app installata copiandone la cartella: la si trova, apre un file per conto di un'altra, e si torna indietro.
@@ -1443,6 +1462,7 @@ fn main() -> ! {
     flush_fingers();
     screen.enter(&fingers_now());
     report.print();
+    abbina::load();
     loop {
         let revision = service::view(|v| v.revision);
         if seen.replace(revision) != Some(revision) {
@@ -1495,6 +1515,10 @@ fn main() -> ! {
                 aim.set(Some((id, screen.aim(world, id))));
             }
         });
+        // Il riquadro dell'abbinamento sta sopra a tutto, e finché c'è i tocchi sono suoi.
+        abbina::keep();
+        abbina::sync(&mut panel);
+        let fingers = if abbina::touch(&mut panel, &fingers) { TouchState::default() } else { fingers };
         if let Some(action) = screen.handle(&fingers, rt::now()) {
             match action {
                 settings::Action::Restart => restart = Some(rt::now() + RESTART_US),
@@ -1559,9 +1583,11 @@ fn main() -> ! {
                 report.picture(rt::now() - painted);
                 painted = rt::now();
             }
+            abbina::before_present(&mut panel);
             if panel.present().is_err() {
                 log::error!("il DMA del display non avanza");
             }
+            abbina::after_present(&mut panel);
             report.frame(bands.len(), painted - t, rt::now() - painted, (at > answered).then(|| rt::now() - at));
             answered = at;
             if rt::block_on_until(panel.shown(), rt::now() + 100_000).is_none() {

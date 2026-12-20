@@ -189,6 +189,12 @@ impl Front<'_> {
                 if let Some((_, _, mirror)) = self.eye {
                     crate::camera::want(Some(rusty_camera::Look { straight: !mirror, ..self.stage.look }));
                 }
+                // Il riquadro dell'abbinamento sta sopra all'app, e finché c'è i tocchi sono suoi.
+                crate::abbina::keep();
+                crate::abbina::sync(self.stage.panel);
+                if crate::abbina::touch(self.stage.panel, &touch) {
+                    return TouchState::default();
+                }
                 return if self.held { TouchState::default() } else { touch };
             }
             // Al buio la camera si spegne: si guarda solo ciò che si vede.
@@ -213,9 +219,14 @@ impl Front<'_> {
             crate::lampo::stop(false);
         }
         // Aspetta, lasciando il core, finché il quadro di prima è a schermo.
-        if rt::block_on_until(self.stage.panel.shown(), rt::now() + 100_000).is_none() || self.stage.panel.present().is_err() {
+        if rt::block_on_until(self.stage.panel.shown(), rt::now() + 100_000).is_none() {
             return Err(Error::Device);
         }
+        crate::abbina::before_present(self.stage.panel);
+        if self.stage.panel.present().is_err() {
+            return Err(Error::Device);
+        }
+        crate::abbina::after_present(self.stage.panel);
         self.frames += 1;
         Ok(self.stage.panel.back_index() as u32)
     }
@@ -952,6 +963,8 @@ impl Hall {
     #[allow(clippy::too_many_arguments)]
     fn host<'s, E: Mem2MemEngine>(&mut self, begin: u64, name: &'s str, image: Image, quota: Quota, stage: Stage<'s>, note: &Note, lane: &mut Lane<E>, helper: Task) -> Result<End, Trouble> {
         let Image { room, size, entry, parts, piles } = image;
+        #[cfg(feature = "samples")]
+        rt::samples::start();
         let heap = room.start + size;
         let (pile, pile_2) = (quota.stack as usize * 1024, quota.helper as usize * 1024);
         // SAFETY: la memoria veloce è delle app, e adesso non ce n'è nessuna.
@@ -1096,6 +1109,8 @@ impl Hall {
             pile - words.iter().position(|&w| w != 0).unwrap_or(words.len()) * 4
         };
         let (main_used, second_used) = (reach(stack, pile), reach(stack_2, pile_2));
+        #[cfg(feature = "samples")]
+        samples_report(name, room.start as u32, size as u32);
         let end = match exit {
             Exit::Done(0) => End::Well,
             Exit::Killed => End::Closed,
@@ -1138,5 +1153,44 @@ impl Hall {
     #[cfg_attr(not(feature = "app-test"), allow(dead_code))]
     pub fn free(&self) -> usize {
         self.psram.free()
+    }
+}
+
+/// La classifica dei campioni dell'app appena chiusa: per gruppi di 16 byte di codice, contati dall'inizio del
+/// programma come per `addr2line`, e per core; poi le coppie più frequenti di istruzione e chiamante (`ra`), che dicono
+/// chi chiama le funzioni di libreria come `memcpy`. I nomi li trova `tools/campioni.py` nel file con i simboli.
+#[cfg(feature = "samples")]
+fn samples_report(name: &str, start: u32, size: u32) {
+    let (ring, taken) = rt::samples::stop();
+    // Due chiavi per campione: istruzione e core (bit 31 spento), istruzione e chiamante (bit 31 acceso).
+    let mut called = 0;
+    for p in ring.chunks_exact_mut(2) {
+        let (pc, ra) = ((p[0] & !1).wrapping_sub(start), p[1].wrapping_sub(start));
+        called += (ra < size) as usize;
+        let (k_pc, k_ra) = ((pc / 16) << 1 | (p[0] & 1), 1 << 31 | (pc / 16) << 15 | (ra / 16) & 0x7FFF);
+        p[0] = if pc < size { k_pc } else { u32::MAX };
+        p[1] = if pc < size && ra < size { k_ra } else { u32::MAX };
+    }
+    ring.sort_unstable();
+    let mut top = [(0u32, 0u32); 200];
+    let mut pairs = [(0u32, 0u32); 120];
+    let mut i = 0;
+    while i < ring.len() && ring[i] != u32::MAX {
+        let j = i + ring[i..].iter().take_while(|&&k| k == ring[i]).count();
+        let n = (j - i) as u32;
+        let table: &mut [(u32, u32)] = if ring[i] >> 31 == 0 { &mut top } else { &mut pairs };
+        if let Some(low) = table.iter_mut().min_by_key(|t| t.1).filter(|t| t.1 < n) {
+            *low = (ring[i], n);
+        }
+        i = j;
+    }
+    top.sort_unstable_by_key(|t| core::cmp::Reverse(t.1));
+    pairs.sort_unstable_by_key(|t| core::cmp::Reverse(t.1));
+    info!("campioni {name}: {taken} presi, {} tenuti, {called} col chiamante nel programma", ring.len() / 2);
+    for (k, n) in top.iter().filter(|t| t.1 > 0) {
+        info!("campione {name} {:#x} core {} {n}", (k >> 1) * 16, k & 1);
+    }
+    for (k, n) in pairs.iter().filter(|t| t.1 > 0) {
+        info!("chiamata {name} {:#x} da {:#x} {n}", (k >> 15 & 0xFFFF) * 16, (k & 0x7FFF) * 16);
     }
 }

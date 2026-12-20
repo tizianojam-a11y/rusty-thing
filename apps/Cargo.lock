@@ -1398,6 +1398,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-h264"
+version = "0.0.1"
+
+[[package]]
 name = "rusty-hal"
 version = "0.0.1"
 
@@ -1795,6 +1799,7 @@ dependencies = [
  "rusty-audio",
  "rusty-calc",
  "rusty-desk",
+ "rusty-h264",
  "rusty-image",
  "rusty-mail",
  "rusty-pdf",

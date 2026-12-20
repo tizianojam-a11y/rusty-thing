@@ -10,9 +10,13 @@
 //! Quando il tablet riprende se ne apre un'altra. Chiudere la finestra chiude il ricevitore, e il ricevitore che esce
 //! chiude sempre i suoi `ffplay`.
 //!
-//! Uso: `rusty-cast-pc --chiave <64 cifre esadecimali> [--tablet <indirizzo>] [--registra <file.h264>] [--finestra]
-//! [--senza-video] [--senza-audio]`. Senza `--tablet` il saluto va a tutta la rete locale e si usa chi risponde.
-//! La chiave, per ora, si legge nel log del tablet; l'abbinamento col codice a 4 cifre la sostituirà.
+//! Uso: `rusty-cast-pc [--abbina] [--tablet <indirizzo>] [--registra <file.h264>] [--finestra] [--senza-video]
+//! [--senza-audio]`. Senza `--tablet` il saluto va a tutta la rete locale e si usa chi risponde.
+//!
+//! La prima volta (o con `--abbina`) si abbina al tablet ([`rusty_cast::pair`]): mostra un codice di 4 cifre, sul tablet
+//! si tocca "Abbina" se è lo stesso, e la chiave resta in `%APPDATA%\rusty-cast\abbinamento`. Il saluto del tablet porta
+//! il sale dell'accensione, e da chiave e sale viene la chiave dei sigilli. `--chiave` (o `RUSTY_CAST_KEY`) dà la
+//! chiave dell'abbinamento a mano, per le prove.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -28,6 +32,7 @@ use rusty_cast::assemble::Assembler;
 use rusty_cast::nack;
 use rusty_cast::order::Order;
 use rusty_cast::rtp::{HEADER, Header};
+use rusty_cast::pair::{self, Asker, Heard};
 use rusty_cast::seal::Seal;
 use rusty_cast::{audio, kind};
 
@@ -41,7 +46,9 @@ const RETRY: u64 = 10_000;
 const PATIENCE: u64 = 40_000;
 
 struct Options {
-    key: [u8; 32],
+    /// La chiave dell'abbinamento data a mano; senza, quella conservata, o un abbinamento nuovo.
+    key: Option<[u8; 32]>,
+    pair: bool,
     tablet: Option<IpAddr>,
     record: Option<String>,
     window: bool,
@@ -51,7 +58,7 @@ struct Options {
 
 fn options() -> Result<Options, String> {
     let mut args = std::env::args().skip(1);
-    let (mut key, mut tablet, mut record, mut window, mut video, mut sound) = (None, None, None, false, true, true);
+    let (mut key, mut tablet, mut record, mut window, mut video, mut sound, mut pair) = (None, None, None, false, true, true, false);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--chiave" => key = Some(args.next().ok_or("manca la chiave")?),
@@ -60,12 +67,78 @@ fn options() -> Result<Options, String> {
             "--finestra" => window = true,
             "--senza-video" => video = false,
             "--senza-audio" => sound = false,
+            "--abbina" => pair = true,
             other => return Err(format!("non conosco {other}")),
         }
     }
-    let key = key.or_else(|| std::env::var("RUSTY_CAST_KEY").ok()).ok_or("serve --chiave (nel log del tablet)")?;
-    let key = hex(&key).ok_or("la chiave sono 64 cifre esadecimali")?;
-    Ok(Options { key, tablet, record, window, video, sound })
+    let key = match key.or_else(|| std::env::var("RUSTY_CAST_KEY").ok()) {
+        Some(k) => Some(hex(&k).ok_or("la chiave sono 64 cifre esadecimali")?),
+        None => None,
+    };
+    Ok(Options { key, pair, tablet, record, window, video, sound })
+}
+
+/// Dove si conserva la chiave dell'abbinamento: nel profilo di chi usa il PC.
+fn saved() -> Option<std::path::PathBuf> {
+    std::env::var_os("APPDATA").map(|d| std::path::Path::new(&d).join("rusty-cast").join("abbinamento"))
+}
+
+fn load_key() -> Option<[u8; 32]> {
+    hex(&std::fs::read_to_string(saved()?).ok()?)
+}
+
+fn save_key(key: &[u8; 32]) -> std::io::Result<()> {
+    let path = saved().ok_or(std::io::ErrorKind::NotFound)?;
+    std::fs::create_dir_all(path.parent().expect("una cartella"))?;
+    let text: String = key.iter().map(|b| format!("{b:02x}")).collect();
+    std::fs::write(path, text)
+}
+
+/// L'abbinamento: impronta, chiave del tablet, chiave nostra, poi la persona confronta i codici sul tablet. Ritorna la
+/// chiave, già conservata.
+fn pair_now(socket: &UdpSocket, mut tablet: SocketAddr) -> Result<[u8; 32], String> {
+    let mut secret = [0u8; 32];
+    getrandom::fill(&mut secret).map_err(|e| format!("niente numeri a caso dal sistema: {e}"))?;
+    let mut asker = Asker::new(secret);
+    secret.fill(0);
+    eprintln!("abbinamento: cerco il tablet...");
+    let start = Instant::now();
+    let (mut sent, mut hinted, mut shown) = (None::<Instant>, false, false);
+    let mut buf = [0u8; 256];
+    loop {
+        if sent.is_none_or(|s| s.elapsed() >= Duration::from_millis(500)) {
+            let mut out = [0u8; pair::LONGEST];
+            let n = asker.next(&mut out);
+            _ = socket.send_to(&out[..n], tablet);
+            sent = Some(Instant::now());
+        }
+        if !shown && !hinted && start.elapsed() >= Duration::from_secs(10) {
+            hinted = true;
+            eprintln!("abbinamento: il tablet non risponde. È acceso, in rete, con la trasmissione attiva nelle impostazioni?");
+        }
+        if start.elapsed() >= Duration::from_secs(120) {
+            return Err("abbinamento: nessuna risposta in due minuti".into());
+        }
+        let Ok((n, from)) = socket.recv_from(&mut buf) else { continue };
+        match asker.hear(&buf[..n]) {
+            Heard::Code(code) => {
+                tablet = SocketAddr::new(from.ip(), PORT);
+                shown = true;
+                let digits: String = format!("{code:04}").chars().flat_map(|c| [c, ' ']).collect();
+                eprintln!();
+                eprintln!("    CODICE:  {}", digits.trim_end());
+                eprintln!();
+                eprintln!("Sul tablet tocca «Abbina» se vedi lo stesso codice, «No» se è diverso.");
+            }
+            Heard::Paired(key) => {
+                save_key(&key).map_err(|e| format!("abbinato, ma la chiave non si conserva: {e}"))?;
+                eprintln!("abbinato: da ora questo PC riceve il tablet senza chiedere altro.");
+                return Ok(key);
+            }
+            Heard::Refused => return Err("abbinamento rifiutato sul tablet".into()),
+            Heard::Nothing => {}
+        }
+    }
 }
 
 fn hex(s: &str) -> Option<[u8; 32]> {
@@ -184,7 +257,21 @@ fn main() {
     let mut voice = Order::new(WAIT, RETRY, PATIENCE);
     let (mut voice_source, mut voice_started, mut voice_last) = (0u32, false, None::<(u64, u32)>);
 
-    let seal = Seal::new(&o.key);
+    // La chiave dell'abbinamento: data a mano, conservata, o un abbinamento nuovo.
+    let key = match o.key.or_else(|| if o.pair { None } else { load_key() }) {
+        Some(k) => k,
+        None => match pair_now(&socket, tablet) {
+            Ok(k) => k,
+            Err(e) => {
+                // Aperto col doppio clic, la finestra si chiuderebbe prima di leggere.
+                eprintln!("{e}");
+                std::thread::sleep(Duration::from_secs(20));
+                std::process::exit(1);
+            }
+        },
+    };
+    // I sigilli di questa accensione del tablet: arrivano col sale del suo saluto.
+    let (mut seal, mut salt) = (None::<Seal>, [0u8; 16]);
     let mut order = Order::new(WAIT, RETRY, PATIENCE);
     let mut asm = Assembler::default();
     let mut started = false;
@@ -211,10 +298,18 @@ fn main() {
         match socket.recv_from(&mut buf) {
             Ok((n, from)) => {
                 let p = &mut buf[..n];
-                if (n == 12 || n == 20) && p.starts_with(b"RCST") {
+                if n == 36 && p.starts_with(b"RCST") {
                     if !found {
-                        eprintln!("trovato il tablet: {}", from.ip());
+                        eprintln!("trovato il tablet");
                         (tablet, found) = (SocketAddr::new(from.ip(), PORT), true);
+                    }
+                    // Un sale nuovo: il tablet si è riacceso. Chiave di sessione nuova, e numeri da riprendere da capo.
+                    if seal.is_none() || p[20..36] != salt {
+                        salt.copy_from_slice(&p[20..36]);
+                        seal = Some(Seal::new(&pair::session(&key, &salt)));
+                        order = Order::new(WAIT, RETRY, PATIENCE);
+                        voice = Order::new(WAIT, RETRY, PATIENCE);
+                        (started, voice_started, voice_last, need_key) = (false, false, None, true);
                     }
                     if !started {
                         order.expect_near(u64::from_le_bytes(p[4..12].try_into().unwrap()));
@@ -224,6 +319,7 @@ fn main() {
                     }
                 } else if let Some(h) = Header::read(p)
                     && h.kind == kind::L16
+                    && let Some(seal) = &seal
                 {
                     let index = voice.index(h.seq);
                     match seal.open(index, p) {
@@ -234,7 +330,9 @@ fn main() {
                         }
                         None => m.bad_seal += 1,
                     }
-                } else if let Some(h) = Header::read(p) {
+                } else if let Some(h) = Header::read(p)
+                    && let Some(seal) = &seal
+                {
                     let index = order.index(h.seq);
                     match seal.open(index, p) {
                         Some(len) => {
@@ -380,6 +478,9 @@ fn main() {
 fn report(m: &mut Measures, order: &mut Order, voice: &mut Order, asm: &Assembler, span: u64) {
     let s = std::mem::take(&mut order.stats);
     let v = std::mem::take(&mut voice.stats);
+    if m.bad_seal > 20 && s.received == 0 && m.sound == 0 {
+        eprintln!("il tablet usa un'altra chiave: si è abbinato a un altro PC? Per abbinare questo: rusty-cast-pc --abbina");
+    }
     m.gather.sort_unstable();
     let pick = |q: usize| m.gather.get(m.gather.len().saturating_sub(1) * q / 100).copied().unwrap_or(0);
     eprintln!(

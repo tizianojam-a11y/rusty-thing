@@ -560,6 +560,16 @@ unsafe extern "C" fn leave() {
     )
 }
 
+/// Per core, l'istruzione dell'app all'ultima interruzione: il profilatore (`samples`) la legge quando il cambio di
+/// contesto trova il task fermo in [`resume`]. Costa sei istruzioni a interruzione.
+pub(crate) static USER_PC: [core::sync::atomic::AtomicU32; 2] = [const { core::sync::atomic::AtomicU32::new(0) }; 2];
+
+/// Dove si ferma il task di un'app interrotta (vedi [`from_user`]).
+#[cfg(feature = "samples")]
+pub(crate) fn resume_address() -> u32 {
+    resume as *const () as usize as u32
+}
+
 /// Un'interruzione ha fermato l'app. `t0` = quale; il suo `t0` è a -4(sp); `mscratch` = la sua pila.
 ///
 /// Mette da parte ciò che il gestore non salverebbe e lo fa partire come se avesse interrotto [`resume`]. Se il gestore è
@@ -579,6 +589,12 @@ unsafe extern "C" fn from_user() {
         csrr t2, mepc
         sw   t1, 16(sp)
         sw   t2, 12(sp)
+        csrr t1, mhartid
+        slli t1, t1, 2
+        la   t2, {user_pc}
+        add  t1, t1, t2
+        lw   t2, 12(sp)
+        sw   t2, 0(t1)
         la   t1, {resume}
         csrw mepc, t1
         li   t1, 3 << 11
@@ -595,7 +611,7 @@ unsafe extern "C" fn from_user() {
         lw   t1, 0(t1)
         jr   t1
         ",
-        resume = sym resume, gates = sym GATES, SIZE = const size_of::<Gates>(), targets = const offset_of!(Gates, targets),
+        resume = sym resume, user_pc = sym USER_PC, gates = sym GATES, SIZE = const size_of::<Gates>(), targets = const offset_of!(Gates, targets),
     )
 }
 

@@ -26,3 +26,4 @@ rusty-show = { path = "../../../crates/rusty-show" }
 prez = { path = "../prez" }
 rec = { path = "../rec" }
 rusty-audio = { path = "../../../crates/rusty-audio" }
+rusty-h264 = { path = "../../../crates/rusty-h264", features = ["profile", "unaligned"] }

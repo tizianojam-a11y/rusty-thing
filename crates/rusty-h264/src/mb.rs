@@ -3,8 +3,9 @@
 /// Le informazioni di un macroblocco dell'immagine in costruzione. Blocchi 4x4 in ordine di riga (`4 * y + x`).
 #[derive(Clone, Copy)]
 pub struct Mb {
-    /// Numero della slice nell'immagine, da 1; 0: non ancora decodificato.
-    pub slice: u16,
+    /// Numero della slice, unico nel flusso: quelle dell'immagine in corso sono oltre `Picture::base`; un numero più
+    /// piccolo vuol dire non ancora decodificato (la memoria viene da un quadro di prima).
+    pub slice: u32,
     /// 0 inter, 1 Intra_4x4, 2 Intra_16x16, 3 I_PCM.
     pub intra: u8,
     pub skip: bool,
@@ -26,6 +27,29 @@ pub struct Mb {
     pub mvd: [[[u8; 2]; 16]; 2],
     /// Per blocco 8x8, se la lista è usata con indice e vettore scritti (non diretto).
     pub explicit: [u8; 2],
+}
+
+impl Mb {
+    /// Come `Mb { slice, ..Mb::default() }`, ma sul posto: senza costruirlo sulla pila e copiarlo (le copie erano il 10%
+    /// del tempo sulla scheda). Il pattern elenca tutti i campi: uno nuovo non si dimentica.
+    pub fn reset(&mut self, slice: u32) {
+        let Mb { slice: s, intra, skip, direct16, cbp, qp, qpc, chroma_mode, modes, cbf, mv, refi, refid, mvd, explicit } = self;
+        *s = slice;
+        *intra = 0;
+        *skip = false;
+        *direct16 = false;
+        *cbp = 0;
+        *qp = 0;
+        *qpc = [0; 2];
+        *chroma_mode = 0;
+        *modes = [-1; 16];
+        *cbf = 0;
+        *mv = [[[0; 2]; 16]; 2];
+        *refi = [[-1; 4]; 2];
+        *refid = [[u32::MAX; 4]; 2];
+        *mvd = [[[0; 2]; 16]; 2];
+        *explicit = [0; 2];
+    }
 }
 
 impl Default for Mb {
@@ -50,17 +74,3 @@ impl Default for Mb {
     }
 }
 
-/// Ciò che resta di un macroblocco in un quadro di riferimento: per il modo diretto dei quadri B.
-#[derive(Clone, Copy, Default)]
-pub struct Col {
-    pub intra: bool,
-    pub mv: [[[i16; 2]; 16]; 2],
-    pub refi: [[i8; 4]; 2],
-    pub refid: [[u32; 4]; 2],
-}
-
-impl From<&Mb> for Col {
-    fn from(m: &Mb) -> Self {
-        Self { intra: m.intra != 0, mv: m.mv, refi: m.refi, refid: m.refid }
-    }
-}

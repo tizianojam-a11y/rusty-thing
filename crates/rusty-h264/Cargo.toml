@@ -12,6 +12,10 @@ description = "Decodificatore H.264 (profilo Main, CABAC) senza std, per i video
 [features]
 # Stampa dove si ferma una slice rotta (solo sul PC).
 trace = []
+# Per misurare dove va il tempo: `profile::SKIP` spegne il filtro, il moto o il residuo (i quadri escono sbagliati).
+profile = []
+# La CPU legge parole da indirizzi non allineati in hardware (ESP32-P4): la compensazione del moto le usa.
+unaligned = []
 
 [dev-dependencies]
 rusty-mp4 = { path = "../rusty-mp4" }

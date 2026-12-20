@@ -9,8 +9,10 @@
 //! l'anello fa da coda, e un quadro nuovo si prende solo quando il precedente è partito tutto. Così è il Wi-Fi a dare
 //! il passo al codificatore, e nessun pacchetto si perde perché la presa era piena.
 //!
-//! Prova: la chiave nasce a caso all'accensione e si legge nel log (seriale USB, solo chi ha il cavo). L'abbinamento
-//! col codice di 4 cifre (piano T, passo T4) la sostituirà.
+//! Si trasmette solo a chi si è abbinato ([`rusty_cast::pair`]): `RCSC`, `RCSY`, `RCSR`, poi la persona confronta il
+//! codice di 4 cifre e il sistema risponde con [`answer`]. La chiave dell'abbinamento la tiene il sistema nella sua
+//! cassaforte e la dà a ogni accensione con [`use_key`]; i sigilli usano una chiave di sessione ricavata da quella e
+//! da un sale a caso, che il saluto porta al ricevitore. Prima di un abbinamento non si risponde ai saluti.
 
 use core::{
     cell::Cell,
@@ -18,7 +20,7 @@ use core::{
 };
 
 use critical_section::Mutex;
-use rusty_cast::{PACKET, ROOM, clock, h264::units, history::History, kind, nack, send::Sender};
+use rusty_cast::{PACKET, ROOM, clock, h264::units, history::History, kind, nack, pair, send::Sender};
 use rusty_rt as rt;
 use smoltcp::{
     iface::{SocketHandle, SocketSet},
@@ -89,6 +91,39 @@ pub fn video() -> bool {
     watching() && allowed(VIDEO)
 }
 static REFRESH: AtomicBool = AtomicBool::new(false);
+/// La chiave dell'abbinamento, dal sistema alla rete ([`use_key`]).
+static KEY: Mutex<Cell<Option<[u8; 32]>>> = Mutex::new(Cell::new(None));
+/// Un abbinamento appena accettato: la chiave, dalla rete al sistema che la conserva ([`take_paired`]).
+static PAIRED: Mutex<Cell<Option<[u8; 32]>>> = Mutex::new(Cell::new(None));
+/// Il codice da mostrare più uno; zero: nessuno chiede di abbinarsi.
+static ASKING: AtomicU32 = AtomicU32::new(0);
+/// La risposta della persona: 0 nessuna, 1 sì, 2 no.
+static VERDICT: AtomicU8 = AtomicU8::new(0);
+
+/// La chiave dell'abbinamento conservata: da ora si trasmette con quella.
+pub fn use_key(key: [u8; 32]) {
+    critical_section::with(|cs| KEY.borrow(cs).set(Some(key)));
+    service::command(service::Command::Attend);
+}
+
+/// Un ricevitore chiede di abbinarsi: il codice da mostrare, finché la persona non risponde o il tempo non scade.
+pub fn asking() -> Option<u16> {
+    ASKING.load(Ordering::Acquire).checked_sub(1).map(|c| c as u16)
+}
+
+/// La persona ha confrontato i codici: sì o no.
+pub fn answer(yes: bool) {
+    if asking().is_some() {
+        VERDICT.store(if yes { 1 } else { 2 }, Ordering::Release);
+        ASKING.store(0, Ordering::Release);
+        service::command(service::Command::Attend);
+    }
+}
+
+/// La chiave di un abbinamento appena accettato, da conservare: una volta sola.
+pub fn take_paired() -> Option<[u8; 32]> {
+    critical_section::with(|cs| PAIRED.borrow(cs).take())
+}
 /// La coda del suono, in PSRAM: un blocco per posto. Chi suona scrive e avanza `WRITTEN`, la rete legge e avanza `READ`.
 static QUEUED: AtomicUsize = AtomicUsize::new(0);
 static WRITTEN: AtomicU32 = AtomicU32::new(0);
@@ -166,6 +201,12 @@ pub struct Caster {
     voice_starts: bool,
     to: Option<IpEndpoint>,
     heard: u64,
+    /// Il sale di questa accensione, e se c'è una chiave d'abbinamento: senza, ai saluti non si risponde.
+    salt: [u8; 16],
+    paired: bool,
+    /// L'abbinamento in corso: con chi, da quando, e la risposta da rimandare se il ricevitore non l'ha avuta.
+    pairing: Option<(IpEndpoint, pair::Answer, u64)>,
+    verdict: Option<([u8; pair::LONGEST], usize)>,
     /// Il prossimo indice da mettere sulla presa, e quando.
     sent: u64,
     slot: u64,
@@ -209,11 +250,16 @@ impl Caster {
         let (tx, rx) = rest.split_at_mut(OUT * PACKET);
         let ring = History::<SLOTS>::zeroed(ring).expect("memoria dell'anello corta o non allineata");
         let voice = History::<VOICE_SLOTS>::zeroed(voice).expect("memoria dell'anello del suono corta o non allineata");
+        // Finché non arriva la chiave dell'abbinamento, una a caso che nessuno conosce.
         let mut key = [0u8; 32];
         for c in key.chunks_mut(8) {
             c.copy_from_slice(&random().to_le_bytes());
         }
-        log::info!("trasmissione: porta {PORT}, chiave di prova {}", Hex(&key));
+        let mut salt = [0u8; 16];
+        for c in salt.chunks_mut(8) {
+            c.copy_from_slice(&random().to_le_bytes());
+        }
+        log::info!("trasmissione: porta {PORT}");
         let first = random() as u16 & 0x7fff;
         let mut sources = (random() as u32, random() as u32);
         // I due flussi non devono avere lo stesso numero: è metà del numero usato una volta del sigillo.
@@ -226,11 +272,39 @@ impl Caster {
         let mut socket = udp::Socket::new(rx, tx);
         socket.bind(PORT).expect("porta della trasmissione");
         let sent = sender.newest().wrapping_add(1);
-        Caster { socket: sockets.add(socket), sender, voice, sources, voice_starts: true, to: None, heard: 0, sent, slot: 0, stats: Stats::default() }
+        Caster {
+            socket: sockets.add(socket),
+            sender,
+            voice,
+            sources,
+            voice_starts: true,
+            to: None,
+            heard: 0,
+            salt,
+            paired: false,
+            pairing: None,
+            verdict: None,
+            sent,
+            slot: 0,
+            stats: Stats::default(),
+        }
+    }
+
+    /// Da ora i sigilli usano la chiave di sessione di `key`. I pacchetti già nell'anello restano col sigillo di prima:
+    /// chi li chiedesse di nuovo li butterebbe, e chiederebbe un quadro chiave.
+    fn rekey(&mut self, key: &[u8; 32]) {
+        let session = pair::session(key, &self.salt);
+        *self.sender.seal_mut() = Hard::new(&session);
+        *self.voice.seal_mut() = Hard::new(&session);
+        self.paired = true;
+        REFRESH.store(true, Ordering::Release);
     }
 
     /// Quando richiamare [`follow`](Self::follow) anche se non arriva niente.
     pub fn due(&self) -> u64 {
+        if let Some((_, _, since)) = &self.pairing {
+            return since + pair::PATIENCE_US;
+        }
         if self.to.is_some() && WRITTEN.load(Ordering::Acquire) != READ.load(Ordering::Relaxed) {
             return 0;
         }
@@ -248,9 +322,80 @@ impl Caster {
         let mut voice_asked = heapless::Vec::<u16, 32>::new();
         let mut greet = None;
         let open = ALLOWED.load(Ordering::Acquire) != 0;
+        if let Some(key) = critical_section::with(|cs| KEY.borrow(cs).take()) {
+            self.rekey(&key);
+        }
+        // La persona ha risposto: si dice al ricevitore, e col sì la chiave nuova vale da subito.
+        let verdict = VERDICT.swap(0, Ordering::AcqRel);
+        if verdict != 0
+            && let Some((to, answer, _)) = self.pairing.take()
+        {
+            let mut out = [0u8; pair::LONGEST];
+            let n = answer.verdict(verdict == 1, &mut out);
+            _ = s.send_slice(&out[..n], to);
+            self.verdict = Some((out, n));
+            if let (1, Some((_, key))) = (verdict, answer.agreed) {
+                log::info!("trasmissione: abbinato un ricevitore");
+                critical_section::with(|cs| PAIRED.borrow(cs).set(Some(key)));
+                // Chi guardava con la chiave di prima non capirebbe più niente.
+                self.to = None;
+                WATCHING.store(false, Ordering::Release);
+                self.rekey(&key);
+            } else {
+                log::info!("trasmissione: abbinamento rifiutato");
+            }
+        }
+        if self.pairing.as_ref().is_some_and(|p| now > p.2 + pair::PATIENCE_US) || (!open && self.pairing.is_some()) {
+            log::info!("trasmissione: abbinamento lasciato a metà");
+            self.pairing = None;
+            ASKING.store(0, Ordering::Release);
+        }
         while let Ok((data, meta)) = s.recv() {
             if !open {
                 // Trasmissione spenta nelle impostazioni: si legge e si butta, senza rispondere.
+                continue;
+            }
+            let mut out = [0u8; pair::LONGEST];
+            if data.starts_with(pair::COMMIT) {
+                // Un ricevitore alla volta: un altro aspetta che il primo finisca o che scada il tempo.
+                match &self.pairing {
+                    Some((to, answer, _)) if *to == meta.endpoint && answer.same(data) => {
+                        let n = answer.offer(&mut out);
+                        _ = s.send_slice(&out[..n], meta.endpoint);
+                    }
+                    Some(_) => {}
+                    None => {
+                        let mut secret = [0u8; 32];
+                        secret.chunks_mut(8).for_each(|c| c.copy_from_slice(&crate::ip::random().to_le_bytes()));
+                        if let Some(answer) = pair::Answer::new(data, secret) {
+                            log::info!("trasmissione: un ricevitore chiede di abbinarsi");
+                            let n = answer.offer(&mut out);
+                            _ = s.send_slice(&out[..n], meta.endpoint);
+                            self.pairing = Some((meta.endpoint, answer, now));
+                            self.verdict = None;
+                        }
+                    }
+                }
+                continue;
+            }
+            if data.starts_with(pair::REVEAL) {
+                match &mut self.pairing {
+                    Some((to, answer, _)) if *to == meta.endpoint => {
+                        if let Some(code) = answer.hear(data) {
+                            ASKING.store(code as u32 + 1, Ordering::Release);
+                        }
+                    }
+                    // La risposta si era persa: la si rimanda.
+                    None => {
+                        if let Some((out, n)) = &self.verdict {
+                            _ = s.send_slice(&out[..*n], meta.endpoint);
+                        }
+                    }
+                    Some(_) => {}
+                }
+                continue;
+            }
+            if data.starts_with(b"RCST") && !self.paired {
                 continue;
             }
             if data.starts_with(b"RCST") {
@@ -276,11 +421,13 @@ impl Caster {
         }
         // Al saluto si risponde coi prossimi indici, del video e del suono: il ricevitore ne ricava i 48 bit che il numero
         // a 16 non porta.
+        // E il sale di questa accensione, da cui il ricevitore ricava la chiave di sessione.
         if let Some(to) = greet {
-            let mut hello = [0u8; 20];
+            let mut hello = [0u8; 36];
             hello[..4].copy_from_slice(b"RCST");
             hello[4..12].copy_from_slice(&self.sender.newest().wrapping_add(1).to_le_bytes());
-            hello[12..].copy_from_slice(&self.voice.newest().wrapping_add(1).to_le_bytes());
+            hello[12..20].copy_from_slice(&self.voice.newest().wrapping_add(1).to_le_bytes());
+            hello[20..].copy_from_slice(&self.salt);
             _ = s.send_slice(&hello, to);
         }
         if let Some(to) = self.to {
@@ -381,13 +528,5 @@ impl Caster {
             );
             self.stats = Stats { since: now, ..Stats::default() };
         }
-    }
-}
-
-struct Hex<'a>(&'a [u8]);
-
-impl core::fmt::Display for Hex<'_> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
     }
 }

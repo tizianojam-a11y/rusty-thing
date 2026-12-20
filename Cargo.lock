@@ -2036,12 +2036,15 @@ name = "rusty-cast"
 version = "0.0.1"
 dependencies = [
  "aes-gcm",
+ "sha2",
+ "x25519-dalek",
 ]
 
 [[package]]
 name = "rusty-cast-pc"
 version = "0.0.1"
 dependencies = [
+ "getrandom 0.4.4",
  "rusty-cast",
 ]
 

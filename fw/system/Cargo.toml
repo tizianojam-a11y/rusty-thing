@@ -52,6 +52,10 @@ cassa-test = []
 mic-test = []
 # Il registratore senza schermata: registra 6 s in `rusty-prova/Registrazioni`, taglia, normalizza e riascolta.
 rec-test = []
+# All'avvio apre l'app di prova `cinema`: decodifica tre volte una clip H.264 a 360p e ne scrive i tempi nel log.
+cinema-test = []
+# Il profilatore a campioni: dove passano il tempo le app (`rusty_rt::samples`), stampato alla chiusura.
+samples = ["rusty-rt/samples"]
 # La trasmissione dello schermo a un ricevitore in LAN (piano T): tools/cast o crates/rusty-cast-pc.
 cast = ["dep:rusty-cast", "rusty-net/cast"]
 

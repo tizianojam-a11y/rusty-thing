@@ -8,6 +8,11 @@ fn main() {
     let data = std::fs::read(&args[1]).unwrap();
     let mut out = Vec::new();
     let mut d = rusty_h264::Decoder::new();
+    // Con la feature `profile`, `H264_SKIP` spegne dei pezzi per misurarne il costo (vedi `profile::SKIP`).
+    #[cfg(feature = "profile")]
+    if let Ok(v) = std::env::var("H264_SKIP") {
+        rusty_h264::profile::SKIP.store(v.parse().unwrap(), std::sync::atomic::Ordering::Relaxed);
+    }
     let t = Instant::now();
     let mut frames = 0;
     let write = |d: &mut rusty_h264::Decoder, out: &mut Vec<u8>, frames: &mut usize| {
@@ -22,6 +27,7 @@ fn main() {
                 }
             }
             *frames += 1;
+            d.recycle(f);
         }
     };
     let mut i = 0;
@@ -38,5 +44,13 @@ fn main() {
     write(&mut d, &mut out, &mut frames);
     let ms = t.elapsed().as_secs_f64() * 1000.0;
     eprintln!("{i} NAL, {frames} quadri in {ms:.1} ms ({:.2} ms a quadro)", ms / frames.max(1) as f64);
+    #[cfg(feature = "trace")]
+    for (k, ns) in rusty_h264::PLANE_NS.iter().enumerate() {
+        eprintln!("{} {}: {:.3} ms a quadro", if k < 3 { "piano" } else { "miscela" }, k % 3, ns.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6 / frames.max(1) as f64);
+    }
+    #[cfg(feature = "trace")]
+    for ((area, frac, bi), n) in rusty_h264::COUNTS.lock().unwrap().iter() {
+        eprintln!("blocchi {area:3} px, {frac} frazionarie, bi {bi}: {n} ({} a quadro)", n / frames.max(1) as u64);
+    }
     std::fs::write(&args[2], out).unwrap();
 }

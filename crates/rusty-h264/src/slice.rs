@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use crate::Error;
 use crate::cabac::Cabac;
 use crate::inter::{self, Mix, Plane};
-use crate::mb::{Col, Mb};
+use crate::mb::Mb;
 use crate::params::{Header, Kind, Pps, Sps};
 use crate::recon::{self, Near};
 use crate::tables::{BLK_XY, qpc};
@@ -16,7 +16,8 @@ pub struct Frame {
     pub poc: i32,
     pub id: u32,
     pub long_term: bool,
-    pub col: Vec<Col>,
+    /// I macroblocchi, per il modo diretto delle immagini dopo.
+    pub col: Vec<Mb>,
 }
 
 /// L'immagine in costruzione.
@@ -26,6 +27,8 @@ pub struct Picture {
     pub w: usize,
     pub h: usize,
     pub poc: i32,
+    /// Le slice di questa immagine hanno numeri da `base + 1`.
+    pub base: u32,
     /// Per slice (dal numero 1): disable_deblocking_filter_idc, FilterOffsetA, FilterOffsetB.
     pub filter: Vec<(u32, i32, i32)>,
 }
@@ -61,7 +64,7 @@ pub struct Slice<'a, 'b> {
     refs: [&'a [&'b Frame]; 2],
     pic: &'a mut Picture,
     c: Cabac<'a>,
-    id: u16,
+    id: u32,
     cur: usize,
     mx: i32,
     my: i32,
@@ -75,13 +78,17 @@ pub struct Slice<'a, 'b> {
     dc: [i32; 16],
     cdc: [[i32; 4]; 2],
     cac: [[[i32; 16]; 4]; 2],
+    /// Le due predizioni di un blocco prima di mescolarle, e la memoria di lavoro: vivono quanto la slice, così non si
+    /// azzerano a ogni blocco.
+    bufs: [[u8; 256]; 2],
+    scratch: inter::Scratch,
 }
 
 impl<'a, 'b> Slice<'a, 'b> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(h: &'a Header, pps: &'a Pps, sps: &'a Sps, refs: [&'a [&'b Frame]; 2], pic: &'a mut Picture, data: &'a [u8], at_bit: usize) -> Result<Self, Error> {
         pic.filter.push((h.disable_deblocking, h.alpha_offset, h.beta_offset));
-        let id = pic.filter.len() as u16;
+        let id = pic.base + pic.filter.len() as u32;
         let table = if h.kind == Kind::I { 0 } else { h.cabac_init_idc + 1 };
         let c = Cabac::new(data, at_bit.div_ceil(8), table, h.qp)?;
         Ok(Self {
@@ -103,6 +110,8 @@ impl<'a, 'b> Slice<'a, 'b> {
             dc: [0; 16],
             cdc: [[0; 4]; 2],
             cac: [[[0; 16]; 4]; 2],
+            bufs: [[0; 256]; 2],
+            scratch: inter::Scratch::default(),
         })
     }
 
@@ -110,7 +119,7 @@ impl<'a, 'b> Slice<'a, 'b> {
         let total = self.pic.w * self.pic.h;
         let mut addr = self.h.first_mb as usize;
         loop {
-            if addr >= total || self.pic.mbs[addr].slice != 0 {
+            if addr >= total || self.pic.mbs[addr].slice > self.pic.base {
                 #[cfg(feature = "trace")]
                 std::eprintln!("slice {:?} poc {}: fuori a mb {addr}", self.h.kind, self.pic.poc);
                 return Err(Error::Broken);
@@ -135,7 +144,7 @@ impl<'a, 'b> Slice<'a, 'b> {
         self.cur = addr;
         self.mx = (addr % self.pic.w) as i32;
         self.my = (addr / self.pic.w) as i32;
-        self.pic.mbs[addr] = Mb { slice: self.id, ..Mb::default() };
+        self.pic.mbs[addr].reset(self.id);
         self.done = 0;
         self.spatial = None;
     }
@@ -683,6 +692,7 @@ impl<'a, 'b> Slice<'a, 'b> {
 
     /// Somma il residuo luma del blocco `r` (ordine di riga) alla predizione già scritta.
     fn add_luma(&mut self, r: usize, i16: bool) {
+        crate::skip!(4);
         let mut c = self.coef[r];
         if i16 {
             c[0] = self.dc[r];
@@ -697,6 +707,7 @@ impl<'a, 'b> Slice<'a, 'b> {
     }
 
     fn add_chroma(&mut self) {
+        crate::skip!(4);
         for cc in 0..2 {
             for b in 0..4 {
                 let mut c = self.cac[cc][b];
@@ -738,6 +749,7 @@ impl<'a, 'b> Slice<'a, 'b> {
     }
 
     fn reconstruct_intra(&mut self, i16: Option<u8>) {
+        crate::skip!(8);
         let (x0, y0) = (self.mx as usize * 16, self.my as usize * 16);
         let ok = |s: &Self, a: Option<usize>| a.is_some_and(|a| s.intra_ok(a));
         if let Some(mode) = i16 {
@@ -1101,7 +1113,7 @@ impl<'a, 'b> Slice<'a, 'b> {
         let i = if self.sps.direct_8x8_inference { ((i / 4) / 2) * 3 * 4 + ((i % 4) / 2) * 3 } else { i };
         let c = &col.col[self.cur];
         let k = ((i / 4) / 2) * 2 + (i % 4) / 2;
-        if c.intra {
+        if c.intra != 0 {
             return (Some(col), [0, 0], -1, u32::MAX);
         }
         if c.refi[0][k] >= 0 {
@@ -1196,7 +1208,17 @@ impl<'a, 'b> Slice<'a, 'b> {
     // ---------------------------------------------------------------------------------------------------------------
     // Compensazione del moto.
 
-    fn predict_direct(&mut self, blocks: impl Iterator<Item = usize>) {
+    fn predict_direct(&mut self, blocks: impl Iterator<Item = usize> + Clone) {
+        // Tutto il macroblocco con lo stesso moto (il caso più comune dei B_Skip): un blocco solo.
+        if blocks.clone().count() == 4 {
+            let m = self.mb();
+            let whole = (0..16).all(|i| m.mv[0][i] == m.mv[0][0] && m.mv[1][i] == m.mv[1][0]) && (0..4).all(|k| m.refi[0][k] == m.refi[0][0] && m.refi[1][k] == m.refi[1][0]);
+            if whole {
+                let pred = (m.refi[0][0] >= 0) as u8 | ((m.refi[1][0] >= 0) as u8) << 1;
+                self.predict(Part { x: 0, y: 0, w: 4, h: 4, pred });
+                return;
+            }
+        }
         for k in blocks {
             let (x0, y0) = ((k & 1) * 2, (k >> 1) * 2);
             let m = self.mb();
@@ -1219,7 +1241,12 @@ impl<'a, 'b> Slice<'a, 'b> {
             let (l, c) = (self.h.luma_log2_denom as i32, self.h.chroma_log2_denom as i32);
             let get = |list: usize, r: i8| w[list].get(r.max(0) as usize).copied().unwrap_or_default();
             let (a, b) = (get(0, r0), get(1, r1));
-            let pick = |x: (i32, i32), y: (i32, i32), log: i32| Mix::Weighted { log_wd: log, w: [x.0, y.0], o: [x.1, y.1] };
+            // Peso 1 e nessuno spostamento sulle liste usate: il risultato è proprio quello senza pesi (8-270, 8-273),
+            // che scrive dritto nell'immagine senza passare da un buffer.
+            let pick = |x: (i32, i32), y: (i32, i32), log: i32| {
+                let one = |p: (i32, i32)| p == (1 << log, 0);
+                if (r0 < 0 || one(x)) && (r1 < 0 || one(y)) { Mix::Plain } else { Mix::Weighted { log_wd: log, w: [x.0, y.0], o: [x.1, y.1] } }
+            };
             return [pick(a.luma, b.luma, l), pick(a.chroma[0], b.chroma[0], c), pick(a.chroma[1], b.chroma[1], c)];
         }
         if self.h.kind == Kind::B && self.pps.weighted_bipred == 2 && r0 >= 0 && r1 >= 0 {
@@ -1235,46 +1262,75 @@ impl<'a, 'b> Slice<'a, 'b> {
                     w1 = dsf >> 2;
                 }
             }
-            let m = Mix::Weighted { log_wd: 5, w: [w0, w1], o: [0, 0] };
+            // Pesi uguali: ((32a + 32b + 32) >> 6) è proprio la media semplice.
+            let m = if w0 == w1 { Mix::Plain } else { Mix::Weighted { log_wd: 5, w: [w0, w1], o: [0, 0] } };
             return [m; 3];
         }
         [Mix::Plain; 3]
     }
 
     fn predict(&mut self, p: Part) {
-        let m = *self.mb();
+        crate::skip!(2);
         let k = (p.y / 2) * 2 + p.x / 2;
         let i = p.y * 4 + p.x;
-        let (r0, r1) = (m.refi[0][k], m.refi[1][k]);
+        let (refi, mvs) = {
+            let m = self.mb();
+            ([m.refi[0][k], m.refi[1][k]], [m.mv[0][i], m.mv[1][i]])
+        };
+        let (r0, r1) = (refi[0], refi[1]);
         let mixes = self.weights(r0, r1);
-        let mut bufs = [[0u8; 256]; 2];
         let (bx, by) = (self.mx * 16 + p.x as i32 * 4, self.my * 16 + p.y as i32 * 4);
         let (w, h) = (p.w * 4, p.h * 4);
+        let refs: [Option<&Frame>; 2] = core::array::from_fn(|l| if refi[l] < 0 { None } else { self.refs[l].get(refi[l] as usize).copied() });
+        let Slice { pic, bufs, scratch, .. } = self;
         for plane in 0..3 {
-            let mut used = [false; 2];
-            for list in 0..2 {
-                let r = m.refi[list][k];
-                if r < 0 {
-                    continue;
-                }
-                let Some(f) = self.refs[list].get(r as usize) else { continue };
-                used[list] = true;
-                let mv = m.mv[list][i];
-                if plane == 0 {
-                    inter::luma(&f.planes[0], bx, by, mv, w, h, &mut bufs[list]);
-                } else {
-                    inter::chroma(&f.planes[plane], bx / 2, by / 2, mv, w / 2, h / 2, &mut bufs[list]);
-                }
-            }
-            let (pw, ph, x, y) = if plane == 0 { (w, h, bx, by) } else { (w / 2, h / 2, bx / 2, by / 2) };
-            let dst = &mut self.pic.planes[plane];
-            let stride = dst.width;
-            let a = used[0].then_some(&bufs[0]);
-            let b = used[1].then_some(&bufs[1]);
-            if a.is_none() && b.is_none() {
+            #[cfg(feature = "profile")]
+            if plane > 0 && crate::profile::off(16) {
                 continue;
             }
-            inter::mix(mixes[plane], a, b, pw, ph, &mut dst.data, y as usize * stride + x as usize, stride);
+            #[cfg(feature = "trace")]
+            let t0 = std::time::Instant::now();
+            #[cfg(feature = "trace")]
+            let _time = crate::Timer(plane, t0);
+            let (pw, ph, x, y) = if plane == 0 { (w, h, bx, by) } else { (w / 2, h / 2, bx / 2, by / 2) };
+            let dst = &mut pic.planes[plane];
+            let stride = dst.width;
+            let at = y as usize * stride + x as usize;
+            let one = |f: &Frame, list: usize, out: &mut [u8], os: usize, sc: &mut inter::Scratch| {
+                let mv = mvs[list];
+                #[cfg(feature = "profile")]
+                let mv = if plane == 0 && crate::profile::off(32) { [mv[0] & !3, mv[1] & !3] } else { mv };
+                if plane == 0 {
+                    #[cfg(feature = "trace")]
+                    crate::count(w * h, (mv[0] & 3 != 0) as usize + (mv[1] & 3 != 0) as usize, refi[0] >= 0 && refi[1] >= 0);
+                    inter::luma(&f.planes[0], x, y, mv, pw, ph, out, os, sc);
+                } else {
+                    inter::chroma(&f.planes[plane], x, y, mv, pw, ph, out, os, sc);
+                }
+            };
+            match (refs, mixes[plane]) {
+                // Una lista sola senza pesi: dritto nell'immagine.
+                ([Some(f), None], Mix::Plain) => one(f, 0, &mut dst.data[at..], stride, scratch),
+                ([None, Some(f)], Mix::Plain) => one(f, 1, &mut dst.data[at..], stride, scratch),
+                ([None, None], _) => {}
+                _ => {
+                    for list in 0..2 {
+                        if let Some(f) = refs[list] {
+                            one(f, list, &mut bufs[list], 16, scratch);
+                        }
+                    }
+                    #[cfg(feature = "profile")]
+                    if crate::profile::off(64) {
+                        continue;
+                    }
+                    #[cfg(feature = "trace")]
+                    crate::count(1000 + plane, matches!(mixes[plane], Mix::Weighted { .. }) as usize, refs[0].is_some() && refs[1].is_some());
+                    let (a, b) = (refs[0].map(|_| &bufs[0]), refs[1].map(|_| &bufs[1]));
+                    #[cfg(feature = "trace")]
+                    let _mix = crate::Timer(3 + plane, std::time::Instant::now());
+                    inter::mix(mixes[plane], a, b, pw, ph, &mut dst.data, at, stride);
+                }
+            }
         }
     }
 }

@@ -9,3 +9,5 @@ description = "Il ricevitore della trasmissione dello schermo del tablet, per il
 
 [dependencies]
 rusty-cast = { path = "../rusty-cast" }
+# I 32 byte a caso dell'abbinamento, dal sistema operativo. La stessa versione che c'è già nel progetto.
+getrandom = "0.4"

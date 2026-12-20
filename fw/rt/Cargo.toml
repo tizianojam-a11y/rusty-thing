@@ -10,6 +10,8 @@ description = "Il kernel di Rusty-thing sull'ESP32-P4: cambio di contesto, timer
 [features]
 # Ricorda i ritardi del timer più lunghi e chi teneva spente le interruzioni: vedi `rusty_rt::late`.
 latency = []
+# Il profilatore a campioni delle app: vedi `rusty_rt::samples`.
+samples = []
 
 [dependencies]
 rusty-kernel = { path = "../../crates/rusty-kernel" }

@@ -16,6 +16,7 @@ pub mod audio;
 pub mod h264;
 pub mod history;
 pub mod nack;
+pub mod pair;
 pub mod rtp;
 pub mod seal;
 pub mod send;

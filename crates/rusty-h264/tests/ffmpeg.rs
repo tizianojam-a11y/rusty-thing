@@ -12,9 +12,18 @@ fn fnv(h: &mut u64, data: &[u8]) {
 }
 
 fn decode(data: &[u8]) -> (usize, u64) {
+    let serial = decode_with(data, false);
+    assert_eq!(decode_with(data, true), serial, "in parallelo deve uscire lo stesso");
+    serial
+}
+
+/// Con `parallel` i lavori si tengono e si fanno tardi, a due a due e dall'ultimo, come se li facesse un altro filo lento.
+fn decode_with(data: &[u8], parallel: bool) -> (usize, u64) {
     let mut d = rusty_h264::Decoder::new();
+    d.parallel = parallel;
     let mut h = 0xcbf29ce484222325u64;
     let mut frames = 0;
+    let mut held = Vec::new();
     let starts: Vec<usize> = (0..data.len() - 3).filter(|&k| data[k..k + 3] == [0, 0, 1]).collect();
     let mut take = |d: &mut rusty_h264::Decoder| {
         while let Some(f) = d.take() {
@@ -22,15 +31,27 @@ fn decode(data: &[u8]) -> (usize, u64) {
                 fnv(&mut h, &p.data);
             }
             frames += 1;
+            d.recycle(f);
         }
     };
     for (n, &s) in starts.iter().enumerate() {
         let end = starts.get(n + 1).map_or(data.len(), |&e| if data[e - 1] == 0 { e - 1 } else { e });
         d.nal(&data[s + 3..end]).unwrap();
+        held.extend(core::iter::from_fn(|| d.job()));
+        if held.len() >= 2 {
+            while let Some(j) = held.pop() {
+                d.done(j.run());
+            }
+        }
         take(&mut d);
     }
     d.flush();
+    held.extend(core::iter::from_fn(|| d.job()));
+    while let Some(j) = held.pop() {
+        d.done(j.run());
+    }
     take(&mut d);
+    assert_eq!(d.pending(), 0);
     (frames, h)
 }
 

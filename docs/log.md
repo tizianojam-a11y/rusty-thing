@@ -6,6 +6,26 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: la trasmissione si abbina una volta sola; il decodificatore H.264 più veloce
+
+- **Abbinamento** (`rusty-cast::pair`): X25519 con un impegno, come ZRTP e il confronto numerico del Bluetooth. Il
+  ricevitore manda l'impronta della sua chiave, il tablet la sua chiave, il ricevitore la sua; tutti e due mostrano lo
+  stesso codice di 4 cifre e sul tablet si tocca "Abbina". Chi ascolta il Wi-Fi non ricava la chiave, chi si mette in
+  mezzo indovina il codice una volta su 10.000. Prove sul PC col vettore della RFC 7748.
+- La chiave resta nella cassaforte del sistema (con le password del Wi-Fi) e in `%APPDATA%\rusty-cast\abbinamento` sul
+  PC. I sigilli usano una chiave di sessione nuova a ogni accensione (chiave e sale a caso, il sale nel saluto): con
+  la stessa chiave per sempre i numeri usati una volta di GCM prima o poi si ripeterebbero. Prima di un abbinamento il
+  tablet non risponde ai saluti, e la chiave di prova non va più nel log.
+- Il riquadro sul tablet (`fw/system/src/abbina.rs`) sta sopra a home e app, anche ferme: si disegna nei framebuffer
+  come il lampo, i pixel coperti tornano al loro posto prima che l'app ridisegni in quel buffer, e finché c'è i tocchi
+  sono suoi. Collegamento "Ricevitore Rusty-Thing" sul desktop; `--abbina` per rifarlo.
+- **Profilatore a campioni** (`samples`, `tools/campioni.py`): ogni millisecondo l'istruzione dell'app e il suo
+  chiamante, classifica per funzione. Ha mostrato `memset` all'11,5% (memoria di lavoro azzerata a ogni blocco) e
+  `memcpy` al 10% (macroblocchi costruiti sulla pila e copiati): ora non si azzera e si scrive sul posto. Decodifica
+  80,1 → 75,5 ms a quadro a 360p su un core; uscita sempre identica a ffmpeg.
+- Da fare: il disegno (25%) col PPA, poi i filtri del moto (`half_h`, `half_v`, `chroma`, un terzo del tempo); la
+  trasmissione stabile con i giochi accesi.
+
 ## 2026-12-20: la ricerca di YouTube va oltre la seconda pagina
 
 - Dalla seconda pagina in poi YouTube mette nella risposta, prima del gettone della pagina dopo, i gettoni dei filtri
