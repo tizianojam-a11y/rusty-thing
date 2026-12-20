@@ -2,7 +2,11 @@
 
 use crate::recon::clip;
 
-/// Un piano di un'immagine: righe di `width` byte.
+/// Byte in più in fondo ai piani e alla finestra: il filtro vettoriale legge blocchi interi da 16 byte, anche oltre
+/// l'ultimo campione che usa.
+const MARGIN: usize = 32;
+
+/// Un piano di un'immagine: righe di `width` byte, e [`MARGIN`] byte in fondo.
 #[derive(Clone)]
 pub struct Plane {
     pub data: alloc::vec::Vec<u8>,
@@ -12,7 +16,7 @@ pub struct Plane {
 
 impl Plane {
     pub fn new(width: usize, height: usize) -> Self {
-        Self { data: alloc::vec![0; width * height], width, height }
+        Self { data: alloc::vec![0; width * height + MARGIN], width, height }
     }
 
 }
@@ -20,14 +24,14 @@ impl Plane {
 /// Memoria di lavoro della compensazione del moto. Ogni parte si scrive per intero prima di leggerla: non si azzera
 /// mai (azzerarla a ogni blocco costava l'11% del tempo sulla scheda, misurato col profilatore).
 pub struct Scratch {
-    win: [u8; 21 * 21],
+    win: [u8; 21 * 21 + MARGIN],
     tmp: [u8; 256],
     mid: [i32; 21 * 16],
 }
 
 impl Default for Scratch {
     fn default() -> Self {
-        Self { win: [0; 21 * 21], tmp: [0; 256], mid: [0; 21 * 16] }
+        Self { win: [0; 21 * 21 + MARGIN], tmp: [0; 256], mid: [0; 21 * 16] }
     }
 }
 
@@ -124,8 +128,30 @@ fn copy_row(out: &mut [u8], src: &[u8]) {
     }
 }
 
+/// I `out.len()` (8 o 16) campioni del filtro da `d[p + j * step]` per `j` da 0 a 5, con le istruzioni vettoriali.
+#[cfg(all(feature = "pie", target_arch = "riscv32"))]
+#[inline(always)]
+fn six(d: &[u8], p: usize, step: usize, out: &mut [u8]) {
+    let mut line = crate::pie::Line([0; 16]);
+    // Il blocco da 16 byte allineato più lontano che si legge finisce entro `p + 5 * step + 30`.
+    assert!(p + 5 * step + 31 <= d.len() && out.len() <= 16);
+    // SAFETY: l'asserzione tiene le letture dentro `d`; la scheda è un P4 dalla revisione 3.0 e il sistema accende
+    // l'unità vettoriale per ogni task (`fw/rt/src/switch.rs`).
+    unsafe { crate::pie::six(d.as_ptr().add(p), step, &mut line) };
+    for (o, s) in out.chunks_exact_mut(4).zip(line.0.chunks_exact(4)) {
+        put(o, ld(s));
+    }
+}
+
 /// Mezzo campione orizzontale `b` (riga spostata di `dy`), in `out` a righe di `os`.
 fn half_h(s: &Src, dy: usize, w: usize, h: usize, out: &mut [u8], os: usize) {
+    #[cfg(all(feature = "pie", target_arch = "riscv32"))]
+    if w >= 8 {
+        for rr in 0..h {
+            six(s.data, s.at + (rr + dy) * s.stride - 2, 1, &mut out[rr * os..rr * os + w]);
+        }
+        return;
+    }
     for rr in 0..h {
         let base = s.at + (rr + dy) * s.stride - 2;
         let row = &s.data[base..base + w + 5];
@@ -137,6 +163,13 @@ fn half_h(s: &Src, dy: usize, w: usize, h: usize, out: &mut [u8], os: usize) {
 
 /// Mezzo campione verticale `h` (colonna spostata di `dx`).
 fn half_v(s: &Src, dx: usize, w: usize, h: usize, out: &mut [u8], os: usize) {
+    #[cfg(all(feature = "pie", target_arch = "riscv32"))]
+    if w >= 8 {
+        for rr in 0..h {
+            six(s.data, s.at + dx + rr * s.stride - 2 * s.stride, s.stride, &mut out[rr * os..rr * os + w]);
+        }
+        return;
+    }
     for rr in 0..h {
         let base = s.at + dx + rr * s.stride - 2 * s.stride;
         let row = |k: usize| &s.data[base + k * s.stride..base + k * s.stride + w];

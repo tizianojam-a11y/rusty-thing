@@ -6,6 +6,15 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: il filtro del moto con le istruzioni vettoriali
+
+- `crates/rusty-h264/src/pie.rs` (funzione `pie`): il filtro a 6 tappe su 16 campioni alla volta, con istruzioni
+  semplici (letture non allineate, allargamento a 16 bit, somme, spostamenti, massimo e minimo). I conti stanno in 16 bit
+  senza segno grazie a uno scarto fisso; le codifiche vengono dagli esempi di LLVM di Espressif, e i test le rifanno.
+- Piani e finestra hanno 32 byte in più in fondo: si leggono blocchi interi da 16 byte.
+- Sulla scheda: 0 sbagliati su 20000 casi contro il filtro in Rust, impronta dei quadri uguale a ffmpeg; un core da 71,2
+  a 64,0 ms a quadro, due core 20 quadri al secondo.
+
 ## 2026-12-20: il decodificatore senza azzeramenti né memcpy
 
 - **Profilatore che dice chi chiama**: le righe ora si stampano con 3 ms fra l'una e l'altra (il registro via USB ne perdeva

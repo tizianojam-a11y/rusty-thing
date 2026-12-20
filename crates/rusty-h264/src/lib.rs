@@ -21,6 +21,7 @@ mod init;
 pub mod inter;
 mod mb;
 pub mod packed;
+pub mod pie;
 pub mod params;
 mod recon;
 mod slice;

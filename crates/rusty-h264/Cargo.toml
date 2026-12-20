@@ -16,6 +16,8 @@ trace = []
 profile = []
 # La CPU legge parole da indirizzi non allineati in hardware (ESP32-P4): la compensazione del moto le usa.
 unaligned = []
+# Il filtro a 6 tappe con le istruzioni vettoriali dell'ESP32-P4 dalla revisione 3.0 (`pie`).
+pie = []
 
 [dev-dependencies]
 rusty-mp4 = { path = "../rusty-mp4" }
