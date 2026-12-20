@@ -1307,6 +1307,13 @@ name = "rusty-abi"
 version = "0.0.1"
 
 [[package]]
+name = "rusty-audio"
+version = "0.0.1"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "rusty-bundle"
 version = "0.0.1"
 
@@ -1434,6 +1441,7 @@ dependencies = [
  "getrandom 0.4.4",
  "rlsf",
  "rusty-abi",
+ "rusty-audio",
  "rusty-compose",
  "rusty-files",
  "rusty-hal",

@@ -2216,6 +2216,7 @@ dependencies = [
  "getrandom 0.4.4",
  "rlsf",
  "rusty-abi",
+ "rusty-audio",
  "rusty-compose",
  "rusty-files",
  "rusty-hal",

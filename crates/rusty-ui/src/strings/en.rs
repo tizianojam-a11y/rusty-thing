@@ -133,5 +133,10 @@ pub const fn word(t: Text) -> &'static str {
         Text::Watch => "Watch",
         Text::Phone => "Phone",
         Text::Computer => "Computer",
+        Text::Cast => "Casting",
+        Text::CastBoth => "Audio and video",
+        Text::CastVideo => "Video only",
+        Text::CastAudio => "Audio only",
+        Text::CastNone => "Off",
     }
 }

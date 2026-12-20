@@ -1,6 +1,11 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-20 | dopo 5805896 | banche dei suoni dei giochi caricate dal sistema (`SOUND/BANK`, formato RSB1) | Rusty-Cat 7951 byte (9 effetti, 6 brani) in 2,8 ms; Rustis 3222 byte (10, 2) in 1,8 ms; Troopers 2805 byte (5, 2) in 1,1 ms | ESP32-P4 v3.2, robot `lampo-test`, trasmissione accesa |
+| 2026-12-20 | dopo 5805896 | suono coi brani dei giochi, eco a tempo e cassa | **300–366 us a blocco da 5 ms** (6–7% di un core), il più caro 787 us; 0 volte in ritardo; pila del task 1380 byte liberi | come sopra; prima, senza musica, 224 us |
+| 2026-12-20 | dopo 5805896 | blocchi di suono nella trasmissione mentre i giochi suonano | 1000 blocchi in 5 s col gatto, 668 con Rustis, 929 con Troopers; 0 chiesti di nuovo; 79–172 us a blocco | come sopra |
+| 2026-12-20 | dopo 5805896 | quadri dei giochi sul titolo, con la musica | Rusty-Cat 252 in 8,9 s (271 senza), Rustis 122 in 5,9 s (138 senza) | come sopra: la musica e il suo invio costano il 7–11% dei quadri del titolo |
+| 2026-12-20 | dopo 5805896 | i brani dei giochi sul PC (`ascolta` con le banche) | picco 18–24 mila su 32767 coi tre strati, 22–30 mila con gli effetti sopra, **0 campioni tagliati**; 0,10–0,21% di un core del PC | PC i5-12400F, release, eco come sulla scheda |
 | 2026-12-20 | dopo 28dfb49 | app aperte con la trasmissione accesa (`lampo-test`, dito finto) | 11 su 11; ufficio con le pile in PSRAM: Posta aperta in 396 ms, PDF 522, Word 219, Excel 253, Presentazioni 254; 18 voci della PMP su 19 | ESP32-P4 v3.2, build `usb-boot,cast`, RAM interna per le app 55 KB; prima della correzione 5 app d'ufficio su 5 rifiutate |
 | 2026-12-20 | dopo 28dfb49 | `rusty-tube`: lingua riconosciuta nei risultati, sistema in italiano | 19/20 ("space documentary"), 17/20 ("documentario spazio", 16 in italiano), 20/20 ("rust programming") | PC, ricerche vere |
 | 2026-12-19 | dopo 10a0189 | `rusty-tube`: ricerca YouTube dal PC (richiesta interna `search`, cliente WEB, solo video) | 20 video a pagina in 0,42–0,53 s; 19–20 su 20 con titolo, canale e visualizzazioni; pagina dopo col gettone | PC i5-12400F, release, TLS di `rusty-tls`; risposta 70 KB in gzip, 590–650 KB aperta |

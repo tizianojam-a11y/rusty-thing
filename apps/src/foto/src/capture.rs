@@ -23,7 +23,7 @@ use rusty_sdk::{
     camera,
     files::{self, Buffer, Error, Task},
     jpeg::{self, Picture as Image},
-    log, now,
+    log, now, sound,
 };
 
 /// Il mirino: dove il sistema mette l'anteprima.
@@ -458,6 +458,7 @@ impl Capture {
         let t = now();
         match camera::snap(p.room(), PHOTO_Q) {
             Ok(n) => {
+                sound::cue(sound::Cue::Shutter);
                 p.len = n;
                 log!("foto: {} KB in {} ms", n / 1024, (now() - t) / 1000);
                 // La miniatura: vola verso la galleria e ci resta.
@@ -468,6 +469,7 @@ impl Capture {
                 self.work.0 = Work::Saving(Box::pin(save_photo(p)));
             }
             Err(e) => {
+                sound::cue(sound::Cue::Error);
                 log!("foto: {e:?}");
                 self.photo = Some(p);
                 self.say(writer, self.kind.words().failed);
@@ -482,6 +484,7 @@ impl Capture {
             aside::start(filmer);
         }
         aside::ring();
+        sound::cue(sound::Cue::Record);
         self.work.0 = Work::Filming(Box::pin(record()), t);
         self.shown_secs = (u64::MAX, u64::MAX);
         self.say(writer, self.kind.words().recording);
@@ -531,6 +534,7 @@ impl Capture {
                     (Kind::Photo, Work::Idle) => self.shoot(writer),
                     (Kind::Video, Work::Idle) => self.start_filming(t, writer),
                     (Kind::Video, Work::Filming(..)) => {
+                        sound::cue(sound::Cue::Stop);
                         REC.with(|r| r.as_mut().map(|r| r.on = false));
                         aside::ring();
                         self.say(writer, self.kind.words().saving);

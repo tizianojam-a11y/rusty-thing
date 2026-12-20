@@ -151,6 +151,18 @@ pub fn hand(path: &str, state: &[u8]) -> Error {
     Error::check(n).err().unwrap_or(Error::Unknown)
 }
 
+pub fn sound(operation: u32, a: u32, b: u32) -> Result<u32, Error> {
+    debug_assert!(operation != rusty_abi::sound::BANK);
+    // SAFETY: queste operazioni non portano indirizzi, solo numeri.
+    Error::check(unsafe { ask(call::SOUND, [operation, a, b, 0]) }.0)
+}
+
+#[cfg_attr(not(feature = "alloc"), allow(dead_code))]
+pub fn sound_bank(bytes: &[u8]) -> Result<u32, Error> {
+    // SAFETY: il sistema legge i byte detti, prima di tornare.
+    Error::check(unsafe { ask(call::SOUND, [rusty_abi::sound::BANK, bytes.as_ptr() as u32, bytes.len() as u32, 0]) }.0)
+}
+
 pub fn random(to: &mut [u8]) {
     for piece in to.chunks_mut(256) {
         // SAFETY: il sistema scrive solo i byte detti.

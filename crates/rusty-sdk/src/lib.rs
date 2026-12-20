@@ -39,6 +39,7 @@ pub mod camera;
 pub mod net;
 #[cfg(not(target_os = "none"))]
 pub mod pc;
+pub mod sound;
 #[cfg(target_os = "none")]
 #[path = "board.rs"]
 mod sys;

@@ -23,7 +23,7 @@ use preview::Preview;
 use rusty_sdk::{
     App,
     files::{self, Entry, Error, Task, When, poll},
-    input, now, wait_until,
+    input, now, sound, wait_until,
 };
 use rusty_ui::{Buffers, Painter, input::Pointer, strings::Lang, theme::DARK};
 use words::{Word, explain};
@@ -345,6 +345,12 @@ impl Files {
     }
 
     fn finish(&mut self, end: Result<String, Halt>, choose: bool, now: u64) {
+        sound::cue(match (&end, self.face.mode()) {
+            (Ok(_), Mode::Work(Word::Erasing)) => sound::Cue::Trash,
+            (Ok(_), _) => sound::Cue::Saved,
+            (Err(Halt::Stopped), _) => sound::Cue::Stop,
+            (Err(Halt::Error(_)), _) => sound::Cue::Error,
+        });
         match end {
             Err(Halt::Error(e @ (Error::Exists | Error::Name))) if self.face.mode() == Mode::Rename => return self.face.set_wrong(explain(e)),
             Err(Halt::Error(e)) => self.fail(e, now),

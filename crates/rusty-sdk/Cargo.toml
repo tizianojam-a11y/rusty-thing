@@ -19,6 +19,7 @@ getrandom = "0.4"
 
 [dependencies]
 rusty-abi = { path = "../rusty-abi" }
+rusty-audio = { path = "../rusty-audio" }
 rusty-compose = { path = "../rusty-compose" }
 rusty-hal = { path = "../rusty-hal" }
 rusty-image = { path = "../rusty-image", optional = true }

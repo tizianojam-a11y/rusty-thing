@@ -32,7 +32,7 @@ use rusty_mail::{
     letter::{Draft, Head, Person, about},
 };
 use rusty_desk::{Desk, Face, Ink, Scene, ramps};
-use rusty_sdk::{App, abi, files, keep, kept};
+use rusty_sdk::{App, abi, files, keep, kept, sound};
 use rusty_tls::Trust;
 use rusty_ui::{Painter, input::Gesture, strings::Lang};
 use shelf::Shelf;
@@ -235,6 +235,8 @@ impl Mail {
                         self.ask(Ask::Open(self.folders[self.open].path.clone()));
                     }
                 } else if !heads.is_empty() {
+                    // Posta nuova.
+                    sound::cue(sound::Cue::Notify);
                     self.shelf.add_above(&mut self.desk, &heads);
                     self.heads.splice(0..0, heads);
                 }
@@ -248,11 +250,13 @@ impl Mail {
             }
             News::Progress(n) => self.file(File::Coming(n)),
             News::Saved(path) => {
+                sound::cue(sound::Cue::Saved);
                 let app = files::opener(&path);
                 self.file(File::Here(path, app));
                 self.saving = None;
             }
             News::Sent => {
+                sound::cue(sound::Cue::Send);
                 if let View::Write(w) = &self.view {
                     if let Some(i) = w.answers.and_then(|uid| self.find(uid)) {
                         self.heads[i].answered = true;
@@ -320,6 +324,10 @@ impl Mail {
 
     fn wrong(&mut self, ask: Ask, trouble: &Trouble, t: u64) {
         let why = explain(trouble, self.desk.lang);
+        // Un controllo della posta che non riesce si riprova da sé, in silenzio; il resto l'ha chiesto chi guarda.
+        if !matches!(ask, Ask::Check { .. } | Ask::More { .. }) {
+            sound::cue(sound::Cue::Error);
+        }
         match ask {
             Ask::Folders | Ask::Invite { .. } if matches!(self.view, View::Enroll(_)) => {
                 self.trying = None;
@@ -410,6 +418,7 @@ impl Mail {
             }
             read::Act::Delete => {
                 if let (Some(to), Some(i)) = (self.trash().map(ToString::to_string), self.find(uid)) {
+                    sound::cue(sound::Cue::Trash);
                     self.ask(Ask::Carry { uid, to });
                     self.heads.remove(i);
                     self.shelf.remove(&mut self.desk, i);

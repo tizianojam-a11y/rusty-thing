@@ -18,7 +18,7 @@ use rusty_fx::{Mask, Picture as Sprite, Writer, color};
 use rusty_sdk::{
     files::{self, Error, File, Task},
     jpeg::{self, Picture as Image},
-    now,
+    now, sound,
 };
 
 const BUTTON_R: i32 = 28;
@@ -423,6 +423,7 @@ impl Viewer {
                     if self.confirm {
                         let path = shots[self.index].path(self.kind.folder());
                         self.player = None;
+                        sound::cue(sound::Cue::Trash);
                         self.removing.0 = Some(Box::pin(store::remove(path)));
                         self.confirm = false;
                     } else {

@@ -10,6 +10,7 @@ extern crate std;
 
 pub mod art;
 pub mod game;
+pub mod sound;
 pub mod view;
 
 use alloc::boxed::Box;
@@ -74,6 +75,7 @@ pub fn main(mut app: App) {
     random(&mut seed);
     let mut seed = u32::from_le_bytes(seed);
     let mut game = Box::new(Game::new(seed));
+    let mut score = sound::Score::new();
     let (mut mode, mut since, mut record, mut best) = (Mode::Title, 0, best_so_far(), false);
     let (mut pressed, mut stale, mut meter, mut clock) = (true, true, Meter::default(), 0);
     // Quanto si sono mosse le nuvole, in passi, e quanto trema ancora lo schermo, in punti.
@@ -119,6 +121,9 @@ pub fn main(mut app: App) {
             meter.late += steps.saturating_sub(1);
             for _ in 0..steps {
                 game.step(wish(finger, &pad));
+                if mode == Mode::Play {
+                    sound::hear(&game);
+                }
                 drift += 1;
                 quake *= QUAKE_FADE;
                 for e in &game.events {
@@ -140,6 +145,11 @@ pub fn main(mut app: App) {
                 }
             }
         }
+        score.set(match mode {
+            Mode::Play => sound::Tune::March(sound::Score::layers(&game)),
+            Mode::Over => sound::Tune::Lost,
+            _ => sound::Tune::March(0),
+        });
         let shake = if quake < 0.5 || mode == Mode::Pause {
             (0, 0)
         } else {

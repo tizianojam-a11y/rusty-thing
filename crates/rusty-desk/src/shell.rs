@@ -12,6 +12,7 @@ use rusty_hal::TouchState;
 use rusty_sdk::{
     App,
     files::{self, Buffer, Draft, Error, Task},
+    sound,
 };
 use rusty_type::{
     Look,
@@ -304,6 +305,7 @@ impl<P: Paper> Shell<P> {
                 self.fresh = copy;
             }
             Err(why) => {
+                sound::cue(sound::Cue::Error);
                 self.forget();
                 let why = self.line(why, Look::new(21), Ink::ERROR, ROWS.w);
                 self.show(View::Wrong(why));
@@ -428,6 +430,7 @@ impl<P: Paper> Shell<P> {
         self.desk.redraw();
         match done {
             Ok(()) => {
+                sound::cue(sound::Cue::Saved);
                 (self.saved, self.fresh) = (edits, false);
                 self.remember();
                 if core::mem::take(&mut self.leaving) && self.is_saved() == Saved::Yes {
@@ -436,6 +439,7 @@ impl<P: Paper> Shell<P> {
             }
             Err(e) => {
                 self.leaving = false;
+                sound::cue(sound::Cue::Error);
                 if e == Error::Exists {
                     self.ask_name(Some(Word::Taken));
                 } else {
@@ -558,6 +562,7 @@ impl<P: Paper> Scene for Shell<P> {
         }
         if let Some(done) = files::poll(&mut self.export) {
             let lang = self.desk.lang;
+            sound::cue(if done.is_ok() { sound::Cue::Saved } else { sound::Cue::Error });
             let said = done.map_or_else(|e| not_saved(e, lang), |name| format!("{} {name}", Word::Done.get(lang)));
             if let Some(p) = &mut self.paper {
                 p.told(&mut self.desk, &said);
@@ -569,6 +574,7 @@ impl<P: Paper> Scene for Shell<P> {
             match files::poll(task) {
                 Some(Ok(bytes)) => self.opened(bytes),
                 Some(Err(e)) => {
+                    sound::cue(sound::Cue::Error);
                     let why = match e {
                         Error::Full => Word::Big,
                         Error::Gone => Word::NoCard,

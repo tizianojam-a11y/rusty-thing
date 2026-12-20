@@ -14,7 +14,7 @@
 
 use core::{
     cell::Cell,
-    sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering},
 };
 
 use critical_section::Mutex;
@@ -66,6 +66,28 @@ static RING: Mutex<Cell<Option<&'static mut [u8]>>> = Mutex::new(Cell::new(None)
 /// Il quadro offerto: indirizzo, lunghezza, istante a 90 kHz.
 static OFFER: Mutex<Cell<Option<(usize, usize, u32)>>> = Mutex::new(Cell::new(None));
 static WATCHING: AtomicBool = AtomicBool::new(false);
+/// Che cosa si trasmette, come scelto nelle impostazioni: [`VIDEO`] e [`AUDIO`]. Nessuno dei due: il tablet non risponde
+/// al ricevitore, come se non ci fosse.
+static ALLOWED: AtomicU8 = AtomicU8::new(VIDEO | AUDIO);
+pub const VIDEO: u8 = 1;
+pub const AUDIO: u8 = 2;
+
+/// Che cosa si può trasmettere, da adesso: [`VIDEO`], [`AUDIO`], tutti e due, o zero.
+pub fn allow(what: u8) {
+    ALLOWED.store(what & (VIDEO | AUDIO), Ordering::Release);
+    if what & (VIDEO | AUDIO) == 0 {
+        WATCHING.store(false, Ordering::Release);
+    }
+}
+
+fn allowed(what: u8) -> bool {
+    ALLOWED.load(Ordering::Acquire) & what != 0
+}
+
+/// Qualcuno guarda e il video è permesso.
+pub fn video() -> bool {
+    watching() && allowed(VIDEO)
+}
 static REFRESH: AtomicBool = AtomicBool::new(false);
 /// La coda del suono, in PSRAM: un blocco per posto. Chi suona scrive e avanza `WRITTEN`, la rete legge e avanza `READ`.
 static QUEUED: AtomicUsize = AtomicUsize::new(0);
@@ -87,7 +109,7 @@ pub fn give_memory(memory: &'static mut [u8]) {
 /// Non aspetta: se la coda è piena (la rete è indietro di 40 ms) il blocco si perde, e il ricevitore mette silenzio.
 pub fn send_sound(samples: &[i16], micros: u64, start: bool) -> bool {
     let at = QUEUED.load(Ordering::Acquire);
-    if !watching() || at == 0 || samples.len() != SAMPLES {
+    if !watching() || !allowed(AUDIO) || at == 0 || samples.len() != SAMPLES {
         return false;
     }
     let (written, read) = (WRITTEN.load(Ordering::Relaxed), READ.load(Ordering::Acquire));
@@ -118,7 +140,7 @@ pub fn take_refresh() -> bool {
 /// Consegna un quadro (unità NAL con il codice d'inizio, come escono dal codificatore) e aspetta che sia sigillato
 /// nell'anello: dopo, `frame` si può riscrivere. Se nessuno guarda, ritorna subito senza spedire.
 pub fn send(frame: &[u8], micros: u64) {
-    if !watching() {
+    if !video() {
         return;
     }
     let time = (micros * clock::VIDEO as u64 / 1_000_000) as u32;
@@ -225,7 +247,12 @@ impl Caster {
         let mut asked = heapless::Vec::<u16, 64>::new();
         let mut voice_asked = heapless::Vec::<u16, 32>::new();
         let mut greet = None;
+        let open = ALLOWED.load(Ordering::Acquire) != 0;
         while let Ok((data, meta)) = s.recv() {
+            if !open {
+                // Trasmissione spenta nelle impostazioni: si legge e si butta, senza rispondere.
+                continue;
+            }
             if data.starts_with(b"RCST") {
                 if self.to != Some(meta.endpoint) {
                     log::info!("trasmissione: guarda {}", meta.endpoint);
@@ -268,7 +295,7 @@ impl Caster {
                 self.stats.resent += placed as u32;
             }
         }
-        if self.to.is_some() && now > self.heard + SILENCE {
+        if self.to.is_some() && (now > self.heard + SILENCE || !open) {
             log::info!("trasmissione: nessuno guarda più");
             self.to = None;
             WATCHING.store(false, Ordering::Release);

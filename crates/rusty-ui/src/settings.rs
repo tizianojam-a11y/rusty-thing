@@ -45,6 +45,8 @@ pub enum Action<'a> {
     Storage(storage::Action),
     /// Il fuso orario scelto.
     Zone(Zone),
+    /// Che cosa si trasmette in rete: 0 audio e video, 1 solo il video, 2 solo l'audio, 3 niente.
+    Cast(u8),
     /// Chiedere l'ora a internet adesso.
     AskTime,
     /// Già confermato.
@@ -72,6 +74,7 @@ pub enum Page {
     Camera,
     Storage,
     Clock,
+    Cast,
 }
 
 /// Com'è fatta la scheda: lo dice chi la conosce.
@@ -98,7 +101,7 @@ const fn card(i: i32) -> Rect {
 type Entry = (Icon, Text, Result<Page, Text>);
 
 /// Le voci, a coppie: sinistra e destra.
-const MENU: [Entry; 14] = [
+const MENU: [Entry; 15] = [
     (Icon::Sun, Text::Screen, Ok(Page::Screen)),
     (Icon::Wifi, Text::Wifi, Ok(Page::Wifi)),
     (Icon::Bluetooth, Text::Bluetooth, Ok(Page::Bluetooth)),
@@ -107,6 +110,7 @@ const MENU: [Entry; 14] = [
     (Icon::Camera, Text::Camera, Ok(Page::Camera)),
     (Icon::Card, Text::Storage, Ok(Page::Storage)),
     (Icon::Clock, Text::Clock, Ok(Page::Clock)),
+    (Icon::Cast, Text::Cast, Ok(Page::Cast)),
     (Icon::Gamepad, Text::Controls, Err(Text::ToBuild)),
     (Icon::Speaker, Text::Sound, Err(Text::NeedsSpeaker)),
     (Icon::Lock, Text::Privacy, Err(Text::ToBuild)),
@@ -115,9 +119,13 @@ const MENU: [Entry; 14] = [
     (Icon::Cable, Text::Wired, Err(Text::NeedsDriver)),
 ];
 
+/// Otto righe da 56, ogni 62: sotto il titolo e sopra il bordo.
 const fn entry(i: usize) -> Rect {
-    Rect::new(24 + 496 * (i as i32 % 2), 92 + 71 * (i as i32 / 2), 480, 64)
+    Rect::new(24 + 496 * (i as i32 % 2), 90 + 62 * (i as i32 / 2), 480, 56)
 }
+
+/// Le scelte della trasmissione, nell'ordine dei numeri salvati.
+const CASTS: [Text; 4] = [Text::CastBoth, Text::CastVideo, Text::CastAudio, Text::CastNone];
 
 /// Dove sta una pagina nel menu.
 fn place(page: Page) -> Rect {
@@ -168,6 +176,8 @@ pub struct SettingsScreen {
     screen_off: u16,
     durations: [Button; SCREEN_OFF.len()],
     languages: [Button; Lang::READY.len()],
+    casts: [Button; CASTS.len()],
+    cast: u8,
     info: Info,
     minutes: u32,
     /// L'ultimo avvio è venuto da un errore.
@@ -238,6 +248,8 @@ impl SettingsScreen {
             screen_off: 120,
             durations: [duration(0), duration(1), duration(2), duration(3), duration(4)],
             languages: [language(0), language(1)],
+            casts: [language(0), language(1), language(2), language(3)],
+            cast: 0,
             info: Info { version: "-", processor: "-", revision: (0, 0), mhz: 0, flash: 0, psram: 0 },
             minutes: 0,
             fell: false,
@@ -298,6 +310,12 @@ impl SettingsScreen {
         let mut dirty = Bands::NONE;
         self.clock.set_zone(zone, &mut dirty);
         self.dirty.add(dirty);
+    }
+
+    /// La scelta salvata della trasmissione.
+    pub fn set_cast(&mut self, cast: u8) {
+        self.cast = cast.min(3);
+        self.dirty = Bands::ALL;
     }
 
     pub fn zone(&self) -> Zone {
@@ -394,6 +412,7 @@ impl SettingsScreen {
                 self.durations.iter().for_each(|b| c.put(b.rect));
             }
             Page::Language => self.languages.iter().for_each(|b| c.put(b.rect)),
+            Page::Cast => self.casts.iter().for_each(|b| c.put(b.rect)),
             Page::System => c.put(if self.restart == Restart::Going { NOTHING } else { RESTART }),
             Page::Camera => {
                 c.sliders = 0b1111;
@@ -673,6 +692,15 @@ impl SettingsScreen {
                     }
                 }
             }
+            Page::Cast => {
+                for (i, b) in self.casts.iter_mut().enumerate() {
+                    if b.touch(g, &mut self.dirty) && i as u8 != self.cast {
+                        self.cast = i as u8;
+                        self.dirty = Bands::ALL;
+                        return Some(Action::Cast(self.cast));
+                    }
+                }
+            }
             Page::System if self.restart != Restart::Going => {
                 let outside = matches!(g, Gesture::Down { x, y } if !RESTART.contains(x, y));
                 if self.again.touch(g, &mut self.dirty) {
@@ -705,6 +733,7 @@ impl SettingsScreen {
             Page::Camera => Text::Camera,
             Page::Storage => Text::Storage,
             Page::Clock => Text::Clock,
+            Page::Cast => Text::Cast,
         };
         p.fill(Rect::new(0, 0, W, SCREEN_H as i32), Color::Screen);
         self.back.paint_icon(p, Icon::Back, Color::Text, Color::Screen);
@@ -718,6 +747,11 @@ impl SettingsScreen {
             Page::Language => {
                 for (b, lang) in self.languages.iter().zip(Lang::READY) {
                     b.paint(p, lang.name(), (lang == self.lang).then_some(Icon::Check), Style::Normal, true, Color::Screen);
+                }
+            }
+            Page::Cast => {
+                for (i, (b, text)) in self.casts.iter().zip(CASTS).enumerate() {
+                    b.paint(p, text.get(self.lang), (i as u8 == self.cast).then_some(Icon::Check), Style::Normal, true, Color::Screen);
                 }
             }
             _ => self.paint_system(p),
@@ -762,6 +796,7 @@ impl SettingsScreen {
                 Ok(Page::Language) => self.lang.name(),
                 Ok(Page::Camera) => Text::Ready.get(self.lang),
                 Ok(Page::Clock) => clock::name(self.clock.zone()).get(self.lang),
+                Ok(Page::Cast) => CASTS[self.cast.min(3) as usize].get(self.lang),
                 Ok(Page::Storage) => {
                     self.storage.summary(&mut line, self.lang);
                     line.as_str()

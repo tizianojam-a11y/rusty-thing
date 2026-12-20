@@ -473,6 +473,13 @@ fn lower(p: P) -> bool {
     over.abs() < PEN - 0.2 || over > 1.8 && under < 0.0
 }
 
+/// La trasmissione: il tablet, coricato, e due onde che partono dal suo lato.
+fn cast(p: P) -> bool {
+    let tablet = block(p, (10.0, 16.0), (6.0, 9.0), 2.0).abs();
+    let waves = arc(p, (16.0, 16.0), 5.6, -40.0, 40.0).min(arc(p, (16.0, 16.0), 10.6, -40.0, 40.0));
+    tablet < PEN - 0.1 || waves < PEN - 0.1 || (p.0 - 10.0).hypot(p.1 - 21.6) < 1.3
+}
+
 fn draw(shape: fn(P) -> bool, size: usize) -> Image {
     let cover = |i: usize| {
         let at = |k: usize, s: usize| (k as f32 + (s as f32 + 0.5) / SAMPLES as f32) * SIZE as f32 / size as f32;
@@ -486,11 +493,11 @@ fn draw(shape: fn(P) -> bool, size: usize) -> Image {
 
 /// Nell'ordine di `rusty_ui::Icon`.
 pub fn all() -> Vec<Image> {
-    let shapes: [fn(P) -> bool; 78] = [
+    let shapes: [fn(P) -> bool; 79] = [
         lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe, bluetooth, gamepad, clock, card, chip, speaker, camera, battery, cable, code, folder_small, page, picture, copy, carry, pen, trash, mail, reply, forward, send, clip, plus, unread,
         person, minus, fit, save, undo, redo, left, center, right, both, bullets, numbers, indent, outdent, cut, paste, search, keyboard, start, grid,
         hide, up_sort, down_sort, wrap, merge, edges, outline, below, bare, freeze, add_line, drop_line, formula,
-        letter_t, square, oval, arrow_shape, stroke_line, raise, lower,
+        letter_t, square, oval, arrow_shape, stroke_line, raise, lower, cast,
     ];
     shapes.map(|s| draw(s, SIZE)).into()
 }

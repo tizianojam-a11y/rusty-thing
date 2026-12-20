@@ -42,7 +42,7 @@ fn card(volumes: &[Health]) -> storage::State {
 
 /// Una voce del menu, contando per righe.
 const fn tile(i: i32) -> (i32, i32) {
-    (264 + 496 * (i % 2), 124 + 71 * (i / 2))
+    (264 + 496 * (i % 2), 118 + 62 * (i / 2))
 }
 
 /// Il pulsante di una durata.
@@ -128,8 +128,8 @@ fn back_returns_where_one_came_from() {
     let mut r = Rig::new();
     r.open(Page::Menu);
     let menu = r.pixels();
-    // Nell'ordine del menu: Schermo, Wi-Fi, Bluetooth, Lingua, Sistema, Camera, Memoria, Data e ora.
-    for (i, page) in [Page::Screen, Page::Wifi, Page::Bluetooth, Page::Language, Page::System, Page::Camera, Page::Storage, Page::Clock].into_iter().enumerate() {
+    // Nell'ordine del menu: Schermo, Wi-Fi, Bluetooth, Lingua, Sistema, Camera, Memoria, Data e ora, Trasmissione.
+    for (i, page) in [Page::Screen, Page::Wifi, Page::Bluetooth, Page::Language, Page::System, Page::Camera, Page::Storage, Page::Clock, Page::Cast].into_iter().enumerate() {
         let search = |on| (page == Page::Bluetooth).then(|| format!("SearchBluetooth({on})"));
         assert_eq!(r.tap(tile(i as i32)), search(true));
         let inside = r.pixels();
@@ -143,7 +143,7 @@ fn back_returns_where_one_came_from() {
         r.open(Page::Menu);
     }
     // Ciò che è da costruire si vede, ma non si preme.
-    for i in 8..14 {
+    for i in 9..15 {
         assert_eq!(r.tap(tile(i)), None);
         assert!(menu == r.pixels(), "voce {i}");
     }

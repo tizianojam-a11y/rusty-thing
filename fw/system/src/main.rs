@@ -784,6 +784,19 @@ fn unpack(id: u64) -> Address {
     Address { bytes: [b[0], b[1], b[2], b[3], b[4], b[5]], random: b[6] != 0 }
 }
 
+/// Che cosa si trasmette in rete, dalla scelta nelle impostazioni: 0 audio e video, 1 solo il video, 2 solo l'audio, 3
+/// niente.
+fn allow_cast(choice: u8) {
+    #[cfg(feature = "cast")]
+    {
+        use rusty_net::cast::{AUDIO, VIDEO};
+        rusty_net::cast::allow([VIDEO | AUDIO, VIDEO, AUDIO, 0][choice.min(3) as usize]);
+        log::info!("trasmissione: {}", ["audio e video", "solo video", "solo audio", "spenta"][choice.min(3) as usize]);
+    }
+    #[cfg(not(feature = "cast"))]
+    let _ = choice;
+}
+
 /// Esegue ciò che l'utente ha chiesto. La luce segue da sola la schermata, a ogni quadro.
 fn obey(action: settings::Action) {
     let action = match action {
@@ -792,6 +805,10 @@ fn obey(action: settings::Action) {
         settings::Action::Camera(look) => return memory::change(|s| s.look = look.to_bytes()),
         settings::Action::ScreenOff(s) => return memory::change(|all| all.screen_off = s),
         settings::Action::Zone(z) => return memory::change(|s| s.zone = z as u8),
+        settings::Action::Cast(c) => {
+            allow_cast(c);
+            return memory::change(|s| s.cast = c);
+        }
         settings::Action::AskTime => return ip::ask_time(),
         // Prima si saluta la rete: il punto d'accesso non deve credere che ci siamo ancora.
         settings::Action::Restart => return send(Some(Command::Leave)),
@@ -1169,6 +1186,8 @@ fn main() -> ! {
     }
     screen.settings.set(Lang::from_code(settings.language), settings.brightness, settings.screen_off);
     screen.settings.set_zone(rusty_time::Zone::from_number(settings.zone));
+    screen.settings.set_cast(settings.cast);
+    allow_cast(settings.cast);
     screen.settings.set_fell(past.fell);
     screen.settings.set_look(Look::from_bytes(settings.look));
     let revision = chip_revision();
@@ -1332,6 +1351,7 @@ fn main() -> ! {
     // La luce data, se è meno di quella chiesta: per dirlo nel registro solo quando cambia.
     let mut held_light = None;
     let mut restart = None;
+    let mut ear = sound::Ear::default();
     let mut pictures = preview.count();
     flush_fingers();
     screen.enter(&fingers_now());
@@ -1405,12 +1425,15 @@ fn main() -> ! {
                     flush_fingers();
                     screen.returned(id, fell, &fingers_now());
                     report = Report::default();
+                    ear.forget();
                     continue;
                 }
                 _ => {}
             }
             obey(action);
         }
+        let (online, failed) = service::view(|v| (matches!(v.phase, Phase::Online { .. }), matches!(v.phase, Phase::Failed(service::Failure::WrongPassword))));
+        ear.hear(online, failed, screen.settings.bluetooth.connected());
         // Se la microSD non prende le impostazioni non si resta qui per sempre.
         if restart.is_some_and(|t| rt::now() >= t && (!memory::pending() || rt::now() >= t + 4_000_000)) {
             light.set(0);

@@ -47,7 +47,7 @@ pub fn run(memory: &'static mut [u8]) -> ! {
     let mut next = rt::now();
     let (mut count, mut keys, mut busy, mut bytes, mut since) = (0u32, 0u32, 0u64, 0u64, rt::now());
     loop {
-        if !cast::watching() {
+        if !cast::video() {
             rt::sleep(100_000);
             (next, idr) = (rt::now(), true);
             continue;

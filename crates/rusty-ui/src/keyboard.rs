@@ -204,6 +204,9 @@ impl Keyboard {
         match g {
             Gesture::Down { x, y } => {
                 let key = self.at(x, y);
+                if key.is_some() {
+                    crate::clicks::key();
+                }
                 self.press(key, dirty);
                 if !self.repeating() {
                     return None;

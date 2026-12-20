@@ -413,6 +413,51 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
         memory::keep(front.id, what).map(|()| 0)
     }
 
+    /// Il suono dell'app: la banca si copia nella memoria del suono, il resto entra nella sua coda.
+    fn sound(&mut self, operation: u32, a: u32, b: u32) -> Result<u32, Error> {
+        use crate::sound::{Ask, ask};
+        use rusty_abi::sound as op;
+        self.front.as_ref().ok_or(Error::Busy)?;
+        match operation {
+            op::BANK => {
+                if b > op::MOST {
+                    return Err(Error::Full);
+                }
+                if b > 0 && !self.memory.holds(a, b, false) {
+                    return Err(Error::Pointer);
+                }
+                // SAFETY: memoria dell'app, controllata qui sopra; vuota non si guarda.
+                let bytes = if b == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(a as *const u8, b as usize) } };
+                let t = rt::now();
+                let (effects, songs) = crate::sound::load(bytes).map_err(|e| {
+                    warn!("{}: la banca dei suoni non va, {e:?}", self.front.as_ref().map_or("", |f| f.id));
+                    Error::Format
+                })?;
+                info!("{}: banca dei suoni, {b} byte, {effects} effetti e {songs} brani in {} us", self.front.as_ref().map_or("", |f| f.id), rt::now() - t);
+                Ok((effects | songs << 16) as u32)
+            }
+            op::EFFECT | op::SYSTEM => {
+                let (volume, pan, quarters) = op::unplay(b);
+                let play = rusty_audio::Play { volume: volume as f32 / 128.0, pan: pan as f32 / 127.0, transpose: quarters as f32 / 4.0 };
+                ask(if operation == op::EFFECT { Ask::Effect(a, play) } else { Ask::Cue(a, play) });
+                Ok(0)
+            }
+            op::MUSIC => {
+                ask(Ask::Music((a != op::NONE).then_some(a)));
+                Ok(0)
+            }
+            op::JINGLE => {
+                ask(Ask::Jingle(a));
+                Ok(0)
+            }
+            op::INTENSITY => {
+                ask(Ask::Intensity(a.min(2) as u8));
+                Ok(0)
+            }
+            _ => Err(Error::Value),
+        }
+    }
+
     fn kept(&mut self, at: u32, len: u32) -> Result<u32, Error> {
         let front = self.front.as_ref().ok_or(Error::Busy)?;
         if !self.memory.holds(at, len, true) {
@@ -605,6 +650,7 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
             call::SHOW => one(self.front.as_mut().ok_or(Error::Busy)?.show()),
             call::CAMERA => one(self.camera(a, b, c)),
             call::SNAP => one(self.snap(a, b, c)),
+            call::SOUND => one(self.sound(a, b, c)),
             _ => Err(Error::Unknown),
         }
     }
@@ -965,6 +1011,7 @@ impl Hall {
         let exit = user::run(&space, entry as usize, top, card, &mut door);
         let over = rt::now();
         OPEN.store(false, Ordering::Release);
+        crate::sound::leave();
         // Il secondo filo finisce prima che la memoria torni libera. Se non era ancora partito non parte più.
         if critical_section::with(|cs| PART.borrow_ref_mut(cs).take()).is_some() {
             BUSY.store(false, Ordering::Release);

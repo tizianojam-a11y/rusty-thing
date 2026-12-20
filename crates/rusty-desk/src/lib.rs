@@ -20,7 +20,7 @@ use rusty_hal::TouchState;
 use rusty_sdk::{
     App, Picture, abi,
     files::{self, Buffer, Error},
-    input, now, wait_until,
+    input, now, sound, wait_until,
 };
 use rusty_type::Type;
 use rusty_ui::{
@@ -166,12 +166,53 @@ impl<F: Face> Picture for Show<F> {
     }
 }
 
+/// Un dito che si stacca entro tanto, e senza essersi mosso più di [`STILL`] punti, è un tocco.
+const TAP_US: u64 = 450_000;
+const STILL: i32 = 24;
+
+/// Il suono di un gesto: un tasto premuto mentre si scrive, un tocco che ha cambiato qualcosa sullo schermo. Lo sa senza
+/// che le app dicano niente: guarda se il gesto ha sporcato delle fasce. Un trascinamento, o un tocco nel vuoto, tace.
+#[derive(Default)]
+struct Ear {
+    down: Option<(i32, i32, u64)>,
+    moved: bool,
+}
+
+impl Ear {
+    fn hear(&mut self, g: Gesture, t: u64, typing: bool, changed: bool) {
+        match g {
+            Gesture::Down { x, y } => {
+                (self.down, self.moved) = (Some((x, y, t)), false);
+                if typing && changed {
+                    sound::cue(sound::Cue::Key);
+                }
+            }
+            Gesture::Move { x, y } => {
+                if let Some((x0, y0, _)) = self.down {
+                    self.moved |= (x - x0).abs().max((y - y0).abs()) > STILL;
+                }
+            }
+            Gesture::Up => {
+                if let Some((_, _, t0)) = self.down.take()
+                    && !typing
+                    && !self.moved
+                    && t - t0 < TAP_US
+                    && changed
+                {
+                    sound::cue(sound::Cue::Tap);
+                }
+            }
+        }
+    }
+}
+
 /// Fa vivere un'app finché non si esce.
 pub fn run(mut app: App, mut scene: impl Scene) {
     let (mut pointer, mut buffers) = (Pointer::new(), Buffers::<{ abi::FRAMES }>::new());
     // Il dito che ha aperto l'app non tocca niente di ciò che c'è dentro.
     pointer.ignore(&input().0);
     let mut pinching = false;
+    let mut ear = Ear::default();
     loop {
         let (t, fingers) = (now(), input().0);
         if (fingers.count > 1 || pinching) && !scene.typing() && scene.pinch(&fingers, t) {
@@ -181,9 +222,11 @@ pub fn run(mut app: App, mut scene: impl Scene) {
         } else {
             pinching = false;
             for g in pointer.update(&fingers, scene.typing()).into_iter().flatten() {
+                let (typing, before) = (scene.typing(), scene.desk().dirty);
                 if !scene.touch(g, t) {
                     return;
                 }
+                ear.hear(g, t, typing, scene.desk().dirty != before);
             }
         }
         let next = scene.tick(t);

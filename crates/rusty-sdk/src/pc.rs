@@ -161,6 +161,52 @@ pub fn unpark(thread: u32) {
     bell.notify_one();
 }
 
+/// Ciò che le app hanno chiesto al suono, in ordine: sul PC non suona niente, ma i test possono guardare qui.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Heard {
+    /// Una banca, con quanti effetti e brani.
+    Bank(usize, usize),
+    /// Un effetto, e volume, posizione e quarti di semitono come in [`rusty_abi::sound::play`].
+    Effect(u32, (u8, i8, i8)),
+    Music(u32),
+    Jingle(u32),
+    Intensity(u32),
+    /// Un suono del sistema, numerato come `rusty_audio::sounds::Cue`.
+    System(u32, (u8, i8, i8)),
+}
+
+pub static HEARD: Mutex<std::vec::Vec<Heard>> = Mutex::new(std::vec::Vec::new());
+
+pub fn sound(operation: u32, a: u32, b: u32) -> Result<u32, rusty_abi::Error> {
+    use rusty_abi::sound as op;
+    let heard = match operation {
+        op::EFFECT => Heard::Effect(a, op::unplay(b)),
+        op::MUSIC => Heard::Music(a),
+        op::JINGLE => Heard::Jingle(a),
+        op::INTENSITY => Heard::Intensity(a),
+        op::SYSTEM => Heard::System(a, op::unplay(b)),
+        _ => return Err(rusty_abi::Error::Value),
+    };
+    HEARD.lock().unwrap().push(heard);
+    Ok(0)
+}
+
+/// La banca si legge davvero, come sulla scheda: così i suoi errori si vedono già sul PC.
+pub fn sound_bank(bytes: &[u8]) -> Result<u32, rusty_abi::Error> {
+    use rusty_audio::bank::Bank;
+    if bytes.len() > rusty_abi::sound::MOST as usize {
+        return Err(rusty_abi::Error::Full);
+    }
+    let words = std::vec![0u64; Bank::BYTES / 8 + 1].leak();
+    // SAFETY: memoria appena presa e lasciata andare, che nessuno usa più: diventa byte.
+    let memory = unsafe { core::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), words.len() * 8) };
+    let bank = Bank::new(memory).ok_or(rusty_abi::Error::Unknown)?;
+    // SAFETY: banca nuova, che nessuno usa.
+    let (effects, songs) = unsafe { bank.load(bytes) }.map_err(|_| rusty_abi::Error::Format)?;
+    HEARD.lock().unwrap().push(Heard::Bank(effects, songs));
+    Ok((effects | songs << 16) as u32)
+}
+
 pub fn thread(f: extern "C" fn(usize) -> !) {
     thread::spawn(move || {
         ME.set(1);

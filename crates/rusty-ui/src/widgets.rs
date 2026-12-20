@@ -44,6 +44,9 @@ impl Button {
             self.pressed = pressed;
             dirty.mark(self.rect);
         }
+        if clicked {
+            crate::clicks::tap();
+        }
         clicked
     }
 
@@ -208,6 +211,9 @@ impl List {
                 self.moved_at = now;
                 let tapped = self.pressed;
                 self.press(None, dirty);
+                if tapped.is_some() {
+                    crate::clicks::tap();
+                }
                 tapped
             }
         }
@@ -524,6 +530,7 @@ impl Toggle {
             Gesture::Up if core::mem::take(&mut self.pressed) => {
                 self.on = !self.on;
                 dirty.mark(self.rect);
+                crate::clicks::toggle();
                 return Some(self.on);
             }
             Gesture::Up => {}

@@ -11,6 +11,7 @@ extern crate std;
 
 pub mod art;
 pub mod game;
+pub mod sound;
 pub mod view;
 
 use alloc::{boxed::Box, vec::Vec};
@@ -206,6 +207,7 @@ pub fn main(mut app: App) {
     let mut seed = u32::from_le_bytes(seed);
     let mut game = Box::new(Game::new(seed));
     let mut fx = Box::new(Fx::new(seed));
+    let mut score = sound::Score::new();
     let (_, h) = app.screen.size();
     let mut dirty = Dirty::new(h / BAND, BAND);
     let (mut mode, mut since, mut record, mut best) = (Mode::Title, now(), best_so_far(), false);
@@ -270,6 +272,7 @@ pub fn main(mut app: App) {
                 let w = hands.wish(&pad, i == 0);
                 if fading.is_none() {
                     game.step(w);
+                    sound::hear(&game);
                 } else {
                     game.events.clear();
                 }
@@ -305,6 +308,12 @@ pub fn main(mut app: App) {
             }
             fx.step(mode == Mode::Title);
         }
+        score.set(match mode {
+            Mode::Play if fading.is_some() => sound::Tune::Over,
+            Mode::Play => sound::Tune::Theme(sound::Score::layers(&game)),
+            Mode::Over => sound::Tune::Over,
+            _ => sound::Tune::Theme(0),
+        });
         if texts.update(&mut writer, &game, record) {
             full = true;
         }

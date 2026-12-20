@@ -65,12 +65,19 @@ pub struct Song {
     /// Passi per battuta (in 4/4: 16 sono semicrome).
     pub rows: u32,
     pub tracks: &'static [Track],
+    /// Quanto torna l'eco a ogni ripetizione, da 0 a 0,8. L'eco cade a tempo: una croma col punto.
+    pub echo: f32,
 }
 
 impl Song {
     /// Campioni per passo.
     pub fn samples_per_row(&self) -> f32 {
         crate::RATE as f32 * 60.0 * 4.0 / (self.bpm * self.rows as f32)
+    }
+
+    /// Campioni fra l'eco e il suono: tre sedicesimi di battuta.
+    pub fn echo_samples(&self) -> usize {
+        (crate::RATE as f32 * 60.0 * 4.0 / self.bpm * 3.0 / 16.0) as usize
     }
 }
 

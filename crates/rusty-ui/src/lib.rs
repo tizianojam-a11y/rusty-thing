@@ -39,6 +39,7 @@ extern crate std;
 pub mod bluetooth;
 pub mod bolt;
 pub mod camera;
+pub mod clicks;
 pub mod clock;
 pub mod font;
 pub mod focus;

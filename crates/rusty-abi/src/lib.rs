@@ -14,8 +14,8 @@
 
 /// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD. 3: aprire un file con un'altra app. 4: internet,
 /// numeri a caso, l'ora, e ciò che l'app vuole ritrovare. 5: le foto JPEG sciolte dal chip. 10: le sette lingue
-/// ([`Start::language`]).
-pub const VERSION: u32 = 10;
+/// ([`Start::language`]). 11: il suono ([`call::SOUND`]).
+pub const VERSION: u32 = 11;
 
 /// I numeri delle chiamate.
 pub mod call {
@@ -95,6 +95,44 @@ pub mod call {
     /// di 128. [`Error::Full`](super::Error) se non ci sta, [`Error::Busy`](super::Error) se la camera è spenta o il chip
     /// JPEG è occupato. L'immagine non è specchiata. Dalla versione 9.
     pub const SNAP: u32 = 25;
+    /// `(operazione, a, b) -> valore`. Il suono dell'app: lo suona il sistema, col suo sintetizzatore, insieme ai suoi, e va
+    /// alla cassa e alla trasmissione. Le operazioni sono in [`sound`](super::sound). Tutti e due i fili. Dalla versione 11.
+    pub const SOUND: u32 = 26;
+}
+
+/// Le operazioni di [`call::SOUND`]. L'app consegna una volta la sua banca, effetti e brani nel formato di
+/// `rusty_audio::bank`, e poi li chiama per numero: pochi millisecondi fra la richiesta e la cassa. Quando l'app si chiude,
+/// i suoi suoni si spengono col loro rilascio.
+pub mod sound {
+    /// `(dove, byte) -> effetti + brani × 65536`. La banca dei suoni, al posto di quella di prima, al più [`MOST`] byte.
+    /// [`Error::Format`](super::Error) se i byte sono sbagliati: allora la banca è vuota.
+    pub const BANK: u32 = 0;
+    /// `(effetto, come)`. Suona un effetto della banca; `come` lo fa [`play`]. Un numero che non c'è non suona.
+    pub const EFFECT: u32 = 1;
+    /// `(brano)`. Suona un brano della banca, in giro, al posto di quello di prima; [`NONE`] lo ferma.
+    pub const MUSIC: u32 = 2;
+    /// `(brano)`. Suona un brano della banca una volta sola, una sigla, al posto di quello di prima.
+    pub const JINGLE: u32 = 3;
+    /// `(livello)`. Quanti strati del brano si sentono, da 0 a 2: cambia all'inizio della battuta dopo.
+    pub const INTENSITY: u32 = 4;
+    /// `(suono, come)`. Un suono del sistema, numerato come `rusty_audio::sounds::Cue`: il tocco, il tasto, il cestino, lo
+    /// scatto... Così tutte le app suonano uguali per le stesse cose, senza portarseli nella banca.
+    pub const SYSTEM: u32 = 5;
+    /// Nessun brano.
+    pub const NONE: u32 = u32::MAX;
+    /// La banca più grande.
+    pub const MOST: u32 = 128 * 1024;
+
+    /// Come suona un effetto questa volta, in una parola: volume (128 com'è scritto, 255 quasi il doppio), posizione (da -127
+    /// a sinistra a 127 a destra), e quarti di semitono in su o in giù.
+    pub const fn play(volume: u8, pan: i8, quarters: i8) -> u32 {
+        volume as u32 | (pan as u8 as u32) << 8 | (quarters as u8 as u32) << 16
+    }
+
+    /// Le tre parti di [`play`].
+    pub const fn unplay(word: u32) -> (u8, i8, i8) {
+        (word as u8, (word >> 8) as u8 as i8, (word >> 16) as u8 as i8)
+    }
 }
 
 /// La camera, per le app che hanno il permesso.
@@ -502,6 +540,13 @@ mod tests {
         assert_eq!((size_of::<jpeg::Plan>(), align_of::<jpeg::Plan>()), (1572, 4));
         let e = file::Entry { size: 0x1234_5678_9ABC, changed: 77, flags: 3, name: 400 };
         assert_eq!(file::Entry::from_bytes(&e.to_bytes()), e);
+    }
+
+    #[test]
+    fn come_suona() {
+        for (v, p, q) in [(128, 0, 0), (255, -127, -128), (0, 127, 127), (64, -1, 5)] {
+            assert_eq!(sound::unplay(sound::play(v, p, q)), (v, p, q));
+        }
     }
 
     #[test]

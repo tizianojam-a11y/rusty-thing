@@ -8,11 +8,16 @@
 //! quasi sempre. Dopo mezzo secondo di silenzio il DMA si ferma e l'amplificatore si spegne; al suono dopo ripartono,
 //! con l'anello pieno di zeri davanti perché l'amplificatore si accenda senza schiocco.
 //!
-//! Gli altri chiedono un effetto con [`effect`]: entra in una coda corta e suona al blocco dopo. Mixer, blocco e
-//! anello stanno in PSRAM (il DMA del P4 la legge; la cache si scrive dopo ogni blocco): la RAM interna è delle app,
-//! tranne i 64 byte dei descrittori.
+//! Gli altri chiedono un effetto con [`effect`]: entra in una coda corta e suona al blocco dopo. Le app hanno i loro
+//! suoni in una banca (`rusty_audio::bank`), che consegnano una volta con [`load`] e poi chiamano per numero ([`ask`]):
+//! il sintetizzatore è questo, e i suoni dell'app vanno alla cassa e alla trasmissione insieme a quelli del sistema.
+//! Quando l'app si chiude, [`leave`] li lascia andare. Mixer, blocco, eco, banca e anello stanno in PSRAM (il DMA del
+//! P4 la legge; la cache si scrive dopo ogni blocco): la RAM interna è delle app, tranne i 64 byte dei descrittori.
 
-use core::cell::RefCell;
+use core::{
+    cell::RefCell,
+    sync::atomic::{AtomicU8, Ordering},
+};
 use critical_section::Mutex;
 use esp_hal::{
     Blocking,
@@ -26,7 +31,7 @@ use esp_hal::{
 use rusty_bsp::ring::{BLOCKS, Ring};
 use static_cell::ConstStaticCell;
 use log::{info, warn};
-use rusty_audio::{Audio, BLOCK, seq::Sfx, sounds};
+use rusty_audio::{Audio, BLOCK, ECHO, Play, bank::Bank, seq::Sfx, sounds};
 use rusty_bsp::{es8311, i2c::Bus};
 use rusty_rt as rt;
 
@@ -45,24 +50,131 @@ const LINE: usize = 128;
 const TAIL: u32 = 100;
 const MIXER: usize = size_of::<Audio>().next_multiple_of(8);
 
-/// La memoria in PSRAM: buffer del DMA (allineato alla riga della cache), mixer, blocco.
-pub const MEMORY: usize = DMA_BYTES + MIXER + BYTES;
+/// L'eco: mezzo secondo stereo a 16 bit.
+const ECHO_BYTES: usize = ECHO * 4;
+/// La memoria in PSRAM: buffer del DMA (allineato alla riga della cache), mixer, blocco, eco, banca delle app.
+pub const MEMORY: usize = DMA_BYTES + MIXER + BYTES + ECHO_BYTES + Bank::BYTES.next_multiple_of(8);
 const _: () = assert!(DMA_BYTES % LINE == 0);
 
 static LINKS: ConstStaticCell<InternalMemory<[DmaDescriptor; BLOCKS]>> =
     ConstStaticCell::new(InternalMemory::new([DmaDescriptor::EMPTY; BLOCKS]));
 
-static ASKED: Mutex<RefCell<heapless::Deque<&'static Sfx, 8>>> = Mutex::new(RefCell::new(heapless::Deque::new()));
+/// Ciò che si chiede al suono.
+#[derive(Clone, Copy)]
+pub enum Ask {
+    /// Un effetto del sistema.
+    System(&'static Sfx),
+    /// Un effetto della banca dell'app, e come.
+    Effect(u32, Play),
+    /// Un suono del sistema chiesto da un'app, per numero (`rusty_audio::sounds::Cue`), e come.
+    Cue(u32, Play),
+    /// Un brano della banca, in giro; `None` ferma quello dell'app.
+    Music(Option<u32>),
+    /// Un brano della banca, una volta.
+    Jingle(u32),
+    Intensity(u8),
+    /// L'app si è chiusa: i suoi suoni vanno col loro rilascio.
+    Leave,
+}
+
+static ASKED: Mutex<RefCell<heapless::Deque<Ask, 16>>> = Mutex::new(RefCell::new(heapless::Deque::new()));
 
 /// Suona un effetto (`rusty_audio::sounds`). Se ne arrivano troppi insieme, i più vecchi della coda cedono il posto.
 pub fn effect(sfx: &'static Sfx) {
+    ask(Ask::System(sfx));
+}
+
+/// Chiede qualcosa al suono, al prossimo blocco. Se la coda è piena il più vecchio cede il posto.
+pub fn ask(what: Ask) {
     critical_section::with(|cs| {
         let mut q = ASKED.borrow_ref_mut(cs);
         if q.is_full() {
             q.pop_front();
         }
-        _ = q.push_back(sfx);
+        _ = q.push_back(what);
     });
+}
+
+/// I suoni dell'interfaccia del sistema: i tocchi che rusty-ui ha contato ([`rusty_ui::clicks`]), e la rete o il gamepad
+/// che si collegano o si staccano. Il primo sguardo, e quello dopo un'app, prende le misure e tace: suona solo un cambio
+/// visto qui.
+#[derive(Default)]
+pub struct Ear {
+    clicks: (u32, u32, u32),
+    online: Option<bool>,
+    pad: Option<bool>,
+    failed: bool,
+}
+
+impl Ear {
+    pub fn hear(&mut self, online: bool, failed: bool, pad: bool) {
+        let now = rusty_ui::clicks::counts();
+        let (taps, toggles, keys) = (now.0.wrapping_sub(self.clicks.0), now.1.wrapping_sub(self.clicks.1), now.2.wrapping_sub(self.clicks.2));
+        self.clicks = now;
+        if toggles > 0 {
+            effect(&sounds::TOGGLE);
+        } else if taps > 0 {
+            effect(&sounds::TAP);
+        }
+        if keys > 0 {
+            effect(&sounds::KEY);
+        }
+        for (was, is, on, off) in [(&mut self.online, online, &sounds::CONNECT, &sounds::DISCONNECT), (&mut self.pad, pad, &sounds::CONNECT, &sounds::DISCONNECT)] {
+            match was.replace(is) {
+                Some(false) if is => effect(on),
+                Some(true) if !is => effect(off),
+                _ => {}
+            }
+        }
+        if failed && !core::mem::replace(&mut self.failed, failed) {
+            effect(&sounds::ERROR);
+        }
+        self.failed = failed;
+    }
+
+    /// Torna da un'app: ciò che è cambiato intanto non suona adesso.
+    pub fn forget(&mut self) {
+        (self.online, self.pad) = (None, None);
+        self.clicks = rusty_ui::clicks::counts();
+    }
+}
+
+/// L'app si è chiusa.
+pub fn leave() {
+    ask(Ask::Leave);
+}
+
+/// La banca delle app, preparata dal task del suono.
+static BANK: critical_section::Mutex<core::cell::Cell<Option<&'static Bank>>> = critical_section::Mutex::new(core::cell::Cell::new(None));
+/// Il passaggio della banca fra chi la carica e il task del suono: [`FREE`], poi [`WANTED`] (chi carica aspetta), poi
+/// [`HANDED`] (il task ha dimenticato tutto ciò che ne veniva, e non la tocca finché non torna [`FREE`]).
+static LOADING: AtomicU8 = AtomicU8::new(FREE);
+const FREE: u8 = 0;
+const WANTED: u8 = 1;
+const HANDED: u8 = 2;
+
+/// La banca dei suoni dell'app, al posto di quella di prima: quanti effetti e brani ha. Aspetta che il task del suono
+/// abbia lasciato quella vecchia, al più un blocco o due.
+pub fn load(bytes: &[u8]) -> Result<(usize, usize), rusty_audio::bank::Bad> {
+    let bank = critical_section::with(|cs| BANK.borrow(cs).get()).ok_or(rusty_audio::bank::Bad::Full)?;
+    if LOADING.compare_exchange(FREE, WANTED, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return Err(rusty_audio::bank::Bad::Full);
+    }
+    let until = rt::now() + 100_000;
+    while LOADING.load(Ordering::Acquire) != HANDED {
+        if rt::now() > until {
+            // Il task del suono non risponde: si lascia com'era.
+            if LOADING.compare_exchange(WANTED, FREE, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                return Err(rusty_audio::bank::Bad::Full);
+            }
+        }
+        rt::sleep(500);
+    }
+    // SAFETY: il task del suono ha dimenticato tutto ciò che veniva dalla banca (`Audio::forget`) e non la tocca finché
+    // `LOADING` non torna libero; nessun altro carica, per il passaggio qui sopra.
+    let got = unsafe { bank.load(bytes) };
+    LOADING.store(FREE, Ordering::Release);
+    got
 }
 
 /// I pezzi della cassa, costruiti in `main`: l'uscita I2S (MCLK 13, BCLK 12, WS 10, DOUT 9) col suo DMA,
@@ -199,10 +311,12 @@ fn mono(left: i16, right: i16) -> i16 {
 
 /// Divide la memoria e prepara la cassa. A parte, perché il suo spazio sulla pila non si sommi a quello del ciclo.
 #[inline(never)]
-fn prepare(memory: &'static mut [u8], parts: Parts) -> (Speaker, &'static mut Audio, &'static mut [i16]) {
+fn prepare(memory: &'static mut [u8], parts: Parts) -> (Speaker, &'static mut Audio, &'static mut [i16], &'static Bank) {
     assert!(memory.len() >= MEMORY && memory.as_ptr().align_offset(LINE) == 0);
     let (dma, rest) = memory.split_at_mut(DMA_BYTES);
-    let (audio, block) = rest.split_at_mut(MIXER);
+    let (audio, rest) = rest.split_at_mut(MIXER);
+    let (block, rest) = rest.split_at_mut(BYTES);
+    let (echo, bank) = rest.split_at_mut(ECHO_BYTES);
     let ring = Ring::new(LINKS.take().get_mut().unsize(), DmaAlignedMut::new(dma).expect("memoria del DMA del suono non allineata"));
     // SAFETY: memoria tutta di questo task; comincia dopo il DMA, su un multiplo di 128, ed è lunga `MIXER`, un
     // multiplo di 8 che contiene un `Audio`; si scrive prima di leggerla.
@@ -213,9 +327,14 @@ fn prepare(memory: &'static mut [u8], parts: Parts) -> (Speaker, &'static mut Au
     };
     // SAFETY: allineata a 8 e lunga `SAMPLES` campioni; i byte qualunque sono campioni validi.
     let block = unsafe { core::slice::from_raw_parts_mut(block.as_mut_ptr().cast::<i16>(), SAMPLES) };
+    // SAFETY: allineata a 8 (dopo il blocco, multiplo di 8) e lunga `ECHO` coppie; i byte qualunque sono campioni validi.
+    audio.give_echo(unsafe { core::slice::from_raw_parts_mut(echo.as_mut_ptr().cast::<[i16; 2]>(), ECHO) });
+    static HOME: static_cell::StaticCell<Bank> = static_cell::StaticCell::new();
+    let bank: &'static Bank = HOME.init(Bank::new(bank).expect("memoria della banca dei suoni"));
+    critical_section::with(|cs| BANK.borrow(cs).set(Some(bank)));
 
     let speaker = Speaker { state: State::Idle(parts.tx, ring), amp: parts.amp, tail: 0, dma: 0, written: 0, last: 0, moved: 0, looked: 0, fresh: false, starts: 0, underruns: 0, late: 0 };
-    (speaker, audio, block)
+    (speaker, audio, block, bank)
 }
 
 #[inline(never)]
@@ -337,11 +456,59 @@ fn feedback(bus: &'static Bus, on: bool) -> bool {
     rt::block_on(es8311::feedback(bus, on)).inspect_err(|e| warn!("cassa: prova, il codec non risponde ({e:?})")).is_ok()
 }
 
-pub fn run(memory: &'static mut [u8], #[allow(unused_mut)] mut parts: Parts) -> ! {
+/// Fa ciò che è stato chiesto. La banca si guarda solo quando nessuno la sta caricando. A parte da `run`, che ha la
+/// pila stretta.
+#[inline(never)]
+fn hear(audio: &mut Audio, bank: &Bank, what: Ask) {
+    let free = LOADING.load(Ordering::Acquire) == FREE;
+    match what {
+        Ask::System(sfx) => audio.effect(sfx),
+        Ask::Cue(i, play) => {
+            if let Some((_, sfx)) = sounds::ALL.get(i as usize) {
+                audio.effect_with(sfx, play);
+            }
+        }
+        Ask::Effect(i, play) if free => {
+            if let Some(sfx) = bank.effect(i as usize) {
+                audio.effect_with(sfx, play);
+            }
+        }
+        Ask::Music(Some(i)) if free => {
+            if let Some(song) = bank.song(i as usize) {
+                audio.play(song);
+            }
+        }
+        Ask::Jingle(i) if free => {
+            if let Some(song) = bank.song(i as usize) {
+                audio.jingle(song);
+            }
+        }
+        Ask::Music(None) => {
+            if audio.song().is_some_and(|s| bank.span().contains(&(s as *const _ as usize))) {
+                audio.stop();
+            }
+        }
+        Ask::Intensity(level) => audio.intensity(level),
+        Ask::Leave => {
+            audio.quiet(&bank.span());
+            audio.intensity(0);
+        }
+        _ => {}
+    }
+}
+
+pub fn run(memory: &'static mut [u8], parts: Parts) -> ! {
+    let (speaker, audio, block, bank) = boot(memory, parts);
+    serve(speaker, audio, block, bank)
+}
+
+/// Prepara memoria e codec. A parte dal giro, così le loro cornici non si sommano.
+#[inline(never)]
+fn boot(memory: &'static mut [u8], #[allow(unused_mut)] mut parts: Parts) -> (Speaker, &'static mut Audio, &'static mut [i16], &'static Bank) {
     let bus = parts.bus;
     #[cfg(feature = "cassa-test")]
     let rx = parts.rx.take();
-    let (mut speaker, audio, block) = prepare(memory, parts);
+    let (mut speaker, audio, block, bank) = prepare(memory, parts);
     // Il codec vuole MCLK acceso mentre lo si configura: il DMA gira con zeri, l'amplificatore resta spento.
     speaker.start();
     speaker.amp.set_low();
@@ -357,7 +524,11 @@ pub fn run(memory: &'static mut [u8], #[allow(unused_mut)] mut parts: Parts) -> 
     }
     speaker.stop();
     speaker.starts = 0;
+    (speaker, audio, block, bank)
+}
 
+#[inline(never)]
+fn serve(mut speaker: Speaker, audio: &'static mut Audio, block: &'static mut [i16], bank: &'static Bank) -> ! {
     audio.effect(&sounds::BOOT);
     let mut next = rt::now();
     #[cfg(feature = "cast")]
@@ -366,8 +537,14 @@ pub fn run(memory: &'static mut [u8], #[allow(unused_mut)] mut parts: Parts) -> 
     // L'ultimo blocco era tutto zero e niente suona: si dorme fino al prossimo effetto.
     let mut quiet = true;
     loop {
-        while let Some(sfx) = critical_section::with(|cs| ASKED.borrow_ref_mut(cs).pop_front()) {
-            audio.effect(sfx);
+        if LOADING.load(Ordering::Acquire) == WANTED {
+            // Chi carica una banca nuova: niente di quella vecchia resta nel mixer, e le richieste per lei si buttano.
+            audio.forget(&bank.span());
+            critical_section::with(|cs| ASKED.borrow_ref_mut(cs).retain(|a| matches!(a, Ask::System(_) | Ask::Cue(..))));
+            LOADING.store(HANDED, Ordering::Release);
+        }
+        while let Some(what) = critical_section::with(|cs| ASKED.borrow_ref_mut(cs).pop_front()) {
+            hear(audio, bank, what);
         }
         #[cfg(feature = "cast")]
         {

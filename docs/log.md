@@ -6,6 +6,32 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-20: il suono di tutte le app e i giochi; la trasmissione si sceglie
+
+- **Banche dei suoni, come i driver delle console**: un'app consegna una volta strumenti, effetti e brani
+  (`SOUND/BANK`, formato `RSB1` in `rusty-audio/src/bank.rs`, letto senza fidarsi: 2000 banche rovinate a caso rifiutate),
+  il sistema li copia in PSRAM e poi li suona per numero, mescolati coi suoni del sistema verso la cassa e la
+  trasmissione. Ogni effetto ha volume, lato e trasposizione; i brani hanno strati (calmo, pieno, intenso) e sigle che
+  suonano una volta; un'eco a ping-pong a tempo col brano (un ottavo puntato), con un filtro nel ritorno. All'uscita
+  dell'app i suoi suoni sfumano e la banca si dimentica.
+- **Musiche nostre** (chiptune, scritte come righe di tracker): Rusty-Cat ha un brano per mondo (il vicolo jazz in swing,
+  i tetti lenti con la campanella e tanta eco, il porto in dodici ottavi) e tre sigle (traguardo, fine, a casa); Rustis
+  una musica in Re minore che diventa intensa quando i blocchi arrivano a sei righe dalla cima, righe piene che salgono
+  di un semitono a ogni combo; Troopers una marcia col rullante e la tromba a ogni ondata. Gli effetti si sentono dal
+  lato dove succedono.
+- **Le app**: le app d'ufficio fanno un clic quando un tocco cambia qualcosa e un tic a ogni tasto (lo vede `rusty-desk`
+  da solo), salvataggio, errore; la Posta invio, posta nuova, cestino; la Foto scatto, ripresa, stop, cestino; i File
+  fatto, cestino, fermato, errore. Diciannove suoni del sistema numerati (`Cue`) che ogni app può chiedere.
+- **Il sistema**: pulsanti, righe, interruttori e tasti di `rusty-ui` si contano (`clicks`) e suonano; Wi-Fi e gamepad
+  che si collegano o si staccano, e la password sbagliata.
+- **Trasmissione** (approvata a parole: "puoi scegliere trasmettere audio video nessuno entrambi"): nelle impostazioni,
+  Audio e video, Solo video, Solo audio, Niente. Il menu ha otto righe.
+- **Misurato sulla scheda** (robot del lampo, trasmissione accesa): 11 app su 11; banche caricate in 1,1–2,8 ms; suono
+  300–366 us a blocco da 5 ms coi brani (6–7% di un core); 668–1000 blocchi di suono trasmessi in 5 s coi giochi. Sul PC:
+  nessun campione tagliato, neanche con gli effetti sopra al brano intenso. Costo: sul titolo dei giochi 7–11% di quadri
+  in meno.
+- **Da provare**: sentire le musiche con le orecchie (cassa o PC); la scelta della trasmissione premuta sul tablet.
+
 ## 2026-12-20: le app d'ufficio si riaprono; YouTube mette davanti la lingua del sistema
 
 - **Trovato coi dati** (Tiziano: "tutte le app non giochi danno errore"): un dito finto (`lampo-test`, ora apre tutte le

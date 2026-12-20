@@ -185,9 +185,14 @@ fn the_gamepad_alone_walks_every_settings_page() {
     press(&mut r, key(button::X));
     assert_eq!(r.h.settings.page(), Page::Menu);
     let first = r.h.settings.chosen().expect("col gamepad si entra con una voce scelta");
-    // A zig-zag sulle due colonne: destra, giù, sinistra, giù. Ogni voce che apre una pagina si apre e si chiude.
+    // A zig-zag sulle due colonne: destra, giù, sinistra, giù. Ogni voce che apre una pagina si apre e si chiude. Ci si
+    // ferma all'ultima pagina: oltre ci sono solo voci da costruire, e il segno salterebbe su "Indietro".
+    let all = ["Screen", "Wifi", "Bluetooth", "Language", "System", "Camera", "Storage", "Clock", "Cast"];
     let mut seen = std::collections::HashSet::new();
     for i in 0..16 {
+        if seen.len() == all.len() {
+            break;
+        }
         let here = r.h.settings.chosen();
         let a = press(&mut r, key(button::A));
         let page = r.h.settings.page();
@@ -200,10 +205,9 @@ fn the_gamepad_alone_walks_every_settings_page() {
         }
         press(&mut r, key([button::RIGHT, button::DOWN, button::LEFT, button::DOWN][i % 4]));
     }
-    let all = ["Screen", "Wifi", "Bluetooth", "Language", "System", "Camera", "Storage", "Clock"];
     assert!(all.iter().all(|p| seen.contains(*p)), "aperte solo {seen:?}");
-    // Su fino in cima: la freccia "Indietro"; A chiude il menu.
-    for _ in 0..8 {
+    // Su fino in cima, otto righe: la freccia "Indietro"; A chiude il menu.
+    for _ in 0..9 {
         press(&mut r, key(button::UP));
     }
     assert_eq!(r.h.settings.chosen(), Some(rusty_ui::Rect::new(16, 16, 64, 64)));

@@ -61,11 +61,22 @@ pub struct Instrument {
     pub slide: f32,
     /// Quanto cambia la larghezza della quadra al secondo; si ferma tra 0,05 e 0,95.
     pub sweep: f32,
+    /// Quanto di questo strumento va nell'eco, da 0 a 1.
+    pub echo: f32,
 }
 
 impl Instrument {
     pub const fn new(wave: Wave, envelope: Envelope, volume: f32) -> Self {
-        Self { wave, envelope, volume, vibrato: (0.0, 0.0, 0.0), arp: &[], arp_ms: 0.0, slide: 0.0, sweep: 0.0 }
+        Self { wave, envelope, volume, vibrato: (0.0, 0.0, 0.0), arp: &[], arp_ms: 0.0, slide: 0.0, sweep: 0.0, echo: 0.0 }
+    }
+
+    /// Lo strumento usa memoria in `span` (onda disegnata o arpeggio)? Serve a chi cambia quella memoria.
+    pub fn inside(&self, span: &core::ops::Range<usize>) -> bool {
+        let table = match self.wave {
+            Wave::Table(t) => span.contains(&(t.as_ptr() as usize)),
+            _ => false,
+        };
+        table || (!self.arp.is_empty() && span.contains(&(self.arp.as_ptr() as usize)))
     }
 }
 
@@ -94,6 +105,8 @@ pub struct Voice {
     noise: u16,
     /// Quanto aggiungere a sinistra e a destra.
     gains: (f32, f32),
+    /// Quanto mandare all'eco, oltre ai `gains`.
+    send: f32,
     /// Chi l'ha accesa per ultimo, per rubare la più vecchia.
     pub started: u32,
 }
@@ -137,6 +150,7 @@ impl Voice {
             duty: 0.5,
             noise: 1,
             gains: (0.0, 0.0),
+            send: 0.0,
             started: 0,
         }
     }
@@ -158,6 +172,7 @@ impl Voice {
             duty,
             noise: 0x7fff,
             gains: (v * sine(core::f32::consts::FRAC_PI_2 - angle), v * sine(angle)),
+            send: instrument.echo.clamp(0.0, 1.0),
             started,
         };
         self.control();
@@ -173,6 +188,16 @@ impl Voice {
     /// Si sente ancora?
     pub fn busy(&self) -> bool {
         self.stage != Stage::Off
+    }
+
+    /// Zitta subito, senza rilascio: per chi deve cambiare la memoria del suo strumento.
+    pub fn cut(&mut self) {
+        *self = Self { started: self.started, ..Self::silent() };
+    }
+
+    /// La voce suona uno strumento che usa memoria in `span`?
+    pub fn inside(&self, span: &core::ops::Range<usize>) -> bool {
+        self.busy() && self.instrument.inside(span)
     }
 
     /// Ricalcola il passo dalla nota e dalle modulazioni, ogni [`CONTROL`] campioni.
@@ -205,16 +230,18 @@ impl Voice {
         1000.0 / (ms.max(0.05) * RATE as f32)
     }
 
-    /// Aggiunge a `out` (stereo alternato) i prossimi campioni di questa voce.
-    pub fn add(&mut self, out: &mut [f32]) {
-        for chunk in out.chunks_mut(2 * CONTROL) {
+    /// Aggiunge a `out` (stereo alternato) i prossimi campioni di questa voce, e la sua parte d'eco a `echo`, lungo
+    /// quanto `out`.
+    pub fn add(&mut self, out: &mut [f32], echo: &mut [f32]) {
+        for (chunk, echo) in out.chunks_mut(2 * CONTROL).zip(echo.chunks_mut(2 * CONTROL)) {
             if self.stage == Stage::Off {
                 return;
             }
             self.control();
             let e = self.instrument.envelope;
             let dt = self.step as f32 / 4_294_967_296.0;
-            for pair in chunk.as_chunks_mut::<2>().0 {
+            let send = self.send;
+            for (pair, wet) in chunk.as_chunks_mut::<2>().0.iter_mut().zip(echo.as_chunks_mut::<2>().0) {
                 match self.stage {
                     Stage::Attack => {
                         self.level += Self::rate(e.attack);
@@ -268,8 +295,13 @@ impl Voice {
                     self.noise = self.noise >> 1 | feedback << 14;
                 }
                 let s = y * self.level;
-                pair[0] += s * self.gains.0;
-                pair[1] += s * self.gains.1;
+                let (l, r) = (s * self.gains.0, s * self.gains.1);
+                pair[0] += l;
+                pair[1] += r;
+                if send > 0.0 {
+                    wet[0] += l * send;
+                    wet[1] += r * send;
+                }
             }
             self.age += CONTROL as f32 * 1000.0 / RATE as f32;
         }
@@ -284,7 +316,8 @@ mod tests {
         let mut v = Voice::silent();
         v.start(i, note, 1.0, 0.0, 0);
         let mut out = alloc::vec![0.0; 2 * n];
-        v.add(&mut out);
+        let mut echo = out.clone();
+        v.add(&mut out, &mut echo);
         out
     }
 
@@ -319,7 +352,8 @@ mod tests {
         let mut v = Voice::silent();
         v.start(&i, 72.0, 1.0, 0.0, 0);
         let mut out = alloc::vec![0.0; 2 * RATE as usize / 10];
-        v.add(&mut out);
+        let mut echo = out.clone();
+        v.add(&mut out, &mut echo);
         assert!(!v.busy());
         let mean: f32 = out.iter().step_by(2).sum::<f32>() / (out.len() / 2) as f32;
         assert!(mean.abs() < 0.02, "{mean}");
@@ -340,7 +374,8 @@ mod tests {
         let mut v = Voice::silent();
         v.start(&i, 60.0, 1.0, -1.0, 0);
         let mut out = alloc::vec![0.0; 960];
-        v.add(&mut out);
+        let mut echo = out.clone();
+        v.add(&mut out, &mut echo);
         assert!(out.iter().skip(1).step_by(2).all(|s| s.abs() < 1e-6));
         assert!(out.iter().step_by(2).any(|s| s.abs() > 0.5));
     }

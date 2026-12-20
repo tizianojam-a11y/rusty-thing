@@ -13,6 +13,7 @@ extern crate std;
 
 pub mod art;
 pub mod game;
+pub mod sound;
 pub mod toon;
 pub mod view;
 pub mod world;
@@ -129,6 +130,7 @@ pub fn main(mut app: App) {
     let mut game = Box::new(Game::new(seed));
     let mut fx = Box::new(Fx::new(seed));
     let mut stage = Box::new(Stage::new());
+    let mut score = sound::Score::new();
     let (mut mode, mut since, mut record, mut best) = (Mode::Title, now(), best_so_far(), false);
     let (mut pressed, mut clock, mut steps_in_mode, mut meter) = (true, now(), 0u32, Meter::default());
     // Il tasto del salto: giù adesso, e giù al passo prima.
@@ -218,6 +220,9 @@ pub fn main(mut app: App) {
                     let press = jump_now && !held;
                     held = jump_now;
                     game.step(jump_now, press);
+                    if mode == Mode::Play {
+                        sound::hear(&game);
+                    }
                     fx.react(&game, words, &mut writer);
                     if game.events.contains(&Event::Over) {
                         meter.report("partita finita", &game);
@@ -263,6 +268,15 @@ pub fn main(mut app: App) {
             }
             fx.step();
         }
+        let here = LEVELS[game.level as usize].world;
+        score.set(match mode {
+            Mode::Title => sound::Tune::World(0, 0),
+            Mode::Play => sound::Tune::World(here, sound::Score::layers(&game)),
+            Mode::Pause => sound::Tune::World(here, 0),
+            Mode::Clear => sound::Tune::Cleared,
+            Mode::Over => sound::Tune::Lost,
+            Mode::Won => sound::Tune::Home,
+        });
         let before_text = now();
         let logic = before_text - t;
         texts.update(&mut writer, game.score, record);
