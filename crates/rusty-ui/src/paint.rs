@@ -130,6 +130,19 @@ impl<'a> Painter<'a> {
         self.flood(r, color);
     }
 
+    /// Copre per `cover` quindicesimi ciò che c'è già in `r` con `color`: ombre e aloni sopra qualunque fondo.
+    pub fn shade(&mut self, r: Rect, color: u16, cover: u16) {
+        let c = cut(self.clip, r);
+        if c.w <= 0 || c.h <= 0 || cover == 0 {
+            return;
+        }
+        for y in c.y..c.bottom() {
+            for px in self.span(y, c.x, c.right()) {
+                *px = crate::theme::mix(*px, color, cover);
+            }
+        }
+    }
+
     fn flood(&mut self, r: Rect, color: u16) {
         let c = cut(self.clip, r);
         if c.w <= 0 || c.h <= 0 {

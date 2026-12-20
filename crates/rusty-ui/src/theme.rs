@@ -47,6 +47,11 @@ pub struct Theme {
     ramps: [[Ramp; COLORS]; COLORS],
 }
 
+/// Un colore `0xRRGGBB` in RGB565.
+pub const fn rgb(hex: u32) -> u16 {
+    rgb565(hex)
+}
+
 const fn rgb565(hex: u32) -> u16 {
     ((hex >> 8 & 0xF800) | (hex >> 5 & 0x07E0) | (hex >> 3 & 0x001F)) as u16
 }

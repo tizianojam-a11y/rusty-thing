@@ -176,6 +176,13 @@ impl Shown {
         en.filter(|_| lang.words() == Lang::En).unwrap_or(name)
     }
 
+    fn id(&self) -> &'static str {
+        match self {
+            Self::App(a) => a.manifest.id,
+            Self::Suite(_, m) => m.id,
+        }
+    }
+
     fn icon(&self) -> &'static [u8; ICON_BYTES] {
         match self {
             Self::App(a) => a.package.icon,
@@ -743,7 +750,10 @@ impl HomeScreen {
                 }
                 let pressed = self.thumb.is_some_and(|t| t.side == side && t.on == Some(i));
                 let power = if side == Side::Right { self.power } else { 256 };
-                paint_body(p, orbit.body(i), power, it, it.ready(self.programs), side, pressed, lang);
+                // La riga incisa dice la famiglia: il mondo, per i mondi e per le app che vi stanno.
+                let world = if side == Side::Left { bodies[i].as_ref() } else { self.worlds[self.world].as_ref() };
+                let kin = world.map_or(0, |w| family(w.id()));
+                paint_body(p, orbit.body(i), power, it, it.ready(self.programs), side, pressed, kin, lang);
             }
         }
     }
@@ -857,8 +867,10 @@ impl HomeScreen {
         p.label(&TITLE, Rect::new(96, 16, W - 128, 64), Align::Left, folder.chars(), Color::Text, Color::Screen);
 
         p.round(CARD, R16, Color::Panel, Color::Screen);
-        let [face, ink, pins] = [Color::Screen, Color::Accent, Color::Dim].map(|i| p.theme().color(i));
-        paint_chip(p, (CARD.x + CARD.w / 2, CARD.y + 80), it.icon(), face, ink, pins);
+        let kin = self.worlds[self.world].as_ref().map_or(family(it.id()), |w| family(w.id()));
+        let mut look = Look::new(p.theme(), 0, ready, false, kin);
+        look.ink = p.theme().color(Color::Accent);
+        paint_chip(p, (CARD.x + CARD.w / 2, CARD.y + 80), it.icon(), &look);
         let mut row = Rect::new(CARD.x + 16, CARD.y + 144, CARD.w - 32, 44);
         p.label(&BODY, row, Align::Center, it.name(lang).chars(), Color::Text, Color::Panel);
         row = Rect { y: row.bottom(), h: 32, ..row };
@@ -912,15 +924,10 @@ const ICON: i32 = ICON_SIDE as i32 * 16;
 /// Un corpo è un chip, e prende corrente man mano che arriva nel fuoco. Di lato, chi è da costruire è più
 /// spento di chi funziona.
 #[allow(clippy::too_many_arguments)]
-fn paint_body(p: &mut Painter, body: Body, power: i32, it: &Shown, ready: bool, side: Side, pressed: bool, lang: Lang) {
-    let (c, t) = (body.circle, p.theme());
-    let ink = |from: u16, to: u16| mix(from, to, (body.focus * power / 256 * 15 / 256) as u16);
-    let [screen, key, dim, text, lit] = [Color::Screen, Color::Key, Color::Dim, Color::Text, Color::AccentPressed].map(|i| t.color(i));
-    let rest = if ready { 12 } else { 7 };
-    let (face, icon) = (ink(mix(screen, key, rest), 0), ink(mix(screen, dim, rest), lit));
-    let face = if pressed { mix(face, text, 3) } else { face };
-    let pins = ink(mix(screen, text, rest / 2), mix(screen, text, 12));
-    paint_chip(p, (c.x >> 4, c.y >> 4), it.icon(), face, icon, pins);
+fn paint_body(p: &mut Painter, body: Body, power: i32, it: &Shown, ready: bool, side: Side, pressed: bool, kin: usize, lang: Lang) {
+    let c = body.circle;
+    let look = Look::new(p.theme(), (body.focus * power / 256 * 15 / 256) as u16, ready, pressed, kin);
+    paint_chip(p, (c.x >> 4, (c.y >> 4) + pressed as i32), it.icon(), &look);
     // Il nome del fuoco sta al centro, grande: qui solo quello degli altri.
     if body.focus < 64 {
         let (gap, w) = ((c.r >> 4) + 12, 190);
@@ -930,25 +937,142 @@ fn paint_body(p: &mut Painter, body: Body, power: i32, it: &Shown, ready: bool, 
     }
 }
 
-/// Un chip visto da sopra, largo due volte [`BODY_R`] coi piedini: è questa la forma di ogni icona.
-fn paint_chip(p: &mut Painter, (x, y): (i32, i32), icon: &[u8], face: u16, ink: u16, pins: u16) {
-    const LEG: i32 = 6;
+/// I colori delle famiglie, uno per mondo: la riga incisa sotto ogni chip.
+const FAMILIES: [u32; 6] = [0x5AA0FF, 0xF0AA3C, 0x6ED2AA, 0xD07CF0, 0xF07070, 0xC8D860];
+
+/// La famiglia di un mondo, sempre la stessa per lo stesso nome.
+fn family(id: &str) -> usize {
+    id.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32) as usize % FAMILIES.len()
+}
+
+/// I colori di un chip, calcolati una volta da tema, fuoco e stato.
+struct Look {
+    /// La resina, chiara sopra e scura sotto: la luce viene dall'alto.
+    top: u16,
+    bottom: u16,
+    ink: u16,
+    /// Piedini: il metallo e la punta che prende luce.
+    pin: u16,
+    tip: u16,
+    /// Lunghezza dei piedini: chi è da costruire li ha corti, come un chip non ancora saldato.
+    leg: i32,
+    /// L'alone di chi ha corrente, in quindicesimi.
+    glow: u16,
+    hot: u16,
+    stripe: u16,
+}
+
+impl Look {
+    /// `focus` in quindicesimi: quanto il chip è nel fuoco.
+    fn new(t: &crate::theme::Theme, focus: u16, ready: bool, pressed: bool, kin: usize) -> Self {
+        let [screen, key, dim, text, accent, lit] = [Color::Screen, Color::Key, Color::Dim, Color::Text, Color::Accent, Color::AccentPressed].map(|i| t.color(i));
+        let on = |from: u16, to: u16| mix(from, to, focus);
+        let (top, bottom) = if ready { (mix(key, text, 3), mix(screen, key, 10)) } else { (mix(screen, key, 12), mix(screen, key, 6)) };
+        let (top, bottom) = (on(top, mix(screen, accent, 4)), on(bottom, mix(screen, accent, 1)));
+        let (top, bottom) = if pressed { (mix(top, text, 3), mix(bottom, text, 2)) } else { (top, bottom) };
+        let (pin, tip) = if ready { (mix(screen, text, 9), mix(screen, text, 13)) } else { (mix(screen, text, 4), mix(screen, text, 5)) };
+        let stripe = crate::theme::rgb(FAMILIES[kin % FAMILIES.len()]);
+        Self {
+            top,
+            bottom,
+            ink: on(mix(screen, dim, if ready { 13 } else { 6 }), lit),
+            pin: on(pin, lit),
+            tip: on(tip, mix(lit, text, 8)),
+            leg: if ready { 7 } else { 3 },
+            glow: if ready { focus * 5 / 15 } else { 0 },
+            hot: accent,
+            stripe: if ready { stripe } else { mix(bottom, stripe, 5) },
+        }
+    }
+}
+
+/// Un quadrato dagli angoli smussati: `cut[k]` pixel tolti alla riga `k` dall'alto e dal basso.
+fn slab(p: &mut Painter, r: Rect, cut: &[i32], color: u16) {
+    let n = cut.len() as i32;
+    for (k, c) in cut.iter().enumerate() {
+        p.paint(Rect::new(r.x + c, r.y + k as i32, r.w - 2 * c, 1), color);
+        p.paint(Rect::new(r.x + c, r.bottom() - 1 - k as i32, r.w - 2 * c, 1), color);
+    }
+    p.paint(Rect::new(r.x, r.y + n, r.w, r.h - 2 * n), color);
+}
+
+/// Un chip visto da sopra, largo due volte [`BODY_R`] coi piedini: è questa la forma di ogni icona. Resina in rilievo,
+/// piedini di metallo con la punta in luce, l'icona nella finestrella del die, il segno del piedino 1, la riga della
+/// famiglia; col fuoco prende corrente e manda un alone.
+fn paint_chip(p: &mut Painter, (x, y): (i32, i32), icon: &[u8], look: &Look) {
+    const LEG: i32 = 7;
     const HALF: i32 = BODY_R - LEG;
-    if !p.touches(Rect::new(x - BODY_R, y - BODY_R, 2 * BODY_R, 2 * BODY_R)) {
+    const DIE: i32 = 32;
+    const GLOW: i32 = 12;
+    if !p.touches(Rect::new(x - BODY_R - GLOW, y - BODY_R - GLOW, 2 * (BODY_R + GLOW), 2 * (BODY_R + GLOW))) {
         return;
     }
+    // L'alone: dal bordo del corpo in fuori, una cornice di un pixel alla volta, sempre più tenue; gli angoli
+    // rientrano man mano, così l'alone è tondo e non una scatola.
+    if look.glow > 0 {
+        let far = BODY_R + GLOW - HALF;
+        for k in 0..far {
+            let cover = (look.glow as i32 * 2 * (far - k) / far).min(15) as u16 / 2;
+            if cover == 0 {
+                continue;
+            }
+            let (d, cut) = (HALF + k, 2 + k * 2 / 5);
+            let o = Rect::new(x - d - 1, y - d - 1, 2 * d + 2, 2 * d + 2);
+            p.shade(Rect::new(o.x + cut, o.y, o.w - 2 * cut, 1), look.hot, cover);
+            p.shade(Rect::new(o.x + cut, o.bottom() - 1, o.w - 2 * cut, 1), look.hot, cover);
+            p.shade(Rect::new(o.x, o.y + cut, 1, o.h - 2 * cut), look.hot, cover);
+            p.shade(Rect::new(o.right() - 1, o.y + cut, 1, o.h - 2 * cut), look.hot, cover);
+        }
+    }
+    // L'ombra, appena sotto il corpo, che si perde in quattro righe.
+    for k in 0..4 {
+        p.shade(Rect::new(x - HALF + 2 + k, y + HALF + k, 2 * (HALF - 2 - k), 1), 0, 6 - k as u16 * 3 / 2);
+    }
+    // I piedini: metallo, con la punta e il bordo che prendono luce.
+    let leg = look.leg;
     for k in -3..=3 {
         let at = k * 10 - 2;
-        p.paint(Rect::new(x - BODY_R, y + at, 2 * BODY_R, 4), pins);
-        p.paint(Rect::new(x + at, y - BODY_R, 4, 2 * BODY_R), pins);
+        for (out, near) in [(x - HALF - leg, x - HALF - leg), (x + HALF, x + HALF + leg - 1)] {
+            p.paint(Rect::new(out, y + at, leg, 4), look.pin);
+            p.paint(Rect::new(near, y + at, 1, 4), look.tip);
+            p.paint(Rect::new(out, y + at, leg, 1), look.tip);
+        }
+        for (out, near) in [(y - HALF - leg, y - HALF - leg), (y + HALF, y + HALF + leg - 1)] {
+            p.paint(Rect::new(x + at, out, 4, leg), look.pin);
+            p.paint(Rect::new(x + at, near, 4, 1), look.tip);
+            p.paint(Rect::new(x + at, out, 1, leg), look.tip);
+        }
     }
-    // Gli angoli smussati, di tre pixel in tre righe.
-    for k in 0..3 {
-        p.paint(Rect::new(x - HALF + 3 - k, y - HALF + k, 2 * (HALF - 3 + k), 2 * (HALF - k)), face);
+    // Il corpo: sei fasce dal chiaro allo scuro (in RGB565 non ci sono più tinte di così fra i due), angoli smussati.
+    let body = Rect::new(x - HALF, y - HALF, 2 * HALF, 2 * HALF);
+    const CUT: [i32; 4] = [4, 2, 1, 1];
+    const BANDS: i32 = 6;
+    let band = |b: i32| mix(look.top, look.bottom, (b * 15 / (BANDS - 1)) as u16);
+    for b in 0..BANDS {
+        let (y0, y1) = (body.y + body.h * b / BANDS, body.y + body.h * (b + 1) / BANDS);
+        let (y0, y1) = (y0.max(body.y + 4), y1.min(body.bottom() - 4));
+        if y1 > y0 {
+            p.paint(Rect::new(body.x, y0, body.w, y1 - y0), band(b));
+        }
     }
-    // La luce cade dall'alto: basta a staccarlo dal fondo, senza contorno.
-    p.paint(Rect::new(x - HALF + 3, y - HALF, 2 * HALF - 6, 1), mix(face, ink, 4));
-    p.sprite(icon, ICON_SIDE as i32, (x * 16, y * 16), ICON, &blend(face, ink));
+    for (k, c) in CUT.iter().enumerate() {
+        let k = k as i32;
+        p.paint(Rect::new(body.x + c, body.y + k, body.w - 2 * c, 1), band(0));
+        p.paint(Rect::new(body.x + c, body.bottom() - 1 - k, body.w - 2 * c, 1), band(BANDS - 1));
+    }
+    p.paint(Rect::new(body.x + 5, body.y, body.w - 10, 1), mix(look.top, 0xFFFF, 4));
+    p.paint(Rect::new(body.x + 5, body.bottom() - 1, body.w - 10, 1), mix(look.bottom, 0, 8));
+    // La finestrella del die, incassata: bordo scuro, luce sul labbro di sotto.
+    let die = Rect::new(x - DIE, y - DIE, 2 * DIE, 2 * DIE);
+    let well = mix(look.bottom, 0, 6);
+    slab(p, die, &[3, 1, 1], mix(look.bottom, 0, 10));
+    slab(p, Rect::new(die.x + 1, die.y + 1, die.w - 2, die.h - 2), &[2, 1], well);
+    p.paint(Rect::new(die.x + 4, die.bottom() - 1, die.w - 8, 1), mix(look.top, 0xFFFF, 2));
+    // Il segno del piedino 1, inciso nell'angolo.
+    slab(p, Rect::new(body.x + 3, body.y + 3, 3, 3), &[], mix(look.bottom, 0, 8));
+    // La riga della famiglia, sotto la finestrella.
+    p.paint(Rect::new(x - 12, body.bottom() - 4, 24, 2), look.stripe);
+    p.sprite(icon, ICON_SIDE as i32, (x * 16, y * 16), ICON, &blend(well, look.ink));
 }
 
 #[cfg(test)]
@@ -971,6 +1095,26 @@ mod tests {
             home.handle(&TouchState::default(), *now);
         }
         asked
+    }
+
+    /// La schermata iniziale in un'immagine PPM, per guardarla sul PC: `RUSTY_FOTO=<file> cargo test -p rusty-ui foto`.
+    #[test]
+    fn foto() {
+        let Ok(path) = std::env::var("RUSTY_FOTO") else { return };
+        let mut home = HomeScreen::new(Lang::It, 80);
+        home.set_items(&SYSTEM);
+        let mut now = 0;
+        for _ in 0..200 {
+            now += 17_000;
+            home.handle(&TouchState::default(), now);
+        }
+        let mut fb = std::vec![0u16; (W * H) as usize];
+        home.paint(&mut Painter::new(&mut fb, W as usize, 0, &crate::theme::DARK));
+        let mut out = std::format!("P6 {W} {H} 255\n").into_bytes();
+        for px in fb {
+            out.extend([(px >> 11) << 3, (px >> 5 & 63) << 2, (px & 31) << 3].map(|c| c as u8));
+        }
+        std::fs::write(path, out).unwrap();
     }
 
     #[test]
