@@ -15,5 +15,6 @@ rusty-aac = { path = "../rusty-aac" }
 libm = "0.2"
 
 [features]
-# Sulla scheda: letture non allineate e istruzioni vettoriali del decodificatore.
-board = ["rusty-h264/unaligned", "rusty-h264/pie"]
+# Sulla scheda: letture non allineate e istruzioni vettoriali del decodificatore e del ricampionatore.
+board = ["rusty-h264/unaligned", "rusty-h264/pie", "pie"]
+pie = []

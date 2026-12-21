@@ -6,6 +6,16 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-21: ricampionatore vettoriale, 3,9 volte più veloce
+
+- Le 32 moltiplicazioni di un canale ora sono quattro istruzioni `esp.vmulas.s16.xacc` (otto prodotti a 16 bit sommati
+  nell'accumulatore a 40 bit); i campioni dei due canali stanno in due piani separati e allineati, le finestre non
+  allineate si leggono con `ld.128.usar` e `src.q` come nel filtro del video. Codifiche dall'esempio ufficiale di
+  `xespv2p2-valid.s` (provate nel test `codifiche`); a ogni avvio il ricampionatore confronta 512 finestre a caso, a ogni
+  allineamento e con i valori estremi, con la versione in Rust, e usa le istruzioni solo se tutte sono uguali.
+- Sul tablet il confronto passa; **cambio di frequenza di un blocco: da 1181 a 300 µs** (il più breve), in media da 1362
+  a 404 µs. Stesso suono bit per bit. La decodifica AAC (1,1 ms a blocco) ora è il pezzo più caro del suono.
+
 ## 2026-12-21: il suono dei video di YouTube, decodificatore AAC nostro
 
 - **Nuovo crate `rusty-aac`**: decodificatore AAC-LC senza std, scritto da zero con tutti gli strumenti del profilo (sezioni,

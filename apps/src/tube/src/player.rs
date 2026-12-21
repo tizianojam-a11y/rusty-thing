@@ -255,12 +255,13 @@ impl Play {
     fn sound_line(a: &Audio) -> String {
         let n = a.frames.max(1) as u64;
         alloc::format!(
-            "{} blocchi, decodifica {} µs l'uno (il più breve {}), a 48 kHz {} µs (il più breve {}), {} rotti, nastro vuoto {} volte",
+            "{} blocchi, decodifica {} µs l'uno (il più breve {}), a 48 kHz {} µs (il più breve {}{}), {} rotti, nastro vuoto {} volte",
             a.frames,
             a.decode_us / n,
             a.decode_least,
             a.resample_us / n,
             a.resample_least,
+            if a.vector() { ", vettoriale" } else { "" },
             a.broken,
             a.dry
         )

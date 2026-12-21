@@ -37,6 +37,12 @@ pub struct Audio {
 }
 
 impl Audio {
+    /// Il cambio di frequenza usa le istruzioni vettoriali (le ha provate contro Rust e danno gli stessi numeri).
+    pub fn vector(&self) -> bool {
+        self.rs.as_ref().is_some_and(|r| r.vector)
+    }
+
+
     /// Per una traccia AAC; `None` se non lo è o non si sa leggere.
     pub fn new(track: &Track) -> Option<Self> {
         let Codec::Aac { config, .. } = &track.codec else { return None };
