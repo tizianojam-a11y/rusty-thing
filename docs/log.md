@@ -9,7 +9,7 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 ## 2026-12-21: YouTube a 360p, le scene pesanti
 
 - **Da 20,2 a 24,3 quadri al secondo** in un minuto dello stesso video pesante; i quadri persi scendono dal 19% al 3%. Non sono
-  ancora 25 fissi: ogni tanto una scena ne perde qualcuno (al peggio 10 in 2 secondi, col cambio di scena).
+  ancora 25 fissi: ogni tanto una scena ne perde qualcuno (al peggio 10 in 2 secondi, causa non ancora cercata).
 - **In fretta invece che saltata** (`Job::light`): un'immagine che nessun'altra usa, se ha meno di due quadri di anticipo, si
   decodifica senza il filtro dei bordi. In quel minuto è toccato a 294 quadri su 1425. La differenza si nota poco (PSNR 50,5 dB di
   mediana, 42,4 al peggio) e finisce lì. È uguale, bit per bit, al `skip_loop_filter noref` di ffmpeg.
