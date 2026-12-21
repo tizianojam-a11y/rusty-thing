@@ -287,6 +287,11 @@ impl Sockets {
 
 fn dial(iface: &mut Interface, sockets: &mut SocketSet<'static>, handle: SocketHandle, to: IpAddress, port: u16) -> Step {
     let from = 49_152 + (random() % 16_384) as u16;
+    // La casa finta di `tools/fakehouse.py`: è il PC che chiama, perché di solito non accetta chi chiama lui.
+    #[cfg(feature = "house-test")]
+    if port == 8123 {
+        return sockets.get_mut::<tcp::Socket>(handle).listen(port).map_or(Step::Rest, |()| Step::Dial);
+    }
     sockets.get_mut::<tcp::Socket>(handle).connect(iface.context(), (to, port), from).map_or(Step::Rest, |()| Step::Dial)
 }
 

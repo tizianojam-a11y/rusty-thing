@@ -13,6 +13,7 @@
 extern crate alloc;
 
 pub mod body;
+pub mod json;
 #[cfg(feature = "net")]
 pub mod net;
 pub mod url;

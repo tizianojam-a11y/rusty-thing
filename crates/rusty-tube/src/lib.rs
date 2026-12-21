@@ -15,7 +15,7 @@
 
 extern crate alloc;
 
-pub mod json;
+pub use rusty_web::json;
 pub mod lang;
 pub mod watch;
 

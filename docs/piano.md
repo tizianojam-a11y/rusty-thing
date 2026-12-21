@@ -154,7 +154,7 @@ dal chip, UDP cifrato, latenza sotto i 40 ms. Viene prima di YouTube. Passi in *
 | Ufficio | ✅ posta, PDF, W0rd, Xc3l, Pr3z | ePub, sincronizzazione | O |
 | Giochi | 🔶 Rusty-troopers, Rustis, Rusty-Cat | audio, prova a mano | A2-A7, E, F |
 | Foto | ✅ Foto e Video | - | F |
-| Home Assistant | ⬜ si vede, e dice che cosa manca. Sotto-piano H in [piano-lingue-notizie-youtube.md](piano-lingue-notizie-youtube.md); il server di casa di Tiziano risponde (2026-12-19) | HTTP e WebSocket in rete locale | D1 |
+| Home Assistant | 🔶 app pronta e provata sul tablet con una casa finta (2026-12-21), manca la casa vera. Sotto-piano H in [piano-lingue-notizie-youtube.md](piano-lingue-notizie-youtube.md) | HTTP e WebSocket in rete locale | D1 |
 | YouTube | ⬜ si vede, e dice che cosa manca | il P4 non ha un decodificatore H.264 in hardware: servirebbe un PC che converta i video in un formato che la scheda regge, e una cassa. Da verificare anche le regole di YouTube | D1, D4, E, F |
 
 ## 4. Moduli

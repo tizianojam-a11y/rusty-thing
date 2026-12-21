@@ -1,6 +1,7 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | app Home Assistant | casa finta: 800 entità, 200 dispositivi, 20 cambi/s (`house-test` + `tools/fakehouse.py`) | tutto letto **0,9–1,0 s** dal collegamento; 337 KB di stati **65 ms**; un cambio 0,15 ms; comando e conferma 3–43 ms; schermata intera **7,1–7,4 ms**; memoria 1,3 MB su 10 | ESP32-P4 v3.2, Wi-Fi, sistema dalla microSD |
 | 2026-12-21 | dopo 6501de4 | decodifica AAC-LC stereo, a blocco da 23,2 ms, prima / dopo | **1293 / 380 µs** (dopo: min 343, max 533) | banco sulla scheda, 200 blocchi veri, il più breve di 12 giri |
 | 2026-12-21 | dopo 6501de4 | le fasi, prima / dopo, µs | trasformata, finestre e uscita 903 / 240; spettro 213 / 77; TNS 101 / 22; testa 49 / 24; coppia 32 / 22 | stesso banco |
 | 2026-12-21 | dopo 6501de4 | AAC-LC contro ffmpeg dopo il lavoro | 8 file: scarto massimo 1, SNR 100,8–111,8 dB | `examples/confronta.rs`, PC |

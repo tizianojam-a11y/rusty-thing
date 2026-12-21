@@ -680,7 +680,7 @@ pub const APP_SIZE: usize = 64;
 
 /// Le suite e le app di `apps/`: la cartella e l'icona.
 pub fn apps() -> Vec<(&'static str, Image)> {
-    let shapes: [(&'static str, fn(P) -> bool); 30] = [
+    let shapes: [(&'static str, fn(P) -> bool); 28] = [
         ("settings.suite", gear),
         ("settings.suite/wifi.app", wifi),
         ("settings.suite/bluetooth.app", bluetooth),
@@ -690,9 +690,7 @@ pub fn apps() -> Vec<(&'static str, Image)> {
         ("settings.suite/camera.app", camera),
         ("settings.suite/storage.app", card),
         ("house.suite", house),
-        ("house.suite/lights.app", bulb),
-        ("house.suite/climate.app", thermometer),
-        ("house.suite/sensors.app", pulse),
+        ("house.suite/house.app", house),
         ("youtube.suite", screen),
         ("youtube.suite/tube.app", play),
         ("games.suite", gamepad),
@@ -713,4 +711,10 @@ pub fn apps() -> Vec<(&'static str, Image)> {
         ("office.suite/prez.app", slides),
     ];
     shapes.map(|(folder, shape)| (folder, draw(shape, APP_SIZE))).into()
+}
+
+/// I disegni dentro le app, della stessa misura: il file, sotto `apps/src/`.
+pub fn in_apps() -> Vec<(&'static str, Image)> {
+    let shapes: [(&'static str, fn(P) -> bool); 3] = [("house/icons/bulb.bin", bulb), ("house/icons/thermometer.bin", thermometer), ("house/icons/pulse.bin", pulse)];
+    shapes.map(|(file, shape)| (file, draw(shape, APP_SIZE))).into()
 }

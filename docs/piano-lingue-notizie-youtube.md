@@ -138,11 +138,13 @@ Come parla Home Assistant (API documentate e pubbliche):
 | --- | --- | --- |
 | H1 ✅ | **WebSocket** sopra `rusty-web` (N1), fatto il 2026-12-20 in `crates/rusty-web/src/ws.rs`: handshake, cornici, ping, senza TLS in rete locale e con TLS fuori | prove contro un server finto sul PC |
 | H2 | **Trovare il server** con mDNS, o indirizzo a mano nelle impostazioni | la scheda trova il server di casa da sola |
-| H3 | **Accesso**: flusso di login dalla tastiera del tablet, refresh token sulla microSD, rinnovo da solo, "esci" che lo cancella | si entra una volta e alla riaccensione si è ancora dentro |
-| H4 | **Disegno dell'app**, approvato a parole prima del codice: stanze, preferiti, schede per tipo (luci, prese, clima, tapparelle, sensori, telecamere, scene) | Tiziano approva |
-| H5 | **Stato in tempo reale** e **comandi**: tocco o controller, risposta in meno di 300 ms sulla rete di casa | luci e prese vere accese e spente dal tablet |
+| H3 🔶 | **Accesso**: flusso di login dalla tastiera del tablet, refresh token nella memoria della scheda, rinnovo da solo, "esci" che lo cancella | si entra una volta e alla riaccensione si è ancora dentro |
+| H4 ✅ | **Disegno dell'app**, approvato a parole prima del codice: stanze, preferiti, schede per tipo (luci, prese, clima, tapparelle, sensori, telecamere, scene) | Tiziano approva |
+| H5 🔶 | **Stato in tempo reale** e **comandi**: tocco o controller, risposta in meno di 300 ms sulla rete di casa | luci e prese vere accese e spente dal tablet |
 | H6 | **Telecamere** in JPEG, **grafici** dei sensori dalla cronologia | un'immagine e un grafico veri |
 | H7 | **Lingue e controller**: J e L | prove verdi |
+
+H3 e H5 sono fatti e provati sul tablet con una casa finta (2026-12-21): manca la prova con la casa vera.
 
 ## Ordine e dipendenze
 
@@ -160,5 +162,5 @@ Come parla Home Assistant (API documentate e pubbliche):
 - [ ] L5: chi rilegge le traduzioni, una persona per lingua.
 - [ ] L4: quanti caratteri cinesi (3.500 o di più).
 - [ ] Y0: API ufficiale o pagine di YouTube; e dove si guarda il video.
-- [ ] H3: accesso con nome utente e password dal tablet, o token a lunga durata creato da Tiziano.
+- [x] H3: accesso con nome utente e password dal tablet, e refresh token (2026-12-20).
 - [ ] H: prima o dopo Notizie.

@@ -1173,6 +1173,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "house"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-hal",
+ "rusty-house",
+ "rusty-sdk",
+ "rusty-ui",
+ "rusty-web",
+]
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2157,6 +2169,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rusty-house"
+version = "0.0.1"
+dependencies = [
+ "rusty-web",
+]
+
+[[package]]
 name = "rusty-image"
 version = "0.0.1"
 dependencies = [
@@ -2281,6 +2300,7 @@ version = "0.0.1"
 dependencies = [
  "files",
  "foto",
+ "house",
  "jpeg-encoder",
  "mail",
  "minifb",
@@ -2297,6 +2317,7 @@ dependencies = [
  "rusty-fs",
  "rusty-fx",
  "rusty-hal",
+ "rusty-house",
  "rusty-mail",
  "rusty-ppu",
  "rusty-sdk",
@@ -2305,6 +2326,7 @@ dependencies = [
  "rusty-tls",
  "rusty-type",
  "rusty-ui",
+ "rusty-web",
  "rusty-word",
  "rusty-zip",
  "troopers",

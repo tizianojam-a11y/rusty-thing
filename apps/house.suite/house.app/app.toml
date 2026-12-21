@@ -1,0 +1,9 @@
+id = rusty.house.house
+name = Home Assistant
+version = 0.1.0
+main = bin/house
+net = yes
+# Il server può essere fuori casa, col collegamento cifrato: vuole circa 70 KB di pila, come la posta.
+stack = 80
+# Gli stati di una casa grande arrivano in un messaggio solo, di qualche MB.
+memory = 10240

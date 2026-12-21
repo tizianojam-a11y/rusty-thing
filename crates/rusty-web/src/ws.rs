@@ -7,6 +7,7 @@
 
 use crate::{AGENT, Connect, Error, Head, Url, Wire};
 use alloc::{format, string::String, vec, vec::Vec};
+use core::{future::Future, task::Poll};
 
 /// Il numero che il server aggiunge alla chiave (RFC 6455, 1.3).
 const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -191,6 +192,16 @@ impl<W: Wire> Socket<W> {
 
     /// Il prossimo messaggio. Ai ping risponde da solo, i pong li salta, i pezzi li rimette insieme.
     pub async fn receive(&mut self) -> Result<Message, Error> {
+        loop {
+            if let Some(m) = self.receive_unless(|| false).await? {
+                return Ok(m);
+            }
+        }
+    }
+
+    /// Come [`Socket::receive`], ma smette di aspettare (`None`) appena `stop` dice di sì: chi ha qualcosa da mandare
+    /// riprende il collegamento. Si ferma solo dove non c'è una cornice a metà strada, quindi non si perde niente.
+    pub async fn receive_unless(&mut self, mut stop: impl FnMut() -> bool) -> Result<Option<Message>, Error> {
         let mut bite = vec![0; 4096];
         loop {
             while let Some((op, fin, payload, used)) = frame(&self.inbox, self.most)? {
@@ -207,7 +218,7 @@ impl<W: Wire> Socket<W> {
                         if !core::mem::replace(&mut self.closing, true) {
                             self.send(CLOSE, &payload[..payload.len().min(2)]).await?;
                         }
-                        return Ok(Message::Close(code));
+                        return Ok(Some(Message::Close(code)));
                     }
                     _ => {
                         // Un messaggio nuovo mentre un altro è a metà, o un seguito senza inizio: il server sbaglia.
@@ -224,14 +235,24 @@ impl<W: Wire> Socket<W> {
                         if fin {
                             let data = core::mem::take(&mut self.parts);
                             return match self.kind.take() {
-                                Some(TEXT) => String::from_utf8(data).map(Message::Text).map_err(|_| Error::Strange),
-                                _ => Ok(Message::Binary(data)),
+                                Some(TEXT) => String::from_utf8(data).map(|t| Some(Message::Text(t))).map_err(|_| Error::Strange),
+                                _ => Ok(Some(Message::Binary(data))),
                             };
                         }
                     }
                 }
             }
-            let n = self.wire.read(&mut bite).await?;
+            let n = {
+                let mut read = core::pin::pin!(self.wire.read(&mut bite));
+                core::future::poll_fn(|cx| match read.as_mut().poll(cx) {
+                    Poll::Ready(r) => Poll::Ready(Some(r)),
+                    Poll::Pending if stop() => Poll::Ready(None),
+                    Poll::Pending => Poll::Pending,
+                })
+                .await
+            };
+            let Some(n) = n else { return Ok(None) };
+            let n = n?;
             if n == 0 {
                 return Err(Error::Cut);
             }

@@ -1,5 +1,2 @@
 id = rusty.house
 name = Home Assistant
-# Finché c'è questa voce la suite non è pronta.
-needs = Manca il dialogo col server di casa
-needs.en = Needs the link to your home server

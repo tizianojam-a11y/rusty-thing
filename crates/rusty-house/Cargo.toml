@@ -1,0 +1,11 @@
+[package]
+name = "rusty-house"
+version = "0.0.1"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "Il client di Home Assistant: accesso ufficiale, stati dal vivo sulla WebSocket, comandi. Senza schermo."
+
+[dependencies]
+rusty-web = { path = "../rusty-web" }

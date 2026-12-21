@@ -39,7 +39,7 @@ fn main() {
 
 /// I programmi grandi (`big_program!` in `src/main.rs`): con l'avvio dal PC il sistema li copia sulla microSD, e lì li
 /// legge. Nell'immagine viaggiano compressi; li scioglie la copia (`programs::card`).
-const BIG: [&str; 6] = ["mail", "pdf", "word", "xcel", "prez", "tube"];
+const BIG: [&str; 7] = ["mail", "pdf", "word", "xcel", "prez", "tube", "house"];
 
 /// Ogni programma grande compresso: `RZ1\0`, la lunghezza sciolta (32 bit, little endian), l'impronta SHA-256 del
 /// programma sciolto, e il flusso deflate senza intestazione. Torna la cartella.

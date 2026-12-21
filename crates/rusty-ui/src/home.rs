@@ -53,7 +53,7 @@ pub static SYSTEM: [Item; 7] = {
     }
     [
         suite!("settings.suite", ["wifi.app", "bluetooth.app", "screen.app", "language.app", "system.app", "camera.app", "storage.app"]),
-        suite!("house.suite", ["lights.app", "climate.app", "sensors.app"]),
+        suite!("house.suite", ["house.app"]),
         suite!("youtube.suite", ["tube.app"]),
         suite!("games.suite", ["troopers.app", "rusty-cat.app", "rustis.app"]),
         suite!("sd.suite", ["files.app"]),
@@ -1175,7 +1175,7 @@ mod tests {
             let Shown::Suite(suite, m) = world else { panic!() };
             assert_eq!(home.apps.iter().flatten().count(), suite.apps.len(), "{}", suite.folder);
             // Una suite accesa ha almeno un'app che si apre.
-            let opens = home.apps.iter().flatten().any(|a| a.ready(&["rusty.sd.files", "rusty.games.troopers", "rusty.office.mail", "rusty.office.pdf", "rusty.office.word", "rusty.office.xcel", "rusty.office.prez", "rusty.foto.photo", "rusty.foto.video", "rusty.youtube.tube"]));
+            let opens = home.apps.iter().flatten().any(|a| a.ready(&["rusty.sd.files", "rusty.games.troopers", "rusty.office.mail", "rusty.office.pdf", "rusty.office.word", "rusty.office.xcel", "rusty.office.prez", "rusty.foto.photo", "rusty.foto.video", "rusty.youtube.tube", "rusty.house.house"]));
             assert_eq!(opens, world.ready(&[]), "{}", suite.folder);
             for lang in Lang::ALL {
                 assert!(TITLE.width(world.name(lang).chars()) <= WORLD_AT.w);

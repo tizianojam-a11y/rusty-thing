@@ -158,6 +158,8 @@ static PROGRAMS: &[(&str, Program)] = &[
     ("rusty.office.prez", big_program!("prez")),
     #[cfg(not(any(feature = "app-test", feature = "carico")))]
     ("rusty.youtube.tube", big_program!("tube")),
+    #[cfg(not(any(feature = "app-test", feature = "carico")))]
+    ("rusty.house.house", big_program!("house")),
 ];
 static PROGRAM_IDS: [&str; PROGRAMS.len()] = {
     let mut ids = [""; PROGRAMS.len()];
@@ -573,7 +575,7 @@ fn robot(screen: Task) -> ! {
 /// riapertura. Nel log solo numeri.
 /// Un dito finto per il lampo: apre e chiude tre volte Rusty-Cat, l'app più pesante, e una volta Rustis e Rusty-troopers.
 /// Nel log restano le misure del lampo.
-#[cfg(all(feature = "lampo-test", not(feature = "tube-test")))]
+#[cfg(all(feature = "lampo-test", not(any(feature = "tube-test", feature = "house-test"))))]
 fn robot(screen: Task) -> ! {
     let put = |at: Option<(i32, i32)>| {
         let mut t = TouchState::default();
@@ -601,6 +603,7 @@ fn robot(screen: Task) -> ! {
         "rusty.office.xcel",
         "rusty.office.prez",
         "rusty.youtube.tube",
+        "rusty.house.house",
     ];
     for id in ids {
         critical_section::with(|cs| AIM.borrow(cs).set(Some((id, None))));
@@ -694,6 +697,115 @@ fn robot(screen: Task) -> ! {
     rt::sleep(6_000_000);
     info!("robot: esce");
     tap(96, 542);
+    rt::sleep(3_000_000);
+    info!("robot: finito");
+    loop {
+        rt::park();
+    }
+}
+
+/// Un dito finto usa Home Assistant contro la casa finta di `tools/fakehouse.py`: entra, apre un'area, accende una luce, ne trascina la luminosità, scorre i sensori, e alla
+/// fine scollega il tablet, che resta senza accessi. I tempi li scrive l'app nel log.
+#[cfg(feature = "house-test")]
+fn robot(screen: Task) -> ! {
+    use rusty_ui::keyboard::{Key, Keyboard, Page};
+    let put = |at: Option<(i32, i32)>| {
+        let mut t = TouchState::default();
+        if let Some((x, y)) = at {
+            t.points[0] = rusty_hal::TouchPoint { id: 0, x: x as u16, y: y as u16 };
+            t.count = 1;
+        }
+        put_fingers(t, rt::now());
+        screen.unpark();
+        rt::sleep(10_000);
+    };
+    let tap = |x: i32, y: i32| {
+        (0..3).for_each(|_| put(Some((x, y))));
+        put(None);
+        rt::sleep(150_000);
+    };
+    rt::sleep(16_000_000);
+    let id = "rusty.house.house";
+    critical_section::with(|cs| AIM.borrow(cs).set(Some((id, None))));
+    screen.unpark();
+    rt::sleep(1_500_000);
+    let Some((_, Some(at))) = critical_section::with(|cs| AIM.borrow(cs).take()) else {
+        info!("robot: Home Assistant non si trova");
+        loop {
+            rt::park();
+        }
+    };
+    info!("robot: apre Home Assistant");
+    (0..5).for_each(|_| put(Some(at)));
+    put(None);
+    rt::sleep(3_000_000);
+    // I tre campi stanno in alto; la tastiera ricorda la pagina, e il dito la segue.
+    let mut keys = Keyboard::new(600 - Keyboard::HEIGHT);
+    let mut write = |text: &str| {
+        for c in text.chars() {
+            if keys.find(Key::Char(c)).is_none() {
+                let to = if keys.find(Key::Go(Page::Symbols)).is_some() { Page::Symbols } else { Page::Letters };
+                if let Some(r) = keys.find(Key::Go(to)) {
+                    let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+                    let mut d = rusty_ui::Bands::NONE;
+                    keys.touch(rusty_ui::input::Gesture::Down { x, y }, 0, &mut d);
+                    keys.touch(rusty_ui::input::Gesture::Up, 0, &mut d);
+                    tap(x, y);
+                }
+            }
+            if let Some(r) = keys.find(Key::Char(c)) {
+                tap(r.x + r.w / 2, r.y + r.h / 2);
+            }
+        }
+    };
+    write("10.0.0.1:8123");
+    tap(512, 116);
+    write("casa");
+    tap(800, 116);
+    write("prova");
+    info!("robot: Collega");
+    tap(888, 196);
+    rt::sleep(12_000_000);
+    info!("robot: apre la prima area");
+    tap(420, 122);
+    rt::sleep(1_500_000);
+    info!("robot: accende e spegne la prima luce, tre volte");
+    for _ in 0..6 {
+        tap(270, 122);
+        rt::sleep(1_200_000);
+    }
+    info!("robot: apre la luce, trascina la luminosità");
+    tap(420, 122);
+    rt::sleep(1_000_000);
+    for x in (320..620).step_by(6) {
+        put(Some((x, 276)));
+    }
+    put(None);
+    rt::sleep(3_000_000);
+    tap(264, 40);
+    rt::sleep(1_000_000);
+    info!("robot: scorre i sensori");
+    tap(96, 198);
+    rt::sleep(1_500_000);
+    // "Sensori": il sesto tipo della casa finta.
+    tap(940, 218);
+    rt::sleep(1_500_000);
+    for _ in 0..4 {
+        for y in (130..=560).rev().step_by(10) {
+            put(Some((600, y)));
+        }
+        put(None);
+        rt::sleep(300_000);
+    }
+    rt::sleep(8_000_000);
+    info!("robot: scollega");
+    tap(96, 408);
+    rt::sleep(1_000_000);
+    tap(440, 450);
+    tap(440, 450);
+    rt::sleep(4_000_000);
+    info!("robot: esce");
+    tap(948, 34);
     rt::sleep(3_000_000);
     info!("robot: finito");
     loop {
@@ -1520,6 +1632,7 @@ fn main() -> ! {
                     Some("office") => "Ufficio",
                     Some("foto") => "Foto",
                     Some("youtube") => "YouTube",
+                    Some("house") => "Home Assistant",
                     _ => "SD",
                 };
                 aim.set(Some((id, screen.aim(world, id))));

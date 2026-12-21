@@ -1,5 +1,6 @@
 //! Un lettore JSON (RFC 8259) che non copia niente: un valore è un pezzo del testo, e si guarda dentro solo dove serve.
 //! Per le risposte di YouTube (70-80 KB per pagina di ricerca) basta un passaggio per trovare le voci, più uno per voce.
+//! [`quote`] scrive una stringa da mandare.
 
 use alloc::{borrow::Cow, string::String};
 
@@ -12,6 +13,22 @@ fn space(s: &[u8], mut i: usize) -> usize {
         i += 1;
     }
     i
+}
+
+/// Una stringa JSON con le virgolette, da mettere in una richiesta.
+pub fn quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c < ' ' => out.push_str(&alloc::format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Dove finisce la stringa che comincia (con `"`) in `i`: subito dopo le virgolette di chiusura.
@@ -225,6 +242,13 @@ mod tests {
         let mut seen = Vec::new();
         each(text, &["v"], |_, j| seen.push(j.0));
         assert_eq!(seen, [r#"{"id":"1","v":"no"}"#, r#"{"id":"2"}"#, "3"]);
+    }
+
+    #[test]
+    fn scrivere() {
+        let s = "è \"così\" \\ e\na capo";
+        assert_eq!(quote(s), r#""è \"così\" \\ e\u000aa capo""#);
+        assert_eq!(Json(&quote(s)).str().unwrap(), s);
     }
 
     #[test]

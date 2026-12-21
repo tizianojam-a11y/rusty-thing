@@ -6,6 +6,25 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-21: Home Assistant, la prima versione dell'app
+
+- **Una sola app** (`apps/src/house`) al posto delle tre finte Luci, Clima e Sensori. Si entra con indirizzo, nome utente e
+  password, col modulo ufficiale di Home Assistant (anche in due passi); senza porta si provano 8123 e 80. La password va
+  solo al server; il sistema tiene l'indirizzo e il refresh token, nella memoria della scheda e non sulla microSD, che si
+  può sfilare. "Scollega" li cancella e lo dice al server.
+- Aree, dispositivi, tipi, automazioni, scene e script, dal vivo. Come sul web: l'icona agisce subito, il resto del riquadro
+  apre la scheda coi comandi (interruttore, luminosità, bianco, colore, temperatura, modi, tapparelle, volume...) e tutti gli
+  attributi. Lo stato nuovo si vede subito, e torna indietro se il server rifiuta o tace per 4 secondi. Se il collegamento cade
+  si riprova da solo, fra 2 e 30 secondi. Anche col controller.
+- Il dialogo col server sta in `crates/rusty-house`, senza schermo: accesso, WebSocket, modello della casa, comandi, parole.
+  Il lettore JSON è passato da `rusty-tube` a `rusty-web`.
+- Prove sul PC: `sim/tests/house.rs` usa l'app intera su prese vere, dalla tastiera alla luce accesa.
+- **Sul tablet**, con un dito finto (`--features house-test`) e una casa finta da 800 entità e 20 cambi al secondo
+  (`tools/fakehouse.py`): dall'inizio del collegamento a tutto letto 0,9–1,0 s, 337 KB di stati letti in 65 ms, 1,3 MB di
+  memoria su 10; comando e conferma 3–43 ms; un cambio di stato 0,15 ms; una schermata intera 7,1–7,4 ms di disegno su 16.
+- Non provato: la casa vera, che ha bisogno della password di chi ci abita; il collegamento https; il server cercato da solo
+  (mDNS), telecamere e grafici non ci sono ancora.
+
 ## 2026-12-21: decodifica AAC 3,4 volte più veloce
 
 - Banco sulla scheda: sempre gli stessi 200 blocchi veri di YouTube (solo in locale), 12 giri, il tempo più breve di ogni blocco.

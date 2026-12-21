@@ -186,5 +186,9 @@ fn main() -> std::io::Result<()> {
         let bits: Vec<u8> = image.px.chunks(2).map(|p| p[0] << 4 | p[1]).collect();
         std::fs::write(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps").join(folder).join("icon.bin"), bits)?;
     }
+    for (file, image) in icons::in_apps() {
+        let bits: Vec<u8> = image.px.chunks(2).map(|p| p[0] << 4 | p[1]).collect();
+        std::fs::write(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/src").join(file), bits)?;
+    }
     Ok(())
 }

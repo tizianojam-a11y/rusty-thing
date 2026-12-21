@@ -1,0 +1,22 @@
+[package]
+name = "house"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "Home Assistant: la casa dal tablet, dal vivo."
+
+[dependencies]
+rusty-sdk = { path = "../../../crates/rusty-sdk", features = ["alloc"] }
+rusty-ui = { path = "../../../crates/rusty-ui" }
+rusty-hal = { path = "../../../crates/rusty-hal" }
+rusty-house = { path = "../../../crates/rusty-house" }
+rusty-web = { path = "../../../crates/rusty-web", features = ["net"] }
+libm = "0.2"
+
+[[bin]]
+name = "house"
+path = "src/bin/house.rs"
+test = false
+bench = false

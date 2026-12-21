@@ -10,6 +10,8 @@ description = "La rete di Rusty-thing: collegamento SDIO col chip radio ESP32-C6
 [features]
 # Un server TCP e UDP sulla porta 5001 per misurare la velocità con tools/netspeed.py.
 speed-test = []
+# Le app che chiamano la porta 8123 aspettano invece che le chiami il PC: vedi tools/fakehouse.py.
+house-test = []
 # La trasmissione dello schermo verso un ricevitore sulla porta 5004 (piano T).
 cast = ["dep:rusty-cast"]
 
