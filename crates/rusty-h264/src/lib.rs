@@ -216,6 +216,14 @@ impl Job {
         self.target.is_none()
     }
 
+    /// Decodifica senza filtrare i bordi dei blocchi: un quarto di lavoro in meno, per chi è in ritardo. Solo se [`Job::spare`]:
+    /// l'immagine è un po' diversa (su un video vero, PSNR 50 dB di mediana e 42 al peggio), ma nessuna predice da lei e
+    /// l'errore finisce lì. È il `skip_loop_filter noref` di ffmpeg.
+    pub fn light(&mut self) {
+        assert!(self.spare(), "un'immagine di riferimento va filtrata");
+        self.pic.light = true;
+    }
+
     /// Non la decodifica: torna subito, segnata come [`Frame::dropped`]. Per chi è in ritardo e la salterebbe comunque; solo
     /// se [`Job::spare`].
     pub fn skip(self) -> Done {
@@ -633,7 +641,7 @@ impl Decoder {
         };
         let packed = self.packs.pop();
         let packed = self.packed.then(|| packed.filter(|k| (k.width, k.height) == (w * 16, hh * 16)).unwrap_or_else(|| packed::Packed::new(w * 16, hh * 16)));
-        let pic = Picture { planes, mbs, w, h: hh, poc, base: self.slices, filter: Vec::new(), packed, filtered: 0, copied: 0 };
+        let pic = Picture { planes, mbs, w, h: hh, poc, base: self.slices, filter: Vec::new(), packed, filtered: 0, copied: 0, light: false };
         self.crop = sps.crop;
         self.full_range = sps.full_range;
         self.bt709 = sps.bt709;

@@ -7,8 +7,8 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
-/// Ogni quanto si prende un campione, al più.
-pub const PERIOD_US: u64 = 1000;
+/// Ogni quanto si prende un campione, al più: in 256 KB ce ne stanno 32768, un minuto abbondante di un'app su due core.
+pub const PERIOD_US: u64 = 2500;
 
 static ON: AtomicBool = AtomicBool::new(false);
 static RING: AtomicUsize = AtomicUsize::new(0);

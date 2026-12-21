@@ -3,25 +3,46 @@
 //! Filtrata tutta dopo, l'immagine (360p: 353 KB di punti e 246 KB di macroblocchi) non stava più nella cache da 256 KB e il
 //! filtro passava due terzi del tempo ad aspettare la PSRAM (profilatore, 2026-12-20).
 
-use crate::edges::{self, Row, Work, four, turn_in, turn_out};
+use crate::edges::{self, Row, Work, turn_in, turn_out};
 use crate::inter::Plane;
 use crate::mb::Mb;
 use crate::recon::clip;
 use crate::slice::Picture;
 use crate::tables::{ALPHA, BETA, TC0, qpc};
 
+/// Le forze di un bordo, una per byte: il primo pezzo nel byte basso.
+type Force = u32;
+
+/// Un vettore come una parola sola: per vedere se due sono uguali basta un confronto.
+#[inline(always)]
+fn word(m: &Mb, list: usize, b: usize) -> u32 {
+    const { assert!(core::mem::offset_of!(Mb, mv) % 4 == 0 && align_of::<Mb>() >= 4) };
+    // SAFETY: `mv` sono 32 vettori da 4 byte in fila, allineati a 4 (qui sopra); l'indice sta fra 0 e 31.
+    unsafe { m.mv.as_ptr().cast::<u32>().add((list & 1) * 16 + (b & 15)).read() }
+}
+
 /// Il moto cambia fra il blocco 4x4 `bp` di `mp` e `bq` di `mq` (8.7.2.1): altri quadri di riferimento, o vettori lontani
 /// un campione intero.
+#[inline(always)]
 fn moved(mp: &Mb, bp: usize, mq: &Mb, bq: usize) -> bool {
-    let (kp, kq) = ((bp / 4 / 2) * 2 + (bp % 4) / 2, (bq / 4 / 2) * 2 + (bq % 4) / 2);
-    let refs = |m: &Mb, k: usize| [if m.refi[0][k] >= 0 { m.refid[0][k] } else { u32::MAX }, if m.refi[1][k] >= 0 { m.refid[1][k] } else { u32::MAX }];
-    let (rp, rq) = (refs(mp, kp), refs(mq, kq));
-    let far = |a: [i16; 2], b: [i16; 2]| (a[0] as i32 - b[0] as i32 + 3) as u32 > 6 || (a[1] as i32 - b[1] as i32 + 3) as u32 > 6;
-    let (p, q) = ([mp.mv[0][bp], mp.mv[1][bp]], [mq.mv[0][bq], mq.mv[1][bq]]);
-    // Una lista che non si usa non ha un vettore da confrontare.
-    let apart = |lp: usize, lq: usize| rp[lp] != u32::MAX && far(p[lp], q[lq]);
+    /// Il blocco 8x8 di ogni blocco 4x4.
+    const K: [u8; 16] = [0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3];
+    let refs = |m: &Mb, b: usize| {
+        let k = K[b & 15] as usize & 3;
+        [m.refid[0][k], m.refid[1][k]]
+    };
+    let (rp, rq) = (refs(mp, bp), refs(mq, bq));
     let straight = rp == rq;
+    if straight && word(mp, 0, bp) == word(mq, 0, bq) && word(mp, 1, bp) == word(mq, 1, bq) {
+        return false;
+    }
     let crossed = rp[0] == rq[1] && rp[1] == rq[0];
+    let far = |a: u32, b: u32| {
+        let (x, y) = (a as i16 as i32 - b as i16 as i32, (a as i32 >> 16) - (b as i32 >> 16));
+        (x + 3) as u32 > 6 || (y + 3) as u32 > 6
+    };
+    // Una lista che non si usa non ha un vettore da confrontare.
+    let apart = |lp: usize, lq: usize| rp[lp] != u32::MAX && far(word(mp, lp, bp), word(mq, lq, bq));
     match (straight, crossed) {
         (false, false) => true,
         (true, false) => apart(0, 0) || apart(1, 1),
@@ -32,26 +53,41 @@ fn moved(mp: &Mb, bp: usize, mq: &Mb, bq: usize) -> bool {
 
 /// Un moto solo per tutto il macroblocco inter.
 fn one_motion(m: &Mb) -> bool {
-    m.intra == 0 && m.refi.iter().all(|r| r.iter().all(|&x| x == r[0])) && m.mv.iter().all(|l| l.iter().all(|&v| v == l[0]))
+    m.intra == 0 && (0..2).all(|l| m.refi[l] == [m.refi[l][0]; 4] && (1..16).all(|b| word(m, l, b) == word(m, l, 0)))
+}
+
+/// Quali dei quattro blocchi lungo il bordo `e` hanno coefficienti: un bit l'uno.
+#[inline(always)]
+fn coded(cbf: u32, dir: usize, e: usize) -> u32 {
+    if dir == 1 {
+        return cbf >> (4 * e) & 15;
+    }
+    let t = cbf >> e & 0x1111;
+    (t | t >> 3 | t >> 6 | t >> 9) & 15
 }
 
 /// Le forze dei quattro pezzi del bordo `e` di `q`, verticale (`dir` 0) o orizzontale; `p` è il macroblocco dall'altra
 /// parte, che per i bordi interni è `q`.
 #[inline(always)]
-fn strengths(p: &Mb, q: &Mb, dir: usize, e: usize) -> [u8; 4] {
-    if p.intra != 0 || q.intra != 0 {
-        return [if e == 0 { 4 } else { 3 }; 4];
+fn strengths(p: &Mb, q: &Mb, dir: usize, e: usize) -> Force {
+    if p.intra | q.intra != 0 {
+        return if e == 0 { 0x0404_0404 } else { 0x0303_0303 };
     }
-    let blocks = |k: usize| {
-        let (bq, bp) = if dir == 0 { (k * 4 + e, k * 4 + e.wrapping_sub(1) % 4) } else { (e * 4 + k, e.wrapping_sub(1) % 4 * 4 + k) };
-        (bp, bq)
-    };
+    let across = (e + 3) & 3;
+    let blocks = |k: usize| if dir == 0 { (k * 4 + across, k * 4 + e) } else { (across * 4 + k, e * 4 + k) };
+    let coded = coded(q.cbf, dir, e) | coded(p.cbf, dir, across);
     // Con un moto solo di qua e di là, la risposta è la stessa per tutto il bordo; dentro il macroblocco è no.
-    let whole = if e > 0 { q.one.then_some(false) } else { (p.one && q.one).then(|| moved(p, blocks(0).0, q, blocks(0).1)) };
-    core::array::from_fn(|k| {
-        let (bp, bq) = blocks(k);
-        if (p.cbf >> bp | q.cbf >> bq) & 1 == 1 { 2 } else { whole.unwrap_or_else(|| moved(p, bp, q, bq)) as u8 }
-    })
+    let one = if e > 0 { q.one } else { p.one && q.one };
+    let moves = if one && (e > 0 || !moved(p, blocks(0).0, q, blocks(0).1)) {
+        0
+    } else if one {
+        15
+    } else {
+        (0..4).filter(|k| coded >> k & 1 == 0).fold(0, |all, k| all | (moved(p, blocks(k).0, q, blocks(k).1) as u32) << k)
+    };
+    // Un bit per byte.
+    let spread = |bits: u32| (bits | bits << 7 | bits << 14 | bits << 21) & 0x0101_0101;
+    spread(coded) * 2 | spread(moves & !coded)
 }
 
 /// Filtra le fila di campioni attraverso il bordo: p0 = s[at - step], q0 = s[at], e così via.
@@ -119,121 +155,191 @@ fn chroma_qp(m: &Mb, cc: usize, offset: [i32; 2]) -> i32 {
 }
 
 /// Le soglie di un bordo: alpha, beta e l'indice in [`TC0`].
-fn limits(qp: i32, off_a: i32, off_b: i32) -> (u8, u8, usize) {
+type Limit = (u8, u8, usize);
+
+#[inline(always)]
+fn limits(qp: i32, off_a: i32, off_b: i32) -> Limit {
     let ia = (qp + off_a).clamp(0, 51) as usize;
     (ALPHA[ia], BETA[(qp + off_b).clamp(0, 51) as usize], ia)
 }
 
+/// Il tC0 per ogni forza da 0 a 3.
+#[inline(always)]
+fn tc0(ia: usize) -> [u8; 4] {
+    [0, TC0[0][ia], TC0[1][ia], TC0[2][ia]]
+}
+
 /// I bordi della luma di un macroblocco in una direzione. `limits[0]` è per il bordo del macroblocco, `[1]` per gli altri.
 #[inline(always)]
-fn luma_edges(pl: &mut Plane, (x, y): (usize, usize), dir: usize, bs: &[[u8; 4]; 4], limits: [(u8, u8, usize); 2], work: &mut Work) {
+fn luma_edges(pl: &mut Plane, (x, y): (usize, usize), dir: usize, bs: &[Force; 4], limits: [Limit; 2], work: &mut Work) {
     let stride = pl.width;
     let at = y * stride + x;
     let s = &mut pl.data[..];
+    // Dal macroblocco si esce, a sinistra e sopra, solo col bordo 0, che chi chiama accende se il vicino c'è.
+    assert!(x + 16 <= stride && at + 15 * stride + 16 <= s.len() && x % 16 == 0 && stride % 16 == 0);
+    assert!(bs[0] == 0 || if dir == 0 { x > 0 } else { y > 0 });
+    let base = s.as_mut_ptr();
     // I bordi verticali si filtrano su una copia girata: 4 colonne prima del macroblocco e le sue 16. Il gruppo `g`
     // comincia alla colonna `4g - 4`, e serve ai bordi `g` e `g - 1`.
     let Work { edge, turned, .. } = work;
-    let on = |e: usize| e < 4 && bs[e] != [0; 4] && limits[(e > 0) as usize].0 != 0 && limits[(e > 0) as usize].1 != 0;
-    let used = |g: usize| on(g) || g > 0 && on(g - 1);
-    let from = |g: usize| move |r: usize| at + r * stride + 4 * g - 4;
+    let live = limits.map(|l| l.0 != 0 && l.1 != 0);
+    let on = [bs[0] != 0 && live[0], bs[1] != 0 && live[1], bs[2] != 0 && live[1], bs[3] != 0 && live[1], false];
+    let used = |g: usize| on[g] || g > 0 && on[g - 1];
+    // SAFETY: la riga `r` del gruppo `g`: quattro byte del macroblocco, o (gruppo 0, usato solo col bordo 0) dei quattro
+    // prima, che ci sono perché `x > 0`. Allineati a 4: i piani cominciano a un multiplo di 16 e così le loro righe.
+    let cell = |g: usize, r: usize| unsafe { base.add(at + r * stride + 4 * g - 4).cast::<u32>() };
     if dir == 0 {
         for g in (0..5).filter(|&g| used(g)) {
-            turn_in(s, from(g), &mut turned[g]);
+            // SAFETY: vedi `cell`.
+            turn_in(|r| unsafe { cell(g, r).read() }, &mut turned[g]);
         }
     }
-    for e in (0..4).filter(|&e| on(e)) {
-        let (alpha, beta, ia) = limits[(e > 0) as usize];
-        // Il primo campione di q0, il passo fra le righe, e tutto ciò che il filtro tocca.
-        let (s, at, step) = if dir == 1 {
-            (&mut *s, at + 4 * e * stride, stride)
-        } else {
-            // SAFETY: `Row` sono 16 byte senza buchi, e gli array si toccano: 20 righe da 16.
-            (unsafe { core::slice::from_raw_parts_mut(turned.as_mut_ptr().cast::<u8>(), 320) }, (4 + 4 * e) * 16, 16)
-        };
-        if bs[e][0] == 4 {
-            for i in 0..16 {
-                line(s, at + i, step, 4, alpha as i32, beta as i32, 0, false);
-            }
+    for part in 0..2 {
+        if !live[part] {
             continue;
         }
-        for (k, &b) in bs[e].iter().enumerate() {
-            four(&mut edge.alpha, k, alpha);
-            four(&mut edge.beta, k, beta);
-            four(&mut edge.on, k, if b > 0 { 255 } else { 0 });
-            four(&mut edge.tc, k, if b > 0 { TC0[b as usize - 1][ia] } else { 0 });
+        let (alpha, beta, ia) = limits[part];
+        let tc = tc0(ia);
+        let mut ready = false;
+        for e in if part == 0 { 0..1 } else { 1..4 } {
+            if !on[e] {
+                continue;
+            }
+            // Il primo campione di q0, e il passo fra le righe.
+            let (q0, step): (*mut u8, usize) = if dir == 1 {
+                // SAFETY: riga `4e` del macroblocco.
+                (unsafe { base.add(at + 4 * e * stride) }, stride)
+            } else {
+                // SAFETY: `turned` sono 20 righe da 16 byte che si toccano.
+                (unsafe { turned.as_mut_ptr().cast::<Row>().add(4 + 4 * e).cast() }, 16)
+            };
+            if bs[e] == 0x0404_0404 {
+                // SAFETY: le otto righe attorno al bordo del macroblocco: quattro sono del vicino, che c'è.
+                let s = unsafe { core::slice::from_raw_parts_mut(q0.sub(4 * step), 7 * step + 16) };
+                for i in 0..16 {
+                    line(s, 4 * step + i, step, 4, alpha as i32, beta as i32, 0, false);
+                }
+                continue;
+            }
+            if !ready {
+                edge.alpha.fill(alpha);
+                edge.beta.fill(beta);
+                ready = true;
+            }
+            for k in 0..4 {
+                let b = bs[e] >> (8 * k) & 3;
+                edge.on.put(k, if b > 0 { u32::MAX } else { 0 });
+                edge.tc.put(k, tc[b as usize] as u32 * 0x0101_0101);
+            }
+            // SAFETY: le sei righe attorno al bordo: del macroblocco, e per il bordo 0 del vicino, che c'è. Cominciano a un
+            // multiplo di 16, come la copia girata, che è di `Row`.
+            unsafe { edges::luma(q0.sub(3 * step), step, edge) };
         }
-        let rows = &mut s[at - 3 * step..at + 2 * step + 16];
-        // SAFETY: le sei righe attorno al bordo stanno in `rows`; cominciano a un multiplo di 16, perché i piani cominciano
-        // lì (`inter::Bytes`) e hanno righe di macroblocchi interi, e la copia girata è di `Row`.
-        unsafe { edges::luma(rows.as_mut_ptr(), step, edge) };
     }
     if dir == 0 {
         for g in (0..5).filter(|&g| used(g)) {
-            turn_out(s, from(g), &turned[g]);
+            // SAFETY: vedi `cell`.
+            turn_out(|r, v| unsafe { cell(g, r).write(v) }, &turned[g]);
         }
     }
 }
 
-/// I bordi dei due colori: quelli 0 e 2 della luma, ogni campione con la forza della luma accanto. Blu e rosso si filtrano
-/// insieme, otto campioni l'uno, sempre su una copia.
+/// Quattro byte da un indirizzo qualsiasi (vedi `inter::ld`).
+///
+/// # Safety
+/// `p` ha quattro byte da leggere.
 #[inline(always)]
-fn chroma_edges(planes: &mut [&mut Plane; 2], (x, y): (usize, usize), dir: usize, bs: &[[u8; 4]; 4], limits: [[(u8, u8, usize); 2]; 2], work: &mut Work) {
-    let Work { edge, rows, both, .. } = work;
+unsafe fn get(p: *const u8) -> u32 {
+    #[cfg(all(feature = "unaligned", target_arch = "riscv32"))]
+    {
+        let v: u32;
+        // SAFETY: come promesso; con `unaligned` la CPU accetta indirizzi non allineati.
+        unsafe { core::arch::asm!("lw {0}, 0({1})", out(reg) v, in(reg) p, options(pure, readonly, nostack, preserves_flags)) };
+        v
+    }
+    #[cfg(not(all(feature = "unaligned", target_arch = "riscv32")))]
+    // SAFETY: come promesso.
+    unsafe {
+        p.cast::<u32>().read_unaligned()
+    }
+}
+
+/// Il contrario di [`get`].
+///
+/// # Safety
+/// `p` ha quattro byte da scrivere.
+#[inline(always)]
+unsafe fn set(p: *mut u8, v: u32) {
+    #[cfg(all(feature = "unaligned", target_arch = "riscv32"))]
+    // SAFETY: come in `get`.
+    unsafe {
+        core::arch::asm!("sw {0}, 0({1})", in(reg) v, in(reg) p, options(nostack, preserves_flags))
+    };
+    #[cfg(not(all(feature = "unaligned", target_arch = "riscv32")))]
+    // SAFETY: come promesso.
+    unsafe {
+        p.cast::<u32>().write_unaligned(v)
+    }
+}
+
+/// I bordi dei due colori: quelli 0 e 2 della luma, ogni campione con la forza della luma accanto. Blu e rosso si filtrano
+/// insieme, otto campioni l'uno, sempre su una copia: le due righe prima del bordo e le due dopo.
+#[inline(always)]
+fn chroma_edges(planes: &mut [&mut Plane; 2], (x, y): (usize, usize), dir: usize, bs: &[Force; 4], limits: [[Limit; 2]; 2], work: &mut Work) {
+    let Work { edge, rows, .. } = work;
     let stride = planes[0].width;
     let at = y * stride + x;
+    assert!(x + 8 <= stride && x % 8 == 0 && stride % 8 == 0 && planes.iter().all(|p| p.width == stride && at + 7 * stride + 8 <= p.data.len()));
+    assert!(bs[0] == 0 || if dir == 0 { x > 0 } else { y > 0 });
+    let base = planes.each_mut().map(|p| p.data.as_mut_ptr());
     for e in [0, 2] {
         let k = (e > 0) as usize;
         let l = [limits[0][k], limits[1][k]];
-        if bs[e] == [0; 4] || l.iter().all(|l| l.0 == 0 || l.1 == 0) {
+        if bs[e] == 0 || l.iter().all(|l| l.0 == 0 || l.1 == 0) {
             continue;
         }
-        let strong = bs[e][0] == 4;
+        let strong = bs[e] == 0x0404_0404;
         for (part, l) in l.iter().enumerate() {
+            let tc = tc0(l.2);
             for half in 0..2 {
-                four(&mut edge.alpha, 2 * part + half, l.0);
-                four(&mut edge.beta, 2 * part + half, l.1);
-            }
-            for (j, &b) in bs[e].iter().enumerate() {
-                let i = 8 * part + 2 * j;
-                edge.on.0[i..i + 2].fill(if b > 0 { 255 } else { 0 });
-                edge.tc.0[i..i + 2].fill(if b > 0 && !strong { TC0[b as usize - 1][l.2] + 1 } else { 0 });
+                let (i, b) = (2 * part + half, bs[e] >> (16 * half));
+                let (b0, b1) = (b & 7, b >> 8 & 7);
+                edge.alpha.put(i, l.0 as u32 * 0x0101_0101);
+                edge.beta.put(i, l.1 as u32 * 0x0101_0101);
+                edge.on.put(i, if b0 > 0 { 0xFFFF } else { 0 } | if b1 > 0 { 0xFFFF_0000 } else { 0 });
+                if !strong {
+                    let t = |b: u32| if b > 0 { (tc[b as usize & 3] as u32 + 1) * 0x0101 } else { 0 };
+                    edge.tc.put(i, t(b0) | t(b1) << 16);
+                }
             }
         }
         let filter = if strong { edges::chroma_strong } else { edges::chroma };
         if dir == 0 {
-            // Le 4 colonne prima e le 4 dopo il bordo; le righe del rosso dopo quelle del blu.
-            let q0 = at + 2 * e;
-            let (before, after) = rows.split_at_mut(4);
-            let (before, after): (&mut [Row; 4], &mut [Row; 4]) = (before.try_into().unwrap(), after.try_into().unwrap());
-            // SAFETY: `Row` sono 16 byte senza buchi.
-            let both = unsafe { core::slice::from_raw_parts_mut(both.as_mut_ptr().cast::<u8>(), 128) };
-            for (c, pl) in planes.iter().enumerate() {
-                for r in 0..8 {
-                    both[(8 * c + r) * 8..][..8].copy_from_slice(&pl.data[q0 + r * stride - 4..][..8]);
-                }
-            }
-            turn_in(both, |r| r * 8, before);
-            turn_in(both, |r| r * 8 + 4, after);
-            // SAFETY: le righe da 2 a 5 di `rows`.
-            unsafe { filter(rows.as_mut_ptr().add(2).cast(), 16, edge) };
-            for (c, pl) in planes.iter_mut().enumerate() {
-                for r in 0..8 {
-                    let i = q0 + r * stride;
-                    (pl.data[i - 1], pl.data[i]) = (rows[3].0[8 * c + r], rows[4].0[8 * c + r]);
-                }
-            }
-        } else {
-            let p1 = at + 2 * e * stride - 2 * stride;
-            for (c, pl) in planes.iter().enumerate() {
-                for r in 0..4 {
-                    rows[r].0[8 * c..8 * c + 8].copy_from_slice(&pl.data[p1 + r * stride..][..8]);
-                }
-            }
-            // SAFETY: le prime 4 righe di `rows`.
+            // Due colonne prima e due dopo il bordo, girate; le righe del rosso dopo quelle del blu.
+            // SAFETY: otto righe del macroblocco per piano; due byte prima del bordo ci sono, perché il bordo 0 vuole `x > 0`.
+            let cell = |r: usize| unsafe { base[r / 8].add(at + 2 * e + r % 8 * stride - 2) };
+            // SAFETY: vedi `cell`.
+            turn_in(|r| unsafe { get(cell(r)) }, rows);
+            // SAFETY: `rows` sono 4 righe allineate da 16 byte.
             unsafe { filter(rows.as_mut_ptr().cast(), 16, edge) };
-            for (c, pl) in planes.iter_mut().enumerate() {
-                for r in 1..3 {
-                    pl.data[p1 + r * stride..][..8].copy_from_slice(&rows[r].0[8 * c..8 * c + 8]);
+            // SAFETY: vedi `cell`.
+            turn_out(|r, v| unsafe { set(cell(r), v) }, rows);
+        } else {
+            // SAFETY: la riga `r` delle quattro attorno al bordo, parola `w` di due, allineata a 4 (`x` e il passo sono
+            // multipli di 8, i piani cominciano a un multiplo di 16); le due sopra ci sono, perché il bordo 0 vuole `y > 0`.
+            let cell = |c: usize, r: usize, w: usize| unsafe { base[c].add(at + (2 * e + r) * stride - 2 * stride + 4 * w).cast::<u32>() };
+            for (r, row) in rows.iter_mut().enumerate() {
+                for i in 0..4 {
+                    // SAFETY: vedi `cell`.
+                    row.put(i, unsafe { cell(i / 2, r, i % 2).read() });
+                }
+            }
+            // SAFETY: come sopra.
+            unsafe { filter(rows.as_mut_ptr().cast(), 16, edge) };
+            for r in 1..3 {
+                for i in 0..4 {
+                    // SAFETY: vedi `cell`.
+                    unsafe { cell(i / 2, r, i % 2).write(rows[r].get(i)) };
                 }
             }
         }
@@ -262,7 +368,7 @@ pub fn rows(pic: &mut Picture, chroma_offset: [i32; 2], to: usize, mut mover: Op
         return;
     }
     pic.filtered = to;
-    let Picture { planes, mbs, w, filter, base, packed, copied, .. } = pic;
+    let Picture { planes, mbs, w, filter, base, packed, copied, light, .. } = pic;
     let (w, base) = (*w, *base);
     let work = &mut Work::new();
     for addr in from * w..to * w {
@@ -278,7 +384,7 @@ pub fn rows(pic: &mut Picture, chroma_offset: [i32; 2], to: usize, mut mover: Op
         }
         let [luma, cb, cr] = &mut *planes;
         let mut chroma = [cb, cr];
-        if mbs[addr].slice <= base {
+        if *light || mbs[addr].slice <= base {
             continue;
         }
         mbs[addr].one = one_motion(&mbs[addr]);
@@ -288,27 +394,31 @@ pub fn rows(pic: &mut Picture, chroma_offset: [i32; 2], to: usize, mut mover: Op
             continue;
         }
         let (mx, my) = (addr % w, addr / w);
+        let still = q.one && q.cbf & 0xFFFF == 0;
+        let (qp, qc) = (luma_qp(q), [chroma_qp(q, 0, chroma_offset), chroma_qp(q, 1, chroma_offset)]);
         for dir in 0..2 {
             // dir 0: bordi verticali (p a sinistra), 1: orizzontali (p sopra).
             let has_mb_edge = if dir == 0 { mx > 0 } else { my > 0 };
             let nb = if dir == 0 { addr.wrapping_sub(1) } else { addr.wrapping_sub(w) };
             let mb_edge_ok = has_mb_edge && !(disable == 2 && mbs[nb].slice != q.slice);
             let p = if mb_edge_ok { &mbs[nb] } else { q };
-            let bs: [[u8; 4]; 4] = core::array::from_fn(|e| match e {
-                0 if !mb_edge_ok => [0; 4],
-                0 => strengths(p, q, dir, 0),
-                _ if q.one && q.cbf & 0xFFFF == 0 => [0; 4],
-                _ => strengths(q, q, dir, e),
-            });
-            if bs == [[0; 4]; 4] {
+            let mut bs = [0; 4];
+            if mb_edge_ok {
+                bs[0] = strengths(p, q, dir, 0);
+            }
+            if !still {
+                (1..4).for_each(|e| bs[e] = strengths(q, q, dir, e));
+            }
+            if bs == [0; 4] {
                 continue;
             }
             // Le soglie del bordo del macroblocco e di quelli dentro, per la luma e i due colori.
-            let limit = |a: i32, b: i32| limits((a + b + 1) >> 1, off_a, off_b);
-            let both = |f: &dyn Fn(&Mb) -> i32| [limit(f(p), f(q)), limit(f(q), f(q))];
-            luma_edges(luma, (mx * 16, my * 16), dir, &bs, both(&luma_qp), work);
-            let k = [both(&|m| chroma_qp(m, 0, chroma_offset)), both(&|m| chroma_qp(m, 1, chroma_offset))];
-            chroma_edges(&mut chroma, (mx * 8, my * 8), dir, &bs, k, work);
+            let both = |p: i32, q: i32| [limits((p + q + 1) >> 1, off_a, off_b), limits(q, off_a, off_b)];
+            luma_edges(luma, (mx * 16, my * 16), dir, &bs, both(luma_qp(p), qp), work);
+            if bs[0] | bs[2] != 0 {
+                let k = [0, 1].map(|c| both(chroma_qp(p, c, chroma_offset), qc[c]));
+                chroma_edges(&mut chroma, (mx * 8, my * 8), dir, &bs, k, work);
+            }
         }
     }
     if let Some(k) = packed {

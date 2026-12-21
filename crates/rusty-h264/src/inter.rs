@@ -167,7 +167,7 @@ fn avg_row(out: &mut [u8], src: &[u8]) {
 
 /// Copia una riga a parole (lunghezze multiple di 4).
 #[inline(always)]
-fn copy_row(out: &mut [u8], src: &[u8]) {
+pub(crate) fn copy_row(out: &mut [u8], src: &[u8]) {
     for (o, s) in out.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
         put(o, ld(s));
     }

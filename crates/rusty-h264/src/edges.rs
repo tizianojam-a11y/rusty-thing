@@ -9,10 +9,35 @@
 //! Il codice di ogni filtro è un elenco di istruzioni codificate: sulla scheda lo esegue la CPU, nei test sul PC lo esegue
 //! un piccolo interprete, e il risultato dev'essere quello della formula scritta in Rust per ogni campione.
 
+use core::cell::Cell;
+
 /// Sedici campioni: una riga attraverso il bordo.
 #[repr(C, align(16))]
 #[derive(Clone, Copy)]
 pub struct Row(pub [u8; 16]);
+
+impl Row {
+    /// Quattro campioni di fila, a partire da `4 · at`: una parola.
+    #[inline(always)]
+    pub fn put(&mut self, at: usize, v: u32) {
+        assert!(at < 4);
+        // SAFETY: parola `at` di quattro, allineata come `Row`.
+        unsafe { self.0.as_mut_ptr().cast::<u32>().add(at).write(v) };
+    }
+
+    #[inline(always)]
+    pub fn get(&self, at: usize) -> u32 {
+        assert!(at < 4);
+        // SAFETY: come in `put`.
+        unsafe { self.0.as_ptr().cast::<u32>().add(at).read() }
+    }
+
+    /// Lo stesso campione dappertutto.
+    #[inline(always)]
+    pub fn fill(&mut self, v: u8) {
+        (0..4).for_each(|k| self.put(k, v as u32 * 0x0101_0101));
+    }
+}
 
 /// I parametri di un bordo, nell'ordine in cui il filtro li legge.
 #[repr(C, align(16))]
@@ -34,27 +59,58 @@ impl Edge {
     }
 }
 
+/// Riempie `ROWS` righe da 16 byte di zeri, o di uni: per poche righe `memset` costa più della scrittura.
+///
+/// # Safety
+/// Da `p`, allineato a 16, si scrivono `16 · ROWS` byte.
+#[inline(always)]
+pub unsafe fn fill<const ROWS: usize>(p: *mut u8, ones: bool) {
+    #[cfg(all(target_arch = "riscv32", feature = "pie"))]
+    // SAFETY: come promesso; q0 e q1 il compilatore non li conosce.
+    unsafe {
+        use crate::pie::{A0, vst16, zero_q};
+        if ones {
+            core::arch::asm!(
+                ".4byte {z}, {not}", ".rept {n}", ".4byte {st}", ".endr",
+                z = const zero_q(0), not = const code::not(1, 0), st = const vst16(1, A0), n = const ROWS,
+                inout("a0") p => _, options(nostack),
+            );
+        } else {
+            core::arch::asm!(
+                ".4byte {z}", ".rept {n}", ".4byte {st}", ".endr",
+                z = const zero_q(0), st = const vst16(0, A0), n = const ROWS,
+                inout("a0") p => _, options(nostack),
+            );
+        }
+    }
+    #[cfg(not(all(target_arch = "riscv32", feature = "pie")))]
+    // SAFETY: come promesso.
+    unsafe {
+        p.write_bytes(if ones { 0xFF } else { 0 }, 16 * ROWS)
+    }
+}
+
 /// La memoria di lavoro del filtro di un'immagine: ogni parte si scrive prima di leggerla, e non si azzera mai (azzerarla a
 /// ogni bordo costava il 2% del tempo sulla scheda).
 pub struct Work {
     pub edge: Edge,
     /// Le 20 colonne attorno ai bordi verticali di un macroblocco, girate: vedi `deblock::luma_edges`.
     pub turned: [[Row; 4]; 5],
-    pub rows: [Row; 8],
-    pub both: [Row; 8],
+    /// Quattro righe dei due colori attorno a un bordo.
+    pub rows: [Row; 4],
 }
 
 impl Work {
     pub const fn new() -> Self {
         let zero = Row([0; 16]);
-        Self { edge: Edge::new(), turned: [[zero; 4]; 5], rows: [zero; 8], both: [zero; 8] }
+        Self { edge: Edge::new(), turned: [[zero; 4]; 5], rows: [zero; 4] }
     }
 }
 
 /// Mette `v` in quattro campioni di fila, a partire da `4 · at`.
 #[inline(always)]
 pub fn four(row: &mut Row, at: usize, v: u8) {
-    row.0[4 * at..4 * at + 4].copy_from_slice(&(v as u32 * 0x0101_0101).to_le_bytes());
+    row.put(at, v as u32 * 0x0101_0101);
 }
 
 #[cfg(any(test, all(target_arch = "riscv32", feature = "pie")))]
@@ -265,20 +321,16 @@ fn slow(s: &mut [u8], at: usize, step: usize, e: &Edge, chroma: bool, strong: bo
     }
 }
 
-/// Quattro colonne per sedici righe, girate: `out[c].0[r]` è il campione (c, r). `at(r)` è dove comincia la riga.
+/// Quattro colonne per sedici righe, girate: `out[c].0[r]` è il campione (c, r). `row(r)` legge i quattro della riga `r`, il
+/// primo nel byte basso.
 #[inline(always)]
-pub fn turn_in(s: &[u8], at: impl Fn(usize) -> usize, out: &mut [Row; 4]) {
+pub fn turn_in(row: impl Fn(usize) -> u32, out: &mut [Row; 4]) {
     #[cfg(all(target_arch = "riscv32", feature = "pie"))]
     {
         let words: *mut u32 = out.as_mut_ptr().cast();
         for r in 0..16 {
-            let k = at(r);
-            // `from_le_bytes` di quattro byte allineati è una lettura sola.
-            let w: &[u8] = &s[k..k + 4];
-            debug_assert!(w.as_ptr() as usize % 4 == 0);
-            // SAFETY: i quattro byte di `w`, allineati a 4 (le colonne cominciano a multipli di 4 in righe allineate);
-            // `out` tiene 16 parole.
-            unsafe { words.add(r).write(w.as_ptr().cast::<u32>().read()) };
+            // SAFETY: `out` tiene 16 parole.
+            unsafe { words.add(r).write(row(r)) };
         }
         use crate::pie::{A0, A1, unzip8, vst16};
         // SAFETY: legge e riscrive i 64 byte di `out`, allineati a 16.
@@ -298,14 +350,14 @@ pub fn turn_in(s: &[u8], at: impl Fn(usize) -> usize, out: &mut [Row; 4]) {
     }
     #[cfg(not(all(target_arch = "riscv32", feature = "pie")))]
     for r in 0..16 {
-        let k = at(r);
-        (0..4).for_each(|c| out[c].0[r] = s[k + c]);
+        let v = row(r).to_le_bytes();
+        (0..4).for_each(|c| out[c].0[r] = v[c]);
     }
 }
 
-/// Il contrario di [`turn_in`].
+/// Il contrario di [`turn_in`]: `row(r, v)` scrive i quattro campioni della riga `r`.
 #[inline(always)]
-pub fn turn_out(s: &mut [u8], at: impl Fn(usize) -> usize, rows: &[Row; 4]) {
+pub fn turn_out(row: impl Fn(usize, u32), rows: &[Row; 4]) {
     #[cfg(all(target_arch = "riscv32", feature = "pie"))]
     {
         use crate::pie::{A0, A1, vst16, zip8};
@@ -323,20 +375,15 @@ pub fn turn_out(s: &mut [u8], at: impl Fn(usize) -> usize, rows: &[Row; 4]) {
                 inout("a1") flat.as_mut_ptr() => _,
                 options(nostack),
             );
-            flat.assume_init()
+            flat.assume_init_ref()
         };
-        let words: *const u32 = flat.as_ptr().cast();
         for r in 0..16 {
-            let k = at(r);
-            let w = &mut s[k..k + 4];
-            // SAFETY: come in `turn_in`.
-            unsafe { w.as_mut_ptr().cast::<u32>().write(words.add(r).read()) };
+            row(r, flat[r / 4].get(r % 4));
         }
     }
     #[cfg(not(all(target_arch = "riscv32", feature = "pie")))]
     for r in 0..16 {
-        let k = at(r);
-        (0..4).for_each(|c| s[k + c] = rows[c].0[r]);
+        row(r, u32::from_le_bytes([rows[0].0[r], rows[1].0[r], rows[2].0[r], rows[3].0[r]]));
     }
 }
 
@@ -366,13 +413,11 @@ pub fn check(rounds: usize) -> [usize; 4] {
         }
         bad[k] += rows.iter().zip(&want).any(|(a, b)| a.0 != b.0) as usize;
         let mut four = [rows[0], rows[1], rows[2], rows[3]];
-        let mut image = [Row([0; 16]); 8];
-        // SAFETY: come sopra.
-        let image = unsafe { core::slice::from_raw_parts_mut(image.as_mut_ptr().cast::<u8>(), 128) };
-        turn_out(image, |r| r * 8 + 4, &four);
-        let right = (0..16).all(|r| (0..4).all(|c| image[r * 8 + 4 + c] == four[c].0[r]));
+        let image = [const { Cell::new(0) }; 16];
+        turn_out(|r, v| image[r].set(v), &four);
+        let right = (0..16).all(|r| (0..4).all(|c| image[r].get().to_le_bytes()[c] == four[c].0[r]));
         let old = four;
-        turn_in(image, |r| r * 8 + 4, &mut four);
+        turn_in(|r| image[r].get(), &mut four);
         bad[3] += (!right || four.iter().zip(&old).any(|(a, b)| a.0 != b.0)) as usize;
     }
     bad
@@ -413,7 +458,7 @@ fn case(seed: &mut u32, rows: &mut [Row; 6], e: &mut Edge) {
 mod tests {
     use super::*;
     use crate::pie::{self, A0, A1, A2, A3, A4, A5};
-    use alloc::{collections::BTreeMap, vec, vec::Vec};
+    use alloc::{collections::BTreeMap, vec::Vec};
 
     /// Le istruzioni che i filtri usano, con quello che fanno: un interprete, per provarle senza la scheda.
     #[derive(Clone, Copy)]
@@ -543,13 +588,10 @@ mod tests {
     #[test]
     fn girate() {
         assert_eq!(check(3000), [0; 4]);
+        // Il campione (c, r) vale 16r + c.
         let mut out = [Row([0; 16]); 4];
-        let s: Vec<u8> = (0..=255).collect();
-        turn_in(&s, |r| r * 16 + 4, &mut out);
-        assert_eq!((out[0].0[0], out[3].0[0], out[1].0[2]), (4, 7, 37));
-        let mut back = vec![0; 256];
-        turn_out(&mut back, |r| r * 16 + 4, &out);
-        assert!((0..256).all(|i| back[i] == if (4..8).contains(&(i % 16)) { i as u8 } else { 0 }));
+        turn_in(|r| u32::from_le_bytes([0, 1, 2, 3].map(|c| (16 * r + c) as u8)), &mut out);
+        assert_eq!((out[0].0[0], out[3].0[0], out[1].0[2]), (0, 3, 33));
     }
 
     /// Gli esempi di `xespv2p2-valid.s`.

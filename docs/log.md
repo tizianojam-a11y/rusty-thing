@@ -6,6 +6,20 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-21: YouTube a 360p, le scene pesanti
+
+- **Da 20,2 a 24,3 quadri al secondo** in un minuto dello stesso video pesante; i quadri persi scendono dal 19% al 3%. Non sono
+  ancora 25 fissi: ogni tanto una scena ne perde qualcuno (al peggio 10 in 2 secondi, col cambio di scena).
+- **In fretta invece che saltata** (`Job::light`): un'immagine che nessun'altra usa, se ha meno di due quadri di anticipo, si
+  decodifica senza il filtro dei bordi. In quel minuto è toccato a 294 quadri su 1425. La differenza si nota poco (PSNR 50,5 dB di
+  mediana, 42,4 al peggio) e finisce lì. È uguale, bit per bit, al `skip_loop_filter noref` di ffmpeg.
+- **Decodifica più veloce del 13%**, a parità di immagine: filtro dei bordi riscritto attorno ai vettori, moto diretto del
+  macroblocco in un colpo, pesi calcolati solo quando cambiano i riferimenti, azzeramenti vettoriali, meno copie.
+- **Provato e scartato**: il precaricamento automatico della cache delle istruzioni. Rallenta: da 26,1 ms a quadro a 27,1–33,4.
+- **Profilatore**: un campione ogni 2,5 ms invece di 1, così la memoria basta per circa un minuto. Prima si riempiva a metà e
+  sembrava che un core lavorasse meno.
+- Da fare: i pochi quadri che mancano; provare video a 30 quadri al secondo; il lettore anche per i video della microSD.
+
 ## 2026-12-21: YouTube a 360p
 
 - **Il lettore sceglie 360p** (prima 240p). A parità di video si passa da 16,0 a 20,6 quadri al secondo con uno pesante e da 18,4 a

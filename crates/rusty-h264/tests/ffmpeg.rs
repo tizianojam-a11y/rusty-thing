@@ -34,6 +34,11 @@ fn decode(data: &[u8]) -> (usize, u64) {
 
 /// Con `parallel` i lavori si tengono e si fanno tardi, a due a due e dall'ultimo, come se li facesse un altro filo lento.
 fn decode_with(data: &[u8], parallel: bool) -> (usize, u64) {
+    decode_as(data, parallel, false)
+}
+
+/// Con `light` le immagini che nessuna usa per predire restano senza il filtro dei bordi.
+fn decode_as(data: &[u8], parallel: bool, light: bool) -> (usize, u64) {
     let mut d = rusty_h264::Decoder::new();
     d.parallel = parallel;
     d.packed = true;
@@ -68,7 +73,10 @@ fn decode_with(data: &[u8], parallel: bool) -> (usize, u64) {
         d.nal(&data[s + 3..end]).unwrap();
         held.extend(core::iter::from_fn(|| d.job()));
         if held.len() >= 2 {
-            while let Some(j) = held.pop() {
+            while let Some(mut j) = held.pop() {
+                if light {
+                    j.light();
+                }
                 d.done(j.run_with(Some(&mut other)));
             }
         }
@@ -76,7 +84,10 @@ fn decode_with(data: &[u8], parallel: bool) -> (usize, u64) {
     }
     d.flush();
     held.extend(core::iter::from_fn(|| d.job()));
-    while let Some(j) = held.pop() {
+    while let Some(mut j) = held.pop() {
+        if light {
+            j.light();
+        }
         d.done(j.run());
     }
     take(&mut d);
@@ -228,6 +239,12 @@ fn quadri_b_piramide_pesi_e_riferimenti() {
 #[test]
 fn come_youtube_360p() {
     assert_eq!(decode(include_bytes!("data/prova-360.264")), (90, 0xc9921efe96426b76));
+}
+
+/// In fretta: come `ffmpeg -skip_loop_filter noref`, bit per bit. Cambiano 43 quadri su 90.
+#[test]
+fn senza_filtro_in_ritardo() {
+    assert_eq!(decode_as(include_bytes!("data/prova-360.264"), true, true), (90, 0xe729ab6a90d3c98b));
 }
 
 #[test]

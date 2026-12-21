@@ -42,6 +42,8 @@ pub struct Picture {
     /// File di macroblocchi già filtrate, e coppie di righe già copiate nel formato del PPA.
     pub filtered: usize,
     pub copied: usize,
+    /// Senza il filtro dei bordi: vedi [`crate::Job::light`].
+    pub light: bool,
 }
 
 const PCM: u8 = 3;
@@ -64,6 +66,18 @@ const B_SUB: [(u8, usize, usize); 13] =
     [(0, 2, 2), (1, 2, 2), (2, 2, 2), (3, 2, 2), (1, 2, 1), (1, 1, 2), (2, 2, 1), (2, 1, 2), (3, 2, 1), (3, 1, 2), (1, 1, 1), (2, 1, 1), (3, 1, 1)];
 const P_SUB: [(usize, usize); 4] = [(2, 2), (2, 1), (1, 2), (1, 1)];
 
+/// I coefficienti di un blocco 4x4.
+#[repr(C, align(16))]
+struct Coef([i32; 16]);
+
+impl Coef {
+    #[inline(always)]
+    fn clear(&mut self) {
+        // SAFETY: 64 byte allineati a 16, e lo zero è un `i32`.
+        unsafe { crate::edges::fill::<4>((&raw mut self.0).cast(), false) };
+    }
+}
+
 fn median(a: i16, b: i16, c: i16) -> i16 {
     a.max(b).min(a.min(b).max(c))
 }
@@ -85,10 +99,10 @@ pub struct Slice<'a, 'b> {
     done: u16,
     /// Diretto spaziale del macroblocco: indici e vettori, se già calcolati.
     spatial: Option<([i8; 2], [[i16; 2]; 2])>,
-    coef: [[i32; 16]; 16],
+    coef: [Coef; 16],
     dc: [i32; 16],
     cdc: [[i32; 4]; 2],
-    cac: [[[i32; 16]; 4]; 2],
+    cac: [[Coef; 4]; 2],
     /// Quali blocchi hanno coefficienti: `coef` (bit `r`), `cac` (bit `cc * 4 + b`), `cdc` (bit `cc`). Le tabelle valgono
     /// solo dove il bit è acceso: così non si azzerano a ogni macroblocco (memset era il 6% sulla scheda).
     nz: u16,
@@ -100,6 +114,8 @@ pub struct Slice<'a, 'b> {
     /// azzerano a ogni blocco.
     bufs: [inter::Buf; 2],
     scratch: inter::Scratch,
+    /// I pesi dell'ultima coppia di riferimenti (vedi [`Slice::weights`]).
+    mix: (Option<[i8; 2]>, [Mix; 3]),
     /// Che cosa fare mentre si aspettano le righe di un riferimento ancora in lavorazione ([`crate::relay`]).
     pub idle: fn(),
 }
@@ -164,9 +180,10 @@ fn levels(c: &mut Cabac, cat: usize, max: usize, mut put: impl FnMut(usize, i32)
 
 /// I livelli di un blocco 4x4 in `b`, in ordine di riga e già scalati con le matrici piatte (8.5.6, 8.5.12.1):
 /// `c * 16 * v << qP / 6 >> 4`, che è esatto. La lista comincia dal coefficiente `16 - max`.
-fn block(c: &mut Cabac, cat: usize, max: usize, qp: i32, b: &mut [i32; 16]) -> u32 {
+fn block(c: &mut Cabac, cat: usize, max: usize, qp: i32, b: &mut Coef) -> u32 {
     let (norm, s) = (&NORM[(qp % 6) as usize], qp / 6);
-    *b = [0; 16];
+    b.clear();
+    let b = &mut b.0;
     levels(c, cat, max, |i, v| {
         let k = ZIGZAG[(16 - max + i) & 15];
         b[k] = (v * norm[k]) << s;
@@ -195,16 +212,17 @@ impl<'a, 'b> Slice<'a, 'b> {
             last_dqp: false,
             done: 0,
             spatial: None,
-            coef: [[0; 16]; 16],
+            coef: [const { Coef([0; 16]) }; 16],
             dc: [0; 16],
             cdc: [[0; 4]; 2],
-            cac: [[[0; 16]; 4]; 2],
+            cac: [const { [const { Coef([0; 16]) }; 4] }; 2],
             nz: 0,
             only: 0,
             cnz: 0,
             cdcnz: 0,
             bufs: [const { inter::Buf([0; 256 + inter::MARGIN]) }; 2],
             scratch: inter::Scratch::default(),
+            mix: (None, [Mix::Plain; 3]),
             idle: core::hint::spin_loop,
         })
     }
@@ -747,7 +765,7 @@ impl<'a, 'b> Slice<'a, 'b> {
             recon::dc_add(dc, &mut p.data, at, w);
             return;
         }
-        let c = &mut self.coef[r];
+        let c = &mut self.coef[r].0;
         if self.only >> r & 1 == 1 {
             recon::dc_add(c[0], &mut p.data, at, w);
             return;
@@ -760,6 +778,9 @@ impl<'a, 'b> Slice<'a, 'b> {
 
     fn add_chroma(&mut self) {
         crate::skip!(4);
+        if self.cnz == 0 && self.cdcnz == 0 {
+            return;
+        }
         for cc in 0..2 {
             for b in 0..4 {
                 let dc = if self.cdcnz >> cc & 1 != 0 { self.cdc[cc][b] } else { 0 };
@@ -770,7 +791,7 @@ impl<'a, 'b> Slice<'a, 'b> {
                     recon::dc_add(dc, &mut p.data, at, w);
                     continue;
                 }
-                let c = &mut self.cac[cc][b];
+                let c = &mut self.cac[cc][b].0;
                 c[0] = dc;
                 recon::idct_add(c, &mut p.data, at, w);
             }
@@ -782,33 +803,34 @@ impl<'a, 'b> Slice<'a, 'b> {
         !self.pps.constrained_intra || self.pic.mbs[a].intra != 0
     }
 
-    /// `n` campioni sopra, `rows` a sinistra.
+    /// `n` campioni sopra, `rows` a sinistra, in `near`: quelli che non ci sono restano com'erano, e chi predice non li legge.
     #[allow(clippy::too_many_arguments)]
-    fn near(&self, plane: usize, x0: usize, y0: usize, n: usize, rows: usize, top: bool, left: bool, corner: bool) -> Near {
+    fn near(&self, plane: usize, x0: usize, y0: usize, n: usize, rows: usize, top: bool, left: bool, corner: bool, near: &mut Near) {
         let p = &self.pic.planes[plane];
-        let mut near = Near { top: [0; 16], left: [0; 16], corner: 0, has_top: top, has_left: left };
+        (near.has_top, near.has_left) = (top, left);
         if top {
             let at = (y0 - 1) * p.width + x0;
-            near.top[..n].copy_from_slice(&p.data[at..at + n]);
+            inter::copy_row(&mut near.top[..n], &p.data[at..at + n]);
         }
         if left {
-            for y in 0..rows {
-                near.left[y] = p.data[(y0 + y) * p.width + x0 - 1];
+            let col = &p.data[y0 * p.width + x0 - 1..];
+            for (l, &v) in near.left[..rows].iter_mut().zip(col.iter().step_by(p.width)) {
+                *l = v;
             }
         }
         if corner {
             near.corner = p.data[(y0 - 1) * p.width + x0 - 1];
         }
-        near
     }
 
     fn reconstruct_intra(&mut self, i16: Option<u8>) {
         crate::skip!(8);
         let (x0, y0) = (self.mx as usize * 16, self.my as usize * 16);
+        let mut near = Near { top: [0; 16], left: [0; 16], corner: 0, has_top: false, has_left: false };
         let ok = |s: &Self, a: Option<usize>| a.is_some_and(|a| s.intra_ok(a));
         if let Some(mode) = i16 {
             let (t, l, c) = (ok(self, self.mb_at(0, -1)), ok(self, self.mb_at(-1, 0)), ok(self, self.mb_at(-1, -1)));
-            let near = self.near(0, x0, y0, 16, 16, t, l, c);
+            self.near(0, x0, y0, 16, 16, t, l, c, &mut near);
             let p = &mut self.pic.planes[0];
             let w = p.width;
             recon::intra16(mode, &near, &mut p.data, y0 * w + x0, w);
@@ -827,7 +849,7 @@ impl<'a, 'b> Slice<'a, 'b> {
                 let c = okb(self, self.blk_ab(x - 1, y - 1));
                 let tr = okb(self, self.blk(x + 1, y - 1));
                 let (px, py) = (x0 + bx * 4, y0 + by * 4);
-                let mut near = self.near(0, px, py, if tr { 8 } else { 4 }, 4, t, l, c);
+                self.near(0, px, py, if tr { 8 } else { 4 }, 4, t, l, c, &mut near);
                 if t && !tr {
                     let v = near.top[3];
                     near.top[4..8].fill(v);
@@ -843,7 +865,7 @@ impl<'a, 'b> Slice<'a, 'b> {
         let (t, l, c) = (ok(self, self.mb_at(0, -1)), ok(self, self.mb_at(-1, 0)), ok(self, self.mb_at(-1, -1)));
         let mode = self.mb().chroma_mode;
         for k in 1..3 {
-            let near = self.near(k, x0 / 2, y0 / 2, 8, 8, t, l, c);
+            self.near(k, x0 / 2, y0 / 2, 8, 8, t, l, c, &mut near);
             let p = &mut self.pic.planes[k];
             let w = p.width;
             recon::intra_chroma(mode, &near, &mut p.data, (y0 / 2) * w + x0 / 2, w);
@@ -866,10 +888,8 @@ impl<'a, 'b> Slice<'a, 'b> {
             self.predict(Part { x: 0, y: 0, w: 4, h: 4, pred: 1 });
         } else {
             self.mb_mut().direct16 = true;
-            for k in 0..4 {
-                self.direct8x8(k);
-            }
-            self.predict_direct(0..4);
+            let whole = self.direct16();
+            self.predict_direct16(whole);
         }
         Ok(())
     }
@@ -948,6 +968,15 @@ impl<'a, 'b> Slice<'a, 'b> {
     fn set_motion(&mut self, list: usize, p: Part, refi: i8, mv: [i16; 2], explicit: bool) {
         let id = if refi >= 0 { self.refs[list].get(refi as usize).map_or(u32::MAX, |f| f.id) } else { u32::MAX };
         let m = self.mb_mut();
+        if p.w * p.h == 16 {
+            m.mv[list] = [mv; 16];
+            m.refi[list] = [refi; 4];
+            m.refid[list] = [id; 4];
+            if explicit {
+                m.explicit[list] = 15;
+            }
+            return;
+        }
         for y in p.y..p.y + p.h {
             for x in p.x..p.x + p.w {
                 m.mv[list][y * 4 + x] = mv;
@@ -966,13 +995,11 @@ impl<'a, 'b> Slice<'a, 'b> {
         if b && t == 0 {
             // B_Direct_16x16.
             self.mb_mut().direct16 = true;
-            for k in 0..4 {
-                self.direct8x8(k);
-            }
+            let whole = self.direct16();
             let cbp = self.cbp();
             self.mb_mut().cbp = cbp;
             self.residual(false)?;
-            self.predict_direct(0..4);
+            self.predict_direct16(whole);
             self.add_inter();
             return Ok(());
         }
@@ -1152,8 +1179,10 @@ impl<'a, 'b> Slice<'a, 'b> {
     }
 
     fn add_inter(&mut self) {
-        for r in 0..16 {
-            self.add_luma(r, false);
+        let mut left = self.nz;
+        while left != 0 {
+            self.add_luma(left.trailing_zeros() as usize, false);
+            left &= left - 1;
         }
         self.add_chroma();
     }
@@ -1177,12 +1206,29 @@ impl<'a, 'b> Slice<'a, 'b> {
         }
     }
 
-    fn direct8x8(&mut self, k: usize) {
-        if self.h.direct_spatial {
-            self.spatial8x8(k);
-        } else {
-            self.temporal8x8(k);
+    /// Il moto diretto di tutto il macroblocco. Vero se è uno solo: allora lo si predice in un pezzo.
+    fn direct16(&mut self) -> bool {
+        // Un colocato intra, o con un moto solo (lo ha già segnato il suo filtro dei bordi), vale per tutti i blocchi.
+        if self.refs[1].first().is_none_or(|col| col.col[self.cur].intra != 0 || col.col[self.cur].one) {
+            self.direct(Part { x: 0, y: 0, w: 4, h: 4, pred: 0 });
+            return true;
         }
+        (0..4).for_each(|k| self.direct8x8(k));
+        false
+    }
+
+    fn direct8x8(&mut self, k: usize) {
+        let (x0, y0, n) = ((k & 1) * 2, (k >> 1) * 2, self.direct_step());
+        for y in (y0..y0 + 2).step_by(n) {
+            for x in (x0..x0 + 2).step_by(n) {
+                self.direct(Part { x, y, w: n, h: n, pred: 0 });
+            }
+        }
+    }
+
+    /// Il moto diretto di `p`, dal colocato del suo primo blocco.
+    fn direct(&mut self, p: Part) {
+        if self.h.direct_spatial { self.direct_in_space(p) } else { self.direct_in_time(p) }
     }
 
     /// Di quanti blocchi 4x4 in 4x4 cambia il moto diretto: con `direct_8x8_inference` tutto l'8x8 prende quello di un angolo.
@@ -1190,7 +1236,7 @@ impl<'a, 'b> Slice<'a, 'b> {
         if self.sps.direct_8x8_inference { 2 } else { 1 }
     }
 
-    fn spatial8x8(&mut self, k: usize) {
+    fn direct_in_space(&mut self, p: Part) {
         let (refs, mvs) = match self.spatial {
             Some(s) => s,
             None => {
@@ -1221,65 +1267,52 @@ impl<'a, 'b> Slice<'a, 'b> {
                 (refs, mvs)
             }
         };
-        let (x0, y0) = ((k & 1) * 2, (k >> 1) * 2);
         let long = self.refs[1].first().is_none_or(|f| f.long_term);
-        let n = self.direct_step();
-        for y in (y0..y0 + 2).step_by(n) {
-            for x in (x0..x0 + 2).step_by(n) {
-                let i = y * 4 + x;
-                let (_, mv_col, ref_col, _) = self.colocated(i);
-                let zero = !long && ref_col == 0 && (-1..=1).contains(&mv_col[0]) && (-1..=1).contains(&mv_col[1]);
-                for list in 0..2 {
-                    let mv = if refs[list] < 0 || (refs[list] == 0 && zero) { [0, 0] } else { mvs[list] };
-                    self.set_motion(list, Part { x, y, w: n, h: n, pred: 0 }, refs[list], mv, false);
-                }
-            }
+        let (_, mv_col, ref_col, _) = self.colocated(p.y * 4 + p.x);
+        let zero = !long && ref_col == 0 && (-1..=1).contains(&mv_col[0]) && (-1..=1).contains(&mv_col[1]);
+        for list in 0..2 {
+            let mv = if refs[list] < 0 || (refs[list] == 0 && zero) { [0, 0] } else { mvs[list] };
+            self.set_motion(list, p, refs[list], mv, false);
         }
     }
 
-    fn temporal8x8(&mut self, k: usize) {
-        let (x0, y0) = ((k & 1) * 2, (k >> 1) * 2);
-        let n = self.direct_step();
-        for y in (y0..y0 + 2).step_by(n) {
-            for x in (x0..x0 + 2).step_by(n) {
-                let i = y * 4 + x;
-                let (_, mv_col, ref_col, id_col) = self.colocated(i);
-                let r0 = if ref_col < 0 { 0 } else { self.refs[0].iter().position(|f| f.id == id_col).unwrap_or(0) as i8 };
-                let pic0 = self.refs[0].get(r0 as usize);
-                let pic1 = self.refs[1].first();
-                let (mut mv0, mut mv1) = (mv_col, [0i16, 0]);
-                if let (Some(p0), Some(p1)) = (pic0, pic1) {
-                    let td = (p1.poc - p0.poc).clamp(-128, 127);
-                    if !p0.long_term && td != 0 {
-                        let tb = (self.pic.poc - p0.poc).clamp(-128, 127);
-                        let tx = (16384 + (td / 2).abs()) / td;
-                        let dsf = ((tb * tx + 32) >> 6).clamp(-1024, 1023);
-                        for c in 0..2 {
-                            mv0[c] = ((dsf * mv_col[c] as i32 + 128) >> 8) as i16;
-                            mv1[c] = mv0[c] - mv_col[c];
-                        }
-                    }
+    fn direct_in_time(&mut self, p: Part) {
+        let (_, mv_col, ref_col, id_col) = self.colocated(p.y * 4 + p.x);
+        let r0 = if ref_col < 0 { 0 } else { self.refs[0].iter().position(|f| f.id == id_col).unwrap_or(0) as i8 };
+        let (mut mv0, mut mv1) = (mv_col, [0i16, 0]);
+        if let (Some(p0), Some(p1)) = (self.refs[0].get(r0 as usize), self.refs[1].first()) {
+            let td = (p1.poc - p0.poc).clamp(-128, 127);
+            if !p0.long_term && td != 0 {
+                let tb = (self.pic.poc - p0.poc).clamp(-128, 127);
+                let tx = (16384 + (td / 2).abs()) / td;
+                let dsf = ((tb * tx + 32) >> 6).clamp(-1024, 1023);
+                for c in 0..2 {
+                    mv0[c] = ((dsf * mv_col[c] as i32 + 128) >> 8) as i16;
+                    mv1[c] = mv0[c] - mv_col[c];
                 }
-                self.set_motion(0, Part { x, y, w: n, h: n, pred: 0 }, r0, mv0, false);
-                self.set_motion(1, Part { x, y, w: n, h: n, pred: 0 }, 0, mv1, false);
             }
         }
+        self.set_motion(0, p, r0, mv0, false);
+        self.set_motion(1, p, 0, mv1, false);
     }
 
     // ---------------------------------------------------------------------------------------------------------------
     // Compensazione del moto.
 
-    fn predict_direct(&mut self, blocks: impl Iterator<Item = usize> + Clone) {
-        // Tutto il macroblocco con lo stesso moto (il caso più comune dei B_Skip): un blocco solo.
-        if blocks.clone().count() == 4 {
-            let m = self.mb();
-            let whole = (0..16).all(|i| m.mv[0][i] == m.mv[0][0] && m.mv[1][i] == m.mv[1][0]) && (0..4).all(|k| m.refi[0][k] == m.refi[0][0] && m.refi[1][k] == m.refi[1][0]);
-            if whole {
-                let pred = (m.refi[0][0] >= 0) as u8 | ((m.refi[1][0] >= 0) as u8) << 1;
-                self.predict(Part { x: 0, y: 0, w: 4, h: 4, pred });
-                return;
-            }
+    /// Un macroblocco tutto diretto; `whole` se si sa già che il moto è uno solo.
+    fn predict_direct16(&mut self, whole: bool) {
+        let m = self.mb();
+        // Il caso più comune dei B_Skip: un blocco solo.
+        let whole = whole || (0..2).all(|l| m.refi[l] == [m.refi[l][0]; 4] && m.mv[l] == [m.mv[l][0]; 16]);
+        if whole {
+            let pred = (m.refi[0][0] >= 0) as u8 | ((m.refi[1][0] >= 0) as u8) << 1;
+            self.predict(Part { x: 0, y: 0, w: 4, h: 4, pred });
+        } else {
+            self.predict_direct(0..4);
         }
+    }
+
+    fn predict_direct(&mut self, blocks: impl Iterator<Item = usize>) {
         for k in blocks {
             let (x0, y0) = ((k & 1) * 2, (k >> 1) * 2);
             let m = self.mb();
@@ -1339,7 +1372,11 @@ impl<'a, 'b> Slice<'a, 'b> {
             ([m.refi[0][k], m.refi[1][k]], [m.mv[0][i], m.mv[1][i]])
         };
         let (r0, r1) = (refi[0], refi[1]);
-        let mixes = self.weights(r0, r1);
+        // I pesi dipendono solo dai due riferimenti, che quasi sempre sono quelli del blocco prima: rifarli ogni volta
+        // costava una divisione a blocco.
+        if self.mix.0 != Some([r0, r1]) {
+            self.mix = (Some([r0, r1]), self.weights(r0, r1));
+        }
         let (bx, by) = (self.mx * 16 + p.x as i32 * 4, self.my * 16 + p.y as i32 * 4);
         let (w, h) = (p.w * 4, p.h * 4);
         let refs: [Option<&Frame>; 2] = core::array::from_fn(|l| if refi[l] < 0 { None } else { self.refs[l].get(refi[l] as usize).copied() });
@@ -1348,7 +1385,7 @@ impl<'a, 'b> Slice<'a, 'b> {
                 f.rows.need(by + (mv[1] as i32 >> 2) + h as i32 + 2, self.idle);
             }
         }
-        let Slice { pic, bufs, scratch, .. } = self;
+        let Slice { pic, bufs, scratch, mix: (_, mixes), .. } = self;
         for plane in 0..3 {
             #[cfg(feature = "profile")]
             if plane > 0 && crate::profile::off(16) {

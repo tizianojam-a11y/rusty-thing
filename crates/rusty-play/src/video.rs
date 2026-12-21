@@ -78,14 +78,27 @@ fn spent(at: u64, job: &Job) -> bool {
     job.spare() && stage::past(at as i64 + FRAME_US - SPARE_US.load(Ordering::Relaxed) as i64)
 }
 
+/// Un'immagine da fare in fretta, senza il filtro dei bordi: serve solo a sé stessa e, cominciata adesso, finirebbe con meno
+/// di due quadri di anticipo. Quando si è in pari sono quattro o cinque, e l'immagine è quella piena.
+fn tight(at: u64, job: &Job) -> bool {
+    job.spare() && stage::past(at as i64 - 2 * FRAME_US - SPARE_US.load(Ordering::Relaxed) as i64)
+}
+
+/// Quante se ne sono fatte così dall'inizio del video.
+static LIGHT: AtomicU32 = AtomicU32::new(0);
+
 /// Decodifica o salta un'immagine, e tiene il conto del tempo. Lo fanno tutti e due i core.
-fn finish(at: u64, job: Job, mover: Option<&mut Mover>, each: &mut rusty_h264::Each) -> Done {
+fn finish(at: u64, mut job: Job, mover: Option<&mut Mover>, each: &mut rusty_h264::Each) -> Done {
     if spent(at, &job) {
         // Se le scene tornano leggere bisogna accorgersene: la stima cala un po' a ogni salto.
         SPARE_US.try_update(Ordering::Relaxed, Ordering::Relaxed, |old| Some(old - old / 16)).ok();
         return job.skip();
     }
     let (t, spare) = (rusty_sdk::now(), job.spare());
+    if tight(at, &job) {
+        job.light();
+        LIGHT.fetch_add(1, Ordering::Relaxed);
+    }
     let done = job.run_between(mover, each);
     if spare {
         let us = (rusty_sdk::now() - t) as u32;
@@ -107,6 +120,11 @@ fn busy<R>(f: impl FnOnce() -> R) -> R {
 /// Il lavoro del secondo core dall'inizio del video.
 pub fn side_us() -> u32 {
     SIDE_US.load(Ordering::Relaxed)
+}
+
+/// Le immagini fatte senza il filtro dei bordi, per non perderle.
+pub fn light() -> u32 {
+    LIGHT.load(Ordering::Relaxed)
 }
 
 /// Memoria lasciata a tutto il resto dell'app mentre si guarda: rete, indice dei campioni, interfaccia. I posti per i
@@ -148,6 +166,7 @@ impl Video {
         ON.store(true, Ordering::Release);
         SIDE_US.store(0, Ordering::Relaxed);
         SPARE_US.store(0, Ordering::Relaxed);
+        LIGHT.store(0, Ordering::Relaxed);
         aside::start(move |side| {
             while ON.load(Ordering::Acquire) {
                 match TALK.with(|t| t.todo.pop_front()) {

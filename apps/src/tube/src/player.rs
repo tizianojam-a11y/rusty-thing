@@ -435,7 +435,7 @@ impl Play {
     pub fn load_report(&self) -> String {
         let (s, side) = (&self.video.stats, rusty_play::video::side_us());
         let lost = &s.lost[..(self.clock() as usize / 2_000_000 + 1).min(s.lost.len())];
-        alloc::format!("secondo core al lavoro {} ms, atteso {} ms; persi ogni 2 s {lost:?}", side / 1000, s.wait_us / 1000)
+        alloc::format!("secondo core al lavoro {} ms, atteso {} ms; {} in fretta; persi ogni 2 s {lost:?}", side / 1000, s.wait_us / 1000, rusty_play::video::light())
     }
 
     /// Una riga per il registro sul suono (il registro taglia le righe lunghe).
