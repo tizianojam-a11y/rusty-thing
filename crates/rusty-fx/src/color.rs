@@ -39,6 +39,20 @@ pub fn scale(c: u16, a: u32) -> u16 {
     pack(spread(c) * a >> 5)
 }
 
+/// Scurisce una fila di punti a `a` trentaduesimi, il velo sotto le scritte e le pause. Come [`scale`], ma due punti alla
+/// volta: le sei componenti di due punti stanno in due parole con lo spazio per il prodotto, e bastano due moltiplicazioni.
+pub fn dim(row: &mut [u16], a: u32) {
+    const ONE: u32 = 0x07E0_F81F;
+    // SAFETY: ogni coppia di `u16` è un `u32` buono, e `align_to_mut` pensa all'allineamento.
+    let (first, pairs, last) = unsafe { row.align_to_mut::<u32>() };
+    for p in pairs {
+        *p = ((*p & ONE) * a >> 5) & ONE | ((*p >> 5) & (!ONE >> 5)) * a & !ONE;
+    }
+    for p in first.iter_mut().chain(last) {
+        *p = scale(*p, a);
+    }
+}
+
 /// La somma di due luci: ogni canale si ferma al massimo.
 #[inline]
 pub fn add(a: u16, b: u16) -> u16 {
@@ -109,14 +123,6 @@ pub fn split(c: u16) -> (u32, u32, u32) {
     (r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2)
 }
 
-/// Scurisce una fila di punti a `a` trentaduesimi: il velo sotto le scritte e le pause.
-#[inline]
-pub fn dim(line: &mut [u16], a: u32) {
-    for p in line {
-        *p = scale(*p, a);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,6 +160,19 @@ mod tests {
             add_all(&mut buf[offset..offset + 67], 0x9A3C);
             for i in 0..67 {
                 assert_eq!(buf[offset + i], add(line[i], 0x9A3C), "{i}");
+            }
+        }
+    }
+
+    #[test]
+    fn una_fila_scurita_e_ogni_punto_scurito() {
+        let all: std::vec::Vec<u16> = (0..=u16::MAX).collect();
+        for a in 0..=32 {
+            // Anche da un indirizzo dispari, e accoppiati in altro modo.
+            for from in 0..2 {
+                let mut row = all.clone();
+                dim(&mut row[from..], a);
+                assert!(row[from..].iter().zip(&all[from..]).all(|(r, &p)| *r == scale(p, a)), "{a}");
             }
         }
     }

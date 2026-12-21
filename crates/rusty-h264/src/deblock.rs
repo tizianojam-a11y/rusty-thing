@@ -407,7 +407,10 @@ pub fn rows(pic: &mut Picture, chroma_offset: [i32; 2], to: usize, mut mover: Op
                 bs[0] = strengths(p, q, dir, 0);
             }
             if !still {
-                (1..4).for_each(|e| bs[e] = strengths(q, q, dir, e));
+                // Con la trasformata 8x8 dentro c'è solo il bordo di mezzo.
+                for e in if q.t8 { 2..3 } else { 1..4 } {
+                    bs[e] = strengths(q, q, dir, e);
+                }
             }
             if bs == [0; 4] {
                 continue;

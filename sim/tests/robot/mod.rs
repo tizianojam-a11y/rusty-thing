@@ -107,6 +107,11 @@ impl Robot {
         Self::launch(reader, false, main, (document, b""), &[])
     }
 
+    /// Come [`Robot::open`], per un file che parte da solo, come un film: non aspetta lo schermo fermo.
+    pub fn open_live(reader: Reader, main: fn(App), document: &str) -> (Self, thread::JoinHandle<u32>) {
+        Self::launch_full(reader, false, main, (document, b""), &[], "", false)
+    }
+
     fn launch(reader: Reader, english: bool, main: fn(App), start: (&str, &[u8]), opens: &'static [&'static str]) -> (Self, thread::JoinHandle<u32>) {
         Self::launch_with(reader, english, main, start, opens, "")
     }

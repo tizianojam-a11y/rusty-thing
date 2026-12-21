@@ -21,7 +21,7 @@ microSD ([avvio-sd.md](avvio-sd.md)) o dal PC ([avvio-usb.md](avvio-usb.md)), le
 | 2 Display, touch, simulatore | 60 quadri/s, touch sotto 20 ms | ✅ 60 quadri/s, massimo 10,7 ms | - |
 | 3 PPU e audio | Rusty-troopers a 60 quadri/s, audio senza scatti | 🔶 PPU fatta; giochi scritti (Rusty-troopers, Rustis, Rusty-Cat) | audio (👤 cassa); costo per quadro dei giochi misurato sul tablet |
 | 4 Rete, app, launcher | app da SD | 🔶 Wi-Fi, Bluetooth LE, TLS 1.3, schermata iniziale, app isolate installate dalla microSD | Ethernet; HTTP, WebSocket, mDNS |
-| 5 Media e camera | 480p a 30 quadri/s, streaming 1080p | 🔶 camera a 30 quadri/s, JPEG del chip, app Foto e Video (MJPEG) | video 480p e H.264: tappa F |
+| 5 Media e camera | 480p a 30 quadri/s, streaming 1080p | 🔶 camera a 30 quadri/s, JPEG del chip, app Foto e Video (MJPEG, e film H.264 a 360p) | video 480p e H.264: tappa F |
 | 6 Maturazione | aggiornamento con ritorno indietro, una settimana senza riavvii | 🔶 si rialza da solo dopo un errore (C8); sistema sulla microSD con la copia di prima | firme, prova lunga: tappa G |
 
 Rispetto alla specifica iniziale cambia l'ordine, scelta del progetto (2026-12-15): **prima un sistema che si usa, i giochi dopo**.
@@ -124,7 +124,7 @@ I passi si scrivono quando la tappa si avvicina, sui numeri di quel momento.
     prima arrivava a 10), poi il traguardo e il cartello del livello dopo; dopo il terzo il gatto è a casa. Il quadro si disegna
     fra due passi del gioco, secondo l'ora. Mancano gli scenari nuovi dei livelli 2 e 3 (da approvare a parole) e le misure sul tablet.
   - ⬜ **Un quarto gioco pensato per il gamepad**, non per il tocco, dopo i tre di oggi.
-  - ⬜ video 480p; H.264; **webcam USB**, un'app che fa vedere la camera al PC (usa il driver USB di B5 e il JPEG del chip; parte solo
+  - 🔶 film H.264 dalla microSD: fluidi a 360p, a 480p metà dei quadri; registrazioni AVI da accelerare col PPA; ⬜ **webcam USB**, un'app che fa vedere la camera al PC (usa il driver USB di B5 e il JPEG del chip; parte solo
     se la si apre, e si vede che è accesa). Moduli: `apps/*`, `rusty-media`.
 - **G** ⬜: firme, orologio a batteria, consumi e batteria, core a basso consumo, una settimana senza riavvii. **Nessun eFuse** sulla
   scheda di sviluppo.

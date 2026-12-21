@@ -167,18 +167,20 @@ fn over(end: sockets::End) -> Error {
     }
 }
 
-/// Il prossimo stato delle dita: uno a quadro, così un tocco breve arriva all'app anche se è durato meno di un quadro.
-fn fingers() -> TouchState {
-    super::take_fingers().0.0
+/// Il prossimo stato delle dita: uno a quadro, così un tocco breve arriva all'app anche se è durato meno di un quadro. Avanza
+/// solo per chi lo dà all'app (`next`): se no, mandando un quadro se ne perdeva uno, e coi quadri lenti un tocco intero
+/// (2026-12-21).
+fn fingers(next: bool) -> TouchState {
+    if next { super::take_fingers().0.0 } else { super::seen_fingers() }
 }
 
 impl Front<'_> {
     /// Segue il risparmio dello schermo e restituisce le dita che l'app può vedere. Al buio si ferma qui: l'app riparte
-    /// quando qualcuno tocca lo schermo.
-    fn look(&mut self) -> TouchState {
+    /// quando qualcuno tocca lo schermo. `next`: si passa allo stato dopo.
+    fn look(&mut self, mut next: bool) -> TouchState {
         loop {
             let now = rt::now();
-            let (touch, light) = self.stage.idle.step(&fingers(), &service::gamepad(), now);
+            let (touch, light) = self.stage.idle.step(&fingers(next), &service::gamepad(), now);
             self.held &= touch.count > 0;
             // Come nei menu: dal PC la luce scende solo ai picchi della radio.
             let full = super::fed_light(self.stage.brightness, super::strain());
@@ -201,12 +203,13 @@ impl Front<'_> {
             }
             // Al buio la camera si spegne: si guarda solo ciò che si vede.
             crate::camera::want(None);
+            next = true;
             rt::park_until(now + 1_000_000);
         }
     }
 
     fn show(&mut self) -> Result<u32, Error> {
-        self.look();
+        self.look(false);
         self.video_done();
         // L'anteprima va sopra a ciò che l'app ha disegnato, nel rettangolo che lei lascia libero.
         if let (Some((x, y, _)), Some(preview)) = (self.eye, self.stage.preview.as_deref_mut())
@@ -244,7 +247,7 @@ impl Front<'_> {
     }
 
     fn input(&mut self) -> Input {
-        let (touch, pad) = (self.look(), service::gamepad());
+        let (touch, pad) = (self.look(true), service::gamepad());
         let mut input = Input {
             count: touch.active().len() as u16,
             left: pad.left.into(),
@@ -336,14 +339,25 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
         if long as usize > file::PATH || size as usize > abi::STATE {
             return Err(Error::Value);
         }
-        let (path, n) = self.read::<{ file::PATH }>(path, long)?;
-        let path = &path[..n];
-        let (state, n) = self.read::<{ abi::STATE }>(state, size)?;
-        if core::str::from_utf8(path).ok().and_then(self.front.as_ref().ok_or(Error::Busy)?.stage.opener).is_none() {
+        if !self.memory.holds(path, long, false) || !self.memory.holds(state, size, false) {
+            return Err(Error::Pointer);
+        }
+        let stage = &mut self.front.as_mut().ok_or(Error::Busy)?.stage;
+        // Vanno dritti al loro posto, in PSRAM: con due copie sulla pila, e sotto la lettura delle schede delle app, la pila
+        // di `main` finiva (2026-12-21).
+        let (to_path, to_state) = stage.baton.room(long as usize, size as usize);
+        // SAFETY: memoria dell'app, controllata qui sopra, e sempre mappata per il kernel. Se l'altro filo la sta scrivendo si
+        // leggono byte qualunque, e vanno bene tutti.
+        unsafe {
+            (path as *const u8).copy_to_nonoverlapping(to_path.as_mut_ptr(), to_path.len());
+            (state as *const u8).copy_to_nonoverlapping(to_state.as_mut_ptr(), to_state.len());
+        }
+        let path = stage.baton.path().ok_or(Error::Name)?;
+        if (stage.opener)(path).is_none() {
             return Err(Error::NotFound);
         }
-        let front = self.front.as_mut().ok_or(Error::Busy)?;
-        if front.stage.baton.pass(path, &state[..n]) { Ok(()) } else { Err(Error::Name) }
+        stage.baton.pass();
+        Ok(())
     }
 
     fn file(&mut self, at: u32, len: u32) -> Result<u32, Error> {
@@ -695,6 +709,21 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
         }
     }
 
+    /// Righe del framebuffer in cui l'app disegna, da rileggere: [`call::UNDER`].
+    fn under(&mut self, at: u32, len: u32) -> Result<u32, Error> {
+        let front = self.front.as_mut().ok_or(Error::Busy)?;
+        front.video_done();
+        let screen = front.stage.panel.back_buffer().as_ptr_range();
+        let (at, len) = (at as usize, len as usize);
+        if at % 128 != 0 || len % 128 != 0 || at < screen.start as usize || at > screen.end as usize || len > screen.end as usize - at {
+            return Err(Error::Pointer);
+        }
+        // SAFETY: righe di cache intere del framebuffer dell'app, controllate qui sopra. Lì scrivono solo i DMA: la cache non ha
+        // niente da salvare, e se l'app ci ha scritto a mano perde solo quello.
+        rusty_bsp::cache::discard(unsafe { core::slice::from_raw_parts_mut(at as *mut u8, len) });
+        Ok(0)
+    }
+
     fn filed(&mut self, at: u32, len: u32) -> Result<u32, Error> {
         let len = len.min(size_of::<file::Answer>() as u32);
         if self.front.is_none() {
@@ -720,7 +749,7 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
             call::PARK => {
                 let mut until = a as u64 | (b as u64) << 32;
                 if let Some(front) = &mut self.front {
-                    front.look();
+                    front.look(false);
                     // Lo schermo si abbassa anche se l'app dorme.
                     until = until.min(front.stage.idle.deadline(rt::now()).unwrap_or(u64::MAX));
                 }
@@ -784,6 +813,7 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
             call::SNAP => one(self.snap(a, b, c)),
             call::SOUND => one(self.sound(a, b, c)),
             call::VIDEO => one(self.video(a, b)),
+            call::UNDER => one(self.under(a, b)),
             _ => Err(Error::Unknown),
         }
     }

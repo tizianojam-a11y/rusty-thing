@@ -7,7 +7,6 @@
 #[repr(C, align(16))]
 pub struct Mb {
     pub mv: [[[i16; 2]; 16]; 2],
-    pub mvd: [[[u8; 2]; 16]; 2],
     /// Il quadro di riferimento per blocco 8x8 (il suo numero), `u32::MAX` se nessuno.
     pub refid: [[u32; 4]; 2],
     pub modes: [i8; 16],
@@ -30,14 +29,16 @@ pub struct Mb {
     pub chroma_mode: u8,
     /// Per blocco 8x8, se la lista è usata con indice e vettore scritti (non diretto).
     pub explicit: [u8; 2],
+    /// La luma va a blocchi 8x8 (`transform_size_8x8_flag`).
+    pub t8: bool,
     /// Un moto solo per tutto il macroblocco. Lo scrive il filtro dei bordi quando ci passa.
     pub one: bool,
 }
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(offset_of!(Mb, mv) == 0 && offset_of!(Mb, mvd) == 128 && offset_of!(Mb, refid) == 192);
-    assert!(offset_of!(Mb, modes) == 224 && offset_of!(Mb, refi) == 240 && offset_of!(Mb, slice) == 248 && offset_of!(Mb, cbf) == 252);
+    assert!(offset_of!(Mb, mv) == 0 && offset_of!(Mb, refid) == 128);
+    assert!(offset_of!(Mb, modes) == 160 && offset_of!(Mb, refi) == 176 && offset_of!(Mb, slice) == 184 && offset_of!(Mb, cbf) == 188);
 };
 
 impl Mb {
@@ -45,13 +46,13 @@ impl Mb {
     /// del tempo sulla scheda). Il pattern elenca tutti i campi: uno nuovo non si dimentica.
     pub fn reset(&mut self, slice: u32) {
         let at = (&raw mut *self).cast::<u8>();
-        // SAFETY: i primi 256 byte sono i campi da `mv` a `cbf` (qui sopra), tutti di interi: zero e tutti uni valgono.
+        // SAFETY: i primi 192 byte sono i campi da `mv` a `cbf` (qui sopra), tutti di interi: zero e tutti uni valgono.
         // `slice` e `cbf`, in fondo, si scrivono qui sotto.
         unsafe {
-            crate::edges::fill::<12>(at, false);
-            crate::edges::fill::<4>(at.add(192), true);
+            crate::edges::fill::<8>(at, false);
+            crate::edges::fill::<4>(at.add(128), true);
         }
-        let Mb { mv: _, mvd: _, refid: _, modes: _, refi: _, slice: s, cbf, intra, skip, direct16, cbp, qp, qpc, chroma_mode, explicit, one } = self;
+        let Mb { mv: _, refid: _, modes: _, refi: _, slice: s, cbf, intra, skip, direct16, cbp, qp, qpc, chroma_mode, explicit, t8, one } = self;
         *s = slice;
         *cbf = 0;
         *intra = 0;
@@ -62,6 +63,7 @@ impl Mb {
         *qpc = [0; 2];
         *chroma_mode = 0;
         *explicit = [0; 2];
+        *t8 = false;
         *one = false;
     }
 }
@@ -70,7 +72,6 @@ impl Default for Mb {
     fn default() -> Self {
         Self {
             mv: [[[0; 2]; 16]; 2],
-            mvd: [[[0; 2]; 16]; 2],
             refid: [[u32::MAX; 4]; 2],
             modes: [-1; 16],
             refi: [[-1; 4]; 2],
@@ -84,6 +85,7 @@ impl Default for Mb {
             qpc: [0; 2],
             chroma_mode: 0,
             explicit: [0; 2],
+            t8: false,
             one: false,
         }
     }
@@ -98,7 +100,7 @@ mod tests {
         let mut m: super::Mb = unsafe { core::mem::transmute([1u8; size_of::<super::Mb>()]) };
         m.reset(7);
         let n = super::Mb { slice: 7, ..Default::default() };
-        assert_eq!((m.mv, m.mvd, m.refid, m.modes, m.refi, m.slice, m.cbf), (n.mv, n.mvd, n.refid, n.modes, n.refi, 7, 0));
-        assert_eq!((m.intra, m.skip, m.direct16, m.cbp, m.qp, m.qpc, m.chroma_mode, m.explicit, m.one), (0, false, false, 0, 0, [0; 2], 0, [0; 2], false));
+        assert_eq!((m.mv, m.refid, m.modes, m.refi, m.slice, m.cbf), (n.mv, n.refid, n.modes, n.refi, 7, 0));
+        assert_eq!((m.intra, m.skip, m.direct16, m.cbp, m.qp, m.qpc, m.chroma_mode, m.explicit, m.t8, m.one), (0, false, false, 0, 0, [0; 2], 0, [0; 2], false, false));
     }
 }

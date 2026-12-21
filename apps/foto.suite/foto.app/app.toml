@@ -3,6 +3,7 @@ name = Foto
 name.en = Photos
 version = 0.2.0
 main = bin/foto
+opens = jpg jpeg
 card = yes
 camera = yes
 # Le scritte si disegnano coi caratteri veri: un po' di pila per il loro rasterizzatore.

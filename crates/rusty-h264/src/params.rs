@@ -1,5 +1,5 @@
 //! Parametri della sequenza e dell'immagine (7.3.2.1 e 7.3.2.2), intestazione della slice (7.3.3). Si accetta ciò che
-//! serve al profilo Main a quadri interi (e il High senza matrici proprie): il resto dà [`Error::Unsupported`].
+//! serve al profilo Main a quadri interi e al High senza matrici proprie: il resto dà [`Error::Unsupported`].
 
 use alloc::vec::Vec;
 
@@ -207,6 +207,8 @@ pub struct Pps {
     pub deblocking_control: bool,
     pub constrained_intra: bool,
     pub redundant_pic_cnt: bool,
+    /// Il macroblocco può scegliere la trasformata 8x8 (profilo High).
+    pub transform_8x8: bool,
 }
 
 pub fn pps(data: &[u8]) -> Result<Pps, Error> {
@@ -226,12 +228,9 @@ pub fn pps(data: &[u8]) -> Result<Pps, Error> {
     p.constrained_intra = b.flag()?;
     p.redundant_pic_cnt = b.flag()?;
     if b.more() {
-        // Trasformata 8x8 (profilo High): non c'è ancora.
+        p.transform_8x8 = b.flag()?;
         if b.flag()? {
-            return Err(Error::Unsupported);
-        }
-        if b.flag()? {
-            skip_scaling_lists(&mut b, 6)?;
+            skip_scaling_lists(&mut b, if p.transform_8x8 { 8 } else { 6 })?;
         }
         p.chroma_qp_offset[1] = b.se()?;
     }

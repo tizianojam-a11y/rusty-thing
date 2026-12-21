@@ -159,14 +159,20 @@ pub struct Baton<'a> {
 }
 
 impl Baton<'_> {
-    /// Al massimo `PATH` e `STATE` byte. `false` se il percorso non è un testo.
-    pub fn pass(&mut self, path: &[u8], state: &[u8]) -> bool {
-        if core::str::from_utf8(path).is_err() {
-            return false;
-        }
-        self.note.set_path(path);
-        self.note.set_state(state);
+    /// Dove scrivere il percorso e lo stato, lunghi così: al massimo `PATH` e `STATE` byte.
+    pub fn room(&mut self, path: usize, state: usize) -> (&mut [u8], &mut [u8]) {
+        *self.asks = false;
+        (self.note.long.0, self.note.long.1) = (path, state);
+        (&mut self.note.path[..path], &mut self.note.state[..state])
+    }
+
+    /// Il percorso scritto in [`Baton::room`], se è un testo.
+    pub fn path(&self) -> Option<&str> {
+        core::str::from_utf8(&self.note.path[..self.note.long.0]).ok()
+    }
+
+    /// Passa la mano, con ciò che si è scritto in [`Baton::room`].
+    pub fn pass(&mut self) {
         *self.asks = true;
-        true
     }
 }

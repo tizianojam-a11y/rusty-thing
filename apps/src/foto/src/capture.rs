@@ -477,7 +477,7 @@ impl Capture {
         });
         Self {
             kind,
-            base: base(),
+            base: Vec::new(),
             shutters: [shutter(0), shutter(1), shutter(2)],
             shutter_glow: ball.padded(24).blur(10).boost(1.3),
             back: ui::button(Icon::Back, BUTTON_R, None),
@@ -736,7 +736,16 @@ impl Capture {
         event
     }
 
-    /// `last`: la miniatura dell'ultimo scatto, se c'è.
+    /// Il fondo pesa 1,2 MB: si fa la prima volta che si vede, e si lascia quando la memoria serve a un film.
+    pub fn dress(&mut self, on: bool) {
+        if !on {
+            self.base = Vec::new();
+        } else if self.base.is_empty() {
+            self.base = base();
+        }
+    }
+
+    /// Dopo [`Capture::dress`]. `last`: la miniatura dell'ultimo scatto, se c'è.
     pub fn paint(&self, rows: &mut [u16], y0: usize, last: Option<&Image>) {
         let n = rows.len() / W;
         rows.copy_from_slice(&self.base[y0 * W..(y0 + n) * W]);

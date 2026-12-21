@@ -39,6 +39,12 @@ fn main() {
     let script = if usb { "apps-usb.x" } else { "apps.x" };
     println!("cargo:rustc-link-arg=-T{}", root.join("fw/system").join(script).canonicalize().unwrap().display());
     println!("cargo:rerun-if-changed={script}");
+    // `reel` coi filmati dentro (`film-test`): i programmi grandi non ci stanno insieme.
+    println!("cargo:rerun-if-env-changed=REEL");
+    println!("cargo:rustc-check-cfg=cfg(reel)");
+    if env::var("REEL").is_ok_and(|r| !matches!(&*r, "" | "-")) {
+        println!("cargo:rustc-cfg=reel");
+    }
     for part in ["apps/src", "apps/Cargo.toml", "apps/Cargo.lock", "apps/.cargo/config.toml", "crates", "vendor"] {
         println!("cargo:rerun-if-changed={}", root.join(part).display());
     }

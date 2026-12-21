@@ -395,7 +395,15 @@ impl File {
     /// quando `at` è un multiplo di 512 e `room` è grande.
     pub async fn read(&self, at: u64, room: Buffer) -> Result<(Buffer, usize), Error> {
         let len = room.len();
-        let (p, a) = exchange(Parcel { op: file::READ, file: self.held.0, at, data: Some((room, len, true)), ..Parcel::default() }).await;
+        self.read_some(at, room, len).await
+    }
+
+    /// Come [`File::read`], ma solo `len` byte, anche se in `room` ce ne stanno di più. Dopo quelli, in `room`, può esserci
+    /// scritto altro: la microSD dà settori interi, e il DMA vuole righe di cache intere.
+    pub async fn read_some(&self, at: u64, room: Buffer, len: usize) -> Result<(Buffer, usize), Error> {
+        let len = len.min(room.len());
+        let whole = len.next_multiple_of(512).min(room.len());
+        let (p, a) = exchange(Parcel { op: file::READ, file: self.held.0, at, data: Some((room, whole, true)), ..Parcel::default() }).await;
         let a = a?;
         p.data.map(|(room, ..)| (room, (a.value as usize).min(len))).ok_or(Error::Device)
     }

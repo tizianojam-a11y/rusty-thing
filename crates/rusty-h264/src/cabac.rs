@@ -26,6 +26,9 @@ static NEXT_LPS: [u8; 64] = [
     38, 38, 63,
 ];
 
+/// Quanti contesti si usano: da `mb_type` ai livelli dei blocchi 8x8.
+pub const CONTEXTS: usize = 436;
+
 pub struct Cabac<'a> {
     data: &'a [u8],
     /// Il prossimo byte da leggere.
@@ -36,14 +39,14 @@ pub struct Cabac<'a> {
     bits: u32,
     cache: u32,
     /// (pStateIdx << 1) | valMPS.
-    ctx: [u8; 399],
+    ctx: [u8; CONTEXTS],
 }
 
 impl<'a> Cabac<'a> {
     /// Comincia ai dati della slice (`data[at..]`, già allineati al byte), con i contesti per `kind` (0 per le slice I,
     /// altrimenti `cabac_init_idc + 1`) e il QP della slice.
     pub fn new(data: &'a [u8], at: usize, table: usize, qp: i32) -> Result<Self, Error> {
-        let mut c = Self { data, at, range: 510, offset: 0, bits: 0, cache: 0, ctx: [0; 399] };
+        let mut c = Self { data, at, range: 510, offset: 0, bits: 0, cache: 0, ctx: [0; CONTEXTS] };
         let q = qp.clamp(0, 51);
         for (ctx, init) in c.ctx.iter_mut().zip(INIT.iter()) {
             let (m, n) = init[table];

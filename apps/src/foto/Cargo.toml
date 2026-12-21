@@ -14,6 +14,8 @@ rusty-fx = { path = "../../../crates/rusty-fx" }
 rusty-time = { path = "../../../crates/rusty-time" }
 rusty-audio = { path = "../../../crates/rusty-audio" }
 libm = "0.2"
+# Il lettore del sistema, per i film.
+rusty-play = { path = "../../../crates/rusty-play", features = ["board"] }
 
 [[bin]]
 name = "foto"

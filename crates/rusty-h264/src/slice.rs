@@ -8,7 +8,7 @@ use crate::inter::{self, Mix, Plane};
 use crate::mb::Mb;
 use crate::params::{Header, Kind, Pps, Sps};
 use crate::recon::{self, Near};
-use crate::tables::{BLK_XY, NORM, ZIGZAG, qpc};
+use crate::tables::{BLK_XY, LAST8, NORM, NORM8, SIG8, ZIGZAG, ZIGZAG8, qpc};
 
 /// Un quadro decodificato, come riferimento.
 pub struct Frame {
@@ -78,6 +78,12 @@ impl Coef {
     }
 }
 
+/// Le differenze dei vettori di un macroblocco, per lista e blocco: servono solo a scegliere i contesti dei vicini a sinistra e
+/// sopra, nella stessa slice.
+#[derive(Clone, Copy)]
+#[repr(C, align(16))]
+struct Diffs([[[u8; 2]; 16]; 2]);
+
 fn median(a: i16, b: i16, c: i16) -> i16 {
     a.max(b).min(a.min(b).max(c))
 }
@@ -91,6 +97,11 @@ pub struct Slice<'a, 'b> {
     c: Cabac<'a>,
     id: u32,
     cur: usize,
+    /// Le differenze di due file di macroblocchi, quella in corso e quella sopra. Stavano nei macroblocchi di ogni quadro:
+    /// 64 byte l'uno, tenuti per niente (a 854x480, 100 KB a quadro).
+    diffs: Vec<Diffs>,
+    /// Il primo macroblocco della coppia di file (pari e dispari) in corso.
+    pair: usize,
     mx: i32,
     my: i32,
     qp: i32,
@@ -110,6 +121,9 @@ pub struct Slice<'a, 'b> {
     only: u16,
     cnz: u8,
     cdcnz: u8,
+    /// Nei macroblocchi a blocchi 8x8 `nz` e `only` hanno un bit per blocco 8x8, e il blocco `k` sta in `coef[4 * k..]`: qui
+    /// quali righe non sono tutte zero.
+    rows8: [u8; 4],
     /// Le due predizioni di un blocco prima di mescolarle, e la memoria di lavoro: vivono quanto la slice, così non si
     /// azzerano a ogni blocco.
     bufs: [inter::Buf; 2],
@@ -142,40 +156,79 @@ fn levels(c: &mut Cabac, cat: usize, max: usize, mut put: impl FnMut(usize, i32)
         i += 1;
     }
     flags |= 1 << (n - 1);
-    let (mut eq1, mut gt1) = (0usize, 0usize);
+    let mut seen = (0, 0);
     let mut left = flags;
     while left != 0 {
         let i = 31 - left.leading_zeros() as usize;
         left &= !(1 << i);
-        let inc0 = if gt1 != 0 { 0 } else { (1 + eq1).min(4) };
-        let mut v = 0i32;
-        if c.decision(abs + inc0) == 1 {
-            v = 1;
-            let ctx = abs + 5 + gt1.min(4 - (cat == 3) as usize);
-            while v < 14 && c.decision(ctx) == 1 {
-                v += 1;
-            }
-            if v == 14 {
-                let mut k = 0;
-                while c.bypass() == 1 && k < 30 {
-                    v += 1 << k;
-                    k += 1;
-                }
-                while k > 0 {
-                    k -= 1;
-                    v += (c.bypass() as i32) << k;
-                }
-            }
-        }
-        let level = v + 1;
-        if level == 1 {
-            eq1 += 1;
-        } else {
-            gt1 += 1;
-        }
-        put(i, if c.bypass() == 1 { -level } else { level });
+        put(i, level(c, abs, 4 - (cat == 3) as usize, &mut seen));
     }
     flags
+}
+
+/// Un livello col segno (`coeff_abs_level_minus1` e `coeff_sign_flag`). `seen`: quanti da 1 e quanti più grandi ci sono già
+/// stati nel blocco (9-23 e 9-24).
+#[inline(always)]
+fn level(c: &mut Cabac, abs: usize, most: usize, (eq1, gt1): &mut (usize, usize)) -> i32 {
+    let inc0 = if *gt1 != 0 { 0 } else { (1 + *eq1).min(4) };
+    let mut v = 0i32;
+    if c.decision(abs + inc0) == 1 {
+        v = 1;
+        let ctx = abs + 5 + (*gt1).min(most);
+        while v < 14 && c.decision(ctx) == 1 {
+            v += 1;
+        }
+        if v == 14 {
+            let mut k = 0;
+            while c.bypass() == 1 && k < 30 {
+                v += 1 << k;
+                k += 1;
+            }
+            while k > 0 {
+                k -= 1;
+                v += (c.bypass() as i32) << k;
+            }
+        }
+    }
+    let level = v + 1;
+    if level == 1 {
+        *eq1 += 1;
+    } else {
+        *gt1 += 1;
+    }
+    if c.bypass() == 1 { -level } else { level }
+}
+
+/// I livelli di un blocco 8x8 (ctxBlockCat 5) in `b`, in ordine di riga e già scalati con le matrici piatte (8.5.13.1). Torna
+/// un bit per ogni riga con qualcosa, e se c'è solo il coefficiente DC.
+fn block8(c: &mut Cabac, qp: i32, b: &mut [Coef; 4]) -> (u8, bool) {
+    b.iter_mut().for_each(Coef::clear);
+    // SAFETY: quattro `Coef` sono 64 `i32` in fila, senza buchi (64 byte l'uno, allineati a 16).
+    let b = unsafe { &mut *b.as_mut_ptr().cast::<[i32; 64]>() };
+    let mut flags = 0u64;
+    let mut n = 64;
+    for i in 0..63 {
+        if c.decision(402 + SIG8[i] as usize) == 1 {
+            flags |= 1 << i;
+            if c.decision(417 + LAST8[i] as usize) == 1 {
+                n = i + 1;
+                break;
+            }
+        }
+    }
+    flags |= 1 << (n - 1);
+    let (norm, s) = (&NORM8[(qp % 6) as usize], qp / 6);
+    let (mut seen, mut rows, mut left) = ((0, 0), 0u8, flags);
+    while left != 0 {
+        let i = 63 - left.leading_zeros() as usize;
+        left &= !(1 << i);
+        let v = level(c, 426, 4, &mut seen);
+        let k = ZIGZAG8[i & 63] as usize & 63;
+        rows |= 1 << (k / 8);
+        // Con 16 in tutta la matrice lo scorrimento è esatto da qP 12 in su.
+        b[k] = if s >= 2 { (v * norm[k]) << (s - 2) } else { (v * norm[k] * 16 + (1 << (5 - s))) >> (6 - s) };
+    }
+    (rows, flags == 1)
 }
 
 /// I livelli di un blocco 4x4 in `b`, in ordine di riga e già scalati con le matrici piatte (8.5.6, 8.5.12.1):
@@ -196,6 +249,7 @@ impl<'a, 'b> Slice<'a, 'b> {
         pic.filter.push((h.disable_deblocking, h.alpha_offset, h.beta_offset));
         let id = pic.base + pic.filter.len() as u32;
         let table = if h.kind == Kind::I { 0 } else { h.cabac_init_idc + 1 };
+        let diffs = alloc::vec![Diffs([[[0; 2]; 16]; 2]); 2 * pic.w];
         let c = Cabac::new(data, at_bit.div_ceil(8), table, h.qp)?;
         Ok(Self {
             h,
@@ -206,6 +260,8 @@ impl<'a, 'b> Slice<'a, 'b> {
             c,
             id,
             cur: 0,
+            diffs,
+            pair: 0,
             mx: 0,
             my: 0,
             qp: h.qp,
@@ -220,6 +276,7 @@ impl<'a, 'b> Slice<'a, 'b> {
             only: 0,
             cnz: 0,
             cdcnz: 0,
+            rows8: [0; 4],
             bufs: [const { inter::Buf([0; 256 + inter::MARGIN]) }; 2],
             scratch: inter::Scratch::default(),
             mix: (None, [Mix::Plain; 3]),
@@ -271,12 +328,19 @@ impl<'a, 'b> Slice<'a, 'b> {
         self.mx = (addr % self.pic.w) as i32;
         self.my = (addr / self.pic.w) as i32;
         self.pic.mbs[addr].reset(self.id);
+        self.pair = (addr / self.pic.w & !1) * self.pic.w;
+        // SAFETY: 64 byte allineati a 16, e lo zero vale.
+        unsafe { crate::edges::fill::<4>((&raw mut self.diffs[addr - self.pair]).cast(), false) };
         self.done = 0;
         self.spatial = None;
     }
 
     fn mb(&self) -> &Mb {
         &self.pic.mbs[self.cur]
+    }
+
+    fn diffs_mut(&mut self) -> &mut Diffs {
+        &mut self.diffs[self.cur - self.pair]
     }
 
     fn mb_mut(&mut self) -> &mut Mb {
@@ -374,8 +438,9 @@ impl<'a, 'b> Slice<'a, 'b> {
     fn mvd(&mut self, list: usize, comp: usize, bx: usize, by: usize) -> i32 {
         let abs = |s: &Self, n: Option<(usize, usize)>| {
             n.map_or(0, |(a, i)| {
-                let m = &s.pic.mbs[a];
-                m.mvd[list][i][comp] as u32
+                // La fila sopra una pari è la dispari della coppia di prima: sta ancora al suo posto.
+                let at = if a >= s.pair { a - s.pair } else { a + s.diffs.len() - s.pair };
+                s.diffs[at].0[list][i][comp] as u32
             })
         };
         let (x, y) = (bx as i32, by as i32);
@@ -445,6 +510,13 @@ impl<'a, 'b> Slice<'a, 'b> {
             chroma = 1 + self.c.decision(81 + cond(self, a, 1) + 2 * cond(self, b, 1)) as u8;
         }
         luma | chroma << 4
+    }
+
+    /// `transform_size_8x8_flag` (9.3.3.1.1.10).
+    fn transform8(&mut self) {
+        let n = |s: &Self, a: Option<usize>| a.is_some_and(|a| s.pic.mbs[a].t8) as usize;
+        let inc = n(self, self.mb_at(-1, 0)) + n(self, self.mb_at(0, -1));
+        self.mb_mut().t8 = self.c.decision(399 + inc) == 1;
     }
 
     fn qp_delta(&mut self) -> Result<(), Error> {
@@ -615,7 +687,12 @@ impl<'a, 'b> Slice<'a, 'b> {
         let constrained = self.pps.constrained_intra;
         if t == 0 {
             self.mb_mut().intra = 1;
-            for blk in 0..16 {
+            if self.pps.transform_8x8 {
+                self.transform8();
+            }
+            let t8 = self.mb().t8;
+            // Con i blocchi 8x8 un modo vale per quattro blocchi 4x4, e i vicini sono quelli del primo (8.3.2.1).
+            for blk in (0..16).step_by(if t8 { 4 } else { 1 }) {
                 let (bx, by) = BLK_XY[blk];
                 let raster = by * 4 + bx;
                 let flag = self.c.decision(68) == 1;
@@ -640,7 +717,11 @@ impl<'a, 'b> Slice<'a, 'b> {
                 } else {
                     rem as i8 + 1
                 };
-                self.mb_mut().modes[raster] = m;
+                let modes = &mut self.mb_mut().modes;
+                modes[raster] = m;
+                if t8 {
+                    (modes[raster + 1], modes[raster + 4], modes[raster + 5]) = (m, m, m);
+                }
             }
         } else {
             self.mb_mut().intra = 2;
@@ -716,7 +797,19 @@ impl<'a, 'b> Slice<'a, 'b> {
                 self.dc = recon::luma_dc(&c, self.qp);
             }
         }
-        for blk in 0..16 {
+        let t8 = self.mb().t8;
+        if t8 {
+            for k in (0..4).filter(|k| cbp >> k & 1 == 1) {
+                // Il blocco c'è sempre: `coded_block_flag` vale 1 senza leggerlo, per i vicini e per il filtro dei bordi.
+                let b = self.coef[4 * k..].first_chunk_mut().unwrap();
+                let (rows, only) = block8(&mut self.c, self.qp, b);
+                self.rows8[k] = rows;
+                self.nz |= 1 << k;
+                self.only |= (only as u16) << k;
+                self.mb_mut().cbf |= 0x33 << (k % 2 * 2 + k / 2 * 8);
+            }
+        }
+        for blk in if t8 { 0..0 } else { 0..16 } {
             let (bx, by) = BLK_XY[blk];
             let r = by * 4 + bx;
             if cbp >> (blk / 4) & 1 == 0 {
@@ -774,6 +867,25 @@ impl<'a, 'b> Slice<'a, 'b> {
             c[0] = dc;
         }
         recon::idct_add(c, &mut p.data, at, w);
+    }
+
+    /// Come [`Slice::add_luma`] per il blocco 8x8 `k`.
+    fn add_luma8(&mut self, k: usize) {
+        crate::skip!(4);
+        if self.nz >> k & 1 == 0 {
+            return;
+        }
+        let p = &mut self.pic.planes[0];
+        let at = (self.my as usize * 16 + k / 2 * 8) * p.width + self.mx as usize * 16 + k % 2 * 8;
+        let w = p.width;
+        let b: &[Coef; 4] = self.coef[4 * k..].first_chunk().unwrap();
+        // SAFETY: come in `block8`.
+        let b = unsafe { &*b.as_ptr().cast::<[i32; 64]>() };
+        if self.only >> k & 1 == 1 {
+            recon::dc8_add(b[0], &mut p.data, at, w);
+        } else {
+            recon::idct8_add(b, self.rows8[k] as u32, &mut p.data, at, w);
+        }
     }
 
     fn add_chroma(&mut self) {
@@ -838,6 +950,28 @@ impl<'a, 'b> Slice<'a, 'b> {
                 self.add_luma(r, true);
             }
             self.done = 0xFFFF;
+        } else if self.mb().t8 {
+            for k in 0..4 {
+                let (bx, by) = (k % 2 * 2, k / 2 * 2);
+                let (x, y) = (bx as i32, by as i32);
+                let okb = |s: &Self, n: Option<(usize, usize)>| n.is_some_and(|(a, _)| s.intra_ok(a));
+                let t = okb(self, self.blk_ab(x, y - 1));
+                let l = okb(self, self.blk_ab(x - 1, y));
+                let c = okb(self, self.blk_ab(x - 1, y - 1));
+                let tr = t && okb(self, self.blk(x + 2, y - 1));
+                let (px, py) = (x0 + bx * 4, y0 + by * 4);
+                self.near(0, px, py, if tr { 16 } else { 8 }, 8, t, l, c, &mut near);
+                if t && !tr {
+                    let v = near.top[7];
+                    near.top[8..].fill(v);
+                }
+                let mode = self.mb().modes[by * 4 + bx] as u8;
+                let p = &mut self.pic.planes[0];
+                let w = p.width;
+                recon::intra8x8(mode, &near, c, &mut p.data, py * w + px, w);
+                self.add_luma8(k);
+                self.done |= 0x33 << (by * 4 + bx);
+            }
         } else {
             for blk in 0..16 {
                 let (bx, by) = BLK_XY[blk];
@@ -996,9 +1130,7 @@ impl<'a, 'b> Slice<'a, 'b> {
             // B_Direct_16x16.
             self.mb_mut().direct16 = true;
             let whole = self.direct16();
-            let cbp = self.cbp();
-            self.mb_mut().cbp = cbp;
-            self.residual(false)?;
+            self.coded(self.sps.direct_8x8_inference)?;
             self.predict_direct16(whole);
             self.add_inter();
             return Ok(());
@@ -1045,10 +1177,10 @@ impl<'a, 'b> Slice<'a, 'b> {
                 if p.pred >> list & 1 == 1 {
                     let d = [self.mvd(list, 0, p.x, p.y), self.mvd(list, 1, p.x, p.y)];
                     mvd[n][list] = d;
-                    let m = self.mb_mut();
+                    let m = self.diffs_mut();
                     for y in p.y..p.y + p.h {
                         for x in p.x..p.x + p.w {
-                            m.mvd[list][y * 4 + x] = [d[0].unsigned_abs().min(255) as u8, d[1].unsigned_abs().min(255) as u8];
+                            m.0[list][y * 4 + x] = [d[0].unsigned_abs().min(255) as u8, d[1].unsigned_abs().min(255) as u8];
                         }
                     }
                 }
@@ -1068,9 +1200,7 @@ impl<'a, 'b> Slice<'a, 'b> {
                 }
             }
         }
-        let cbp = self.cbp();
-        self.mb_mut().cbp = cbp;
-        self.residual(false)?;
+        self.coded(true)?;
         for p in &parts {
             self.predict(*p);
         }
@@ -1121,10 +1251,10 @@ impl<'a, 'b> Slice<'a, 'b> {
                         let d = [self.mvd(list, 0, x, y), self.mvd(list, 1, x, y)];
                         mvd[k][n][list] = d;
                         n += 1;
-                        let m = self.mb_mut();
+                        let m = self.diffs_mut();
                         for yy in y..y + h {
                             for xx in x..x + w {
-                                m.mvd[list][yy * 4 + xx] = [d[0].unsigned_abs().min(255) as u8, d[1].unsigned_abs().min(255) as u8];
+                                m.0[list][yy * 4 + xx] = [d[0].unsigned_abs().min(255) as u8, d[1].unsigned_abs().min(255) as u8];
                             }
                         }
                     }
@@ -1166,9 +1296,12 @@ impl<'a, 'b> Slice<'a, 'b> {
                 }
             }
         }
-        let cbp = self.cbp();
-        self.mb_mut().cbp = cbp;
-        self.residual(false)?;
+        // Blocchi 8x8 solo se nessun pezzo è più piccolo; un pezzo diretto lo è, se il moto va a blocchi 4x4.
+        let whole = sub.iter().all(|&s| match shape(s) {
+            (0, ..) => self.sps.direct_8x8_inference,
+            (_, w, h) => w * h == 4,
+        });
+        self.coded(whole)?;
         for p in parts {
             self.predict(p);
         }
@@ -1178,7 +1311,21 @@ impl<'a, 'b> Slice<'a, 'b> {
         Ok(())
     }
 
+    /// Che cosa c'è nel residuo di un macroblocco inter, e il residuo; `eight`: può andare a blocchi 8x8.
+    fn coded(&mut self, eight: bool) -> Result<(), Error> {
+        let cbp = self.cbp();
+        self.mb_mut().cbp = cbp;
+        if eight && self.pps.transform_8x8 && cbp & 15 != 0 {
+            self.transform8();
+        }
+        self.residual(false)
+    }
+
     fn add_inter(&mut self) {
+        if self.mb().t8 {
+            (0..4).for_each(|k| self.add_luma8(k));
+            return self.add_chroma();
+        }
         let mut left = self.nz;
         while left != 0 {
             self.add_luma(left.trailing_zeros() as usize, false);

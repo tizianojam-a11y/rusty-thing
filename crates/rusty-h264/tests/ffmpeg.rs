@@ -4,6 +4,8 @@
 //! - `prova-p.264`: `-bf 0` (quadri I e P, filtro acceso);
 //! - `prova-b-temporale.264`: `-bf 3 -x264-params direct=temporal`;
 //! - `prova-b-piramide.264`: `-bf 3 -x264-params weightp=2:b-pyramid=normal:ref=4`, 2 secondi;
+//! - `prova-high-intra.264`: profilo High con rumore, soli quadri I a blocchi 8x8 e 4x4 (`partitions=i8x8,i4x4`);
+//! - `prova-high-b.264`: 320x192, profilo High, `8x8dct=1:bframes=3:b-pyramid=2:weightp=2:direct=temporal:partitions=all`;
 //! - `prova-360.264`: 640x360 come i video di YouTube (profilo Main, CABAC, quadri B, pesi), 3 secondi.
 //!
 //! L'impronta è della parte visibile, dopo il ritaglio: è quella del file `.yuv` che scrive ffmpeg. E ogni quadro esce
@@ -239,6 +241,13 @@ fn quadri_b_piramide_pesi_e_riferimenti() {
 #[test]
 fn come_youtube_360p() {
     assert_eq!(decode(include_bytes!("data/prova-360.264")), (90, 0xc9921efe96426b76));
+}
+
+/// Il profilo High: trasformata e predizione intra a blocchi 8x8, mescolate a quelle 4x4.
+#[test]
+fn high() {
+    assert_eq!(decode(include_bytes!("data/prova-high-intra.264")), (25, 0x1ca1c11ed6b77218));
+    assert_eq!(decode(include_bytes!("data/prova-high-b.264")), (50, 0xec109e712807e622));
 }
 
 /// In fretta: come `ffmpeg -skip_loop_filter noref`, bit per bit. Cambiano 43 quadri su 90.

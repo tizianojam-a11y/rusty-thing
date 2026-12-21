@@ -146,19 +146,19 @@ static PROGRAMS: &[(&str, Program)] = &[
     ("rusty.foto.video", program!("video")),
     ("rusty.foto.rec", program!("rec")),
     // Nelle prove ci sono già programmi con dentro le stesse cose, e tutti insieme nella flash non ci stanno.
-    #[cfg(not(any(feature = "app-test", feature = "carico")))]
+    #[cfg(not(any(feature = "app-test", feature = "carico", reel)))]
     ("rusty.office.mail", big_program!("mail")),
-    #[cfg(not(any(feature = "app-test", feature = "carico")))]
+    #[cfg(not(any(feature = "app-test", feature = "carico", reel)))]
     ("rusty.office.pdf", big_program!("pdf")),
-    #[cfg(not(any(feature = "app-test", feature = "carico")))]
+    #[cfg(not(any(feature = "app-test", feature = "carico", reel)))]
     ("rusty.office.word", big_program!("word")),
-    #[cfg(not(any(feature = "app-test", feature = "carico")))]
+    #[cfg(not(any(feature = "app-test", feature = "carico", reel)))]
     ("rusty.office.xcel", big_program!("xcel")),
-    #[cfg(not(any(feature = "app-test", feature = "carico")))]
+    #[cfg(not(any(feature = "app-test", feature = "carico", reel)))]
     ("rusty.office.prez", big_program!("prez")),
-    #[cfg(not(any(feature = "app-test", feature = "carico")))]
+    #[cfg(not(any(feature = "app-test", feature = "carico", reel)))]
     ("rusty.youtube.tube", big_program!("tube")),
-    #[cfg(not(any(feature = "app-test", feature = "carico")))]
+    #[cfg(not(any(feature = "app-test", feature = "carico", reel)))]
     ("rusty.house.house", big_program!("house")),
 ];
 static PROGRAM_IDS: [&str; PROGRAMS.len()] = {
@@ -223,6 +223,11 @@ mod fingers {
             (self.q[0], self.len > 1)
         }
 
+        /// L'ultimo letto con [`Queue::take`]; se quello dopo l'ha già coperto, com'era.
+        pub fn seen(&self) -> TouchState {
+            self.q[0].0
+        }
+
         /// Com'è adesso, senza leggerlo.
         pub fn last(&self) -> (TouchState, u64) {
             self.q[self.len - 1]
@@ -251,6 +256,11 @@ fn take_fingers() -> ((TouchState, u64), bool) {
     critical_section::with(|cs| FINGERS.borrow_ref_mut(cs).take())
 }
 
+/// Lo stato già letto per ultimo: la coda non avanza.
+fn seen_fingers() -> TouchState {
+    critical_section::with(|cs| FINGERS.borrow_ref(cs).seen())
+}
+
 /// Chi comincia a leggere adesso non deve vedere tocchi vecchi, fatti per un'altra schermata.
 fn flush_fingers() {
     critical_section::with(|cs| FINGERS.borrow_ref_mut(cs).flush())
@@ -270,7 +280,7 @@ fn touch_task(mut touch: Gt911, screen: Task) -> ! {
         if state != last {
             last = state;
             // Durante la prova comanda solo il dito finto: uno vero falserebbe le misure.
-            if cfg!(any(feature = "touch-test", feature = "camera-test", feature = "app-test", feature = "lampo-test")) {
+            if cfg!(any(feature = "touch-test", feature = "camera-test", feature = "app-test", feature = "lampo-test", feature = "film-test")) {
                 continue;
             }
             put_fingers(state, at);
@@ -403,6 +413,8 @@ impl<E: esp_hal::dma::Mem2MemEngine> Hosts<'_, E> {
             let look = screen.settings.look();
             let stage = app::Stage { panel: &mut *self.panel, light: &mut *self.light, idle: &mut *self.idle, brightness, language, opener: &opener, baton, preview: Some(&mut *self.preview), look };
             sound::effect(&rusty_audio::sounds::OPEN);
+            #[cfg(feature = "film-test")]
+            ON_AIR.fetch_add((launch.id != "reel") as u32, core::sync::atomic::Ordering::Relaxed);
             let end = match programs.iter().find(|p| launch.place.is_empty() && p.0 == launch.id) {
                 // I programmi grandi, con l'avvio dal PC, si leggono dalla microSD (`programs::card`).
                 Some((_, program)) => match program.on_card() {
@@ -701,6 +713,67 @@ fn robot(screen: Task) -> ! {
     info!("robot: finito");
     loop {
         rt::park();
+    }
+}
+
+/// Quante volte `reel` ha fatto aprire un'app, per il dito finto.
+#[cfg(feature = "film-test")]
+static ON_AIR: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+/// Un dito finto guarda ciò che `reel` fa aprire, ogni file due volte: la prima venti secondi senza toccare; la seconda tre,
+/// poi sei coi comandi in vista, una pausa, un salto indietro con la barra, e il tasto per uscire.
+#[cfg(feature = "film-test")]
+fn robot(screen: Task) -> ! {
+    let put = |at: Option<(i32, i32)>| {
+        let mut t = TouchState::default();
+        if let Some((x, y)) = at {
+            t.points[0] = rusty_hal::TouchPoint { id: 0, x: x as u16, y: y as u16 };
+            t.count = 1;
+        }
+        put_fingers(t, rt::now());
+        screen.unpark();
+        rt::sleep(10_000);
+    };
+    let tap = |x: i32, y: i32| {
+        (0..4).for_each(|_| put(Some((x, y))));
+        put(None);
+        rt::sleep(400_000);
+    };
+    let mut turn = 0;
+    loop {
+        if ON_AIR.load(core::sync::atomic::Ordering::Relaxed) == turn {
+            rt::sleep(20_000);
+            continue;
+        }
+        turn += 1;
+        if turn % 2 == 1 {
+            rt::sleep(20_000_000);
+            info!("robot: esce");
+            tap(700, 200);
+            tap(52, 52);
+            continue;
+        }
+        rt::sleep(3_500_000);
+        info!("robot: comandi in vista");
+        tap(700, 200);
+        for _ in 0..6 {
+            (0..20).for_each(|k| put(Some((700 + 10 * k, 200))));
+            put(None);
+            rt::sleep(800_000);
+        }
+        info!("robot: pausa, e riparte");
+        tap(512, 300);
+        rt::sleep(1_000_000);
+        tap(512, 300);
+        rt::sleep(1_000_000);
+        info!("robot: salto");
+        (0..30).for_each(|k| put(Some((500 - 8 * k, 556))));
+        put(None);
+        rt::sleep(5_000_000);
+        info!("robot: esce");
+        tap(700, 200);
+        tap(52, 52);
+        rt::sleep(500_000);
     }
 }
 
@@ -1354,7 +1427,7 @@ fn main() -> ! {
         rt::spawn("h264", PRIO_LOG, Cpu::ProCpu, CAST.take(), move || cast_test::run(cast_memory, screen));
     }
 
-    #[cfg(any(feature = "touch-test", feature = "camera-test", feature = "app-test", feature = "lampo-test"))]
+    #[cfg(any(feature = "touch-test", feature = "camera-test", feature = "app-test", feature = "lampo-test", feature = "film-test"))]
     {
         // Usa meno di 0,5 KB (tools/stacks.py): 3 KB lasciano la RAM interna alle app anche col motore AES.
         static ROBOT: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
@@ -1480,6 +1553,15 @@ fn main() -> ! {
             let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, language: 0, opener: &|_| None, baton, preview: None, look: Default::default() };
             info!("cinema: {:?}", hall.open("cinema", program!("cinema"), quota, stage, note, &mut lane, helper));
         }
+    }
+    #[cfg(feature = "film-test")]
+    {
+        rt::sleep(12_000_000);
+        let ours = |id: &str| *PROGRAMS.iter().find(|p| p.0 == id).unwrap();
+        let programs = [("reel", program!("reel")), ours("rusty.foto.photo"), ours("rusty.foto.video")];
+        let launch = Launch { id: "reel", quota: rusty_bundle::Quota { stack: 24, helper: 24, memory: 512, card: true, camera: false, mic: false, net: false }, place: "", file: "" };
+        let mut hosts = Hosts { hall: &mut hall, trip: &mut *trip, panel: &mut panel, light: &mut light, idle: &mut idle, lane: &mut lane, helper, preview: &mut preview };
+        info!("film: proiezione finita, {:?}", hosts.travel(launch, &programs, screen));
     }
     #[cfg(feature = "app-test")]
     {

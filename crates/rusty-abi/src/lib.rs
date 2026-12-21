@@ -15,7 +15,8 @@
 /// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD. 3: aprire un file con un'altra app. 4: internet,
 /// numeri a caso, l'ora, e ciò che l'app vuole ritrovare. 5: le foto JPEG sciolte dal chip. 10: le sette lingue
 /// ([`Start::language`]). 11: il suono ([`call::SOUND`]). 12: il microfono e il nastro ([`sound::LISTEN`], [`sound::TAPE`]).
-pub const VERSION: u32 = 13;
+/// 13: i video ([`call::VIDEO`]). 14: disegnarci sopra ([`call::UNDER`]).
+pub const VERSION: u32 = 14;
 
 /// I numeri delle chiamate.
 pub mod call {
@@ -105,6 +106,10 @@ pub mod call {
     /// [`Error::Value`](super::Error) per misure dispari o fuori dallo schermo, [`Error::Pointer`](super::Error) se i byte
     /// non sono righe di cache intere. Solo il primo filo. Dalla versione 13.
     pub const VIDEO: u32 = 27;
+    /// `(dove, byte)`. Aspetta il PPA, e poi fa vedere alla CPU ciò che c'è davvero in un pezzo del framebuffer in cui l'app
+    /// disegna, fatto di righe di cache intere (128 byte): lì scrivono solo i DMA, e la cache può ricordare altro. Serve a chi
+    /// disegna sopra un video. Solo il primo filo. Dalla versione 14.
+    pub const UNDER: u32 = 28;
 }
 
 /// Le operazioni di [`call::SOUND`]. L'app consegna una volta la sua banca, effetti e brani nel formato di

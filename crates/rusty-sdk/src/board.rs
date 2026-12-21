@@ -220,6 +220,12 @@ pub fn video(plan: &rusty_abi::video::Plan, _bytes: &[u8]) -> Result<(), Error> 
     Error::check(unsafe { ask(call::VIDEO, [(plan as *const rusty_abi::video::Plan) as u32, size_of::<rusty_abi::video::Plan>() as u32, 0, 0]) }.0).map(drop)
 }
 
+/// Aspetta il PPA e fa vedere alla CPU ciò che i DMA hanno scritto in queste fasce del framebuffer in cui si disegna.
+pub fn under(rows: &[u16]) -> Result<(), Error> {
+    // SAFETY: il sistema non scrive niente: butta le copie vecchie che la cache ha di queste righe, che la CPU non scrive mai.
+    Error::check(unsafe { ask(call::UNDER, [rows.as_ptr() as u32, size_of_val(rows) as u32, 0, 0]) }.0).map(drop)
+}
+
 pub fn keep(what: &[u8]) -> Result<(), Error> {
     // SAFETY: il sistema legge i byte detti, prima di tornare.
     Error::check(unsafe { ask(call::KEEP, [what.as_ptr() as u32, what.len() as u32, 0, 0]) }.0).map(|_| ())

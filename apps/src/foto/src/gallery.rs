@@ -86,6 +86,12 @@ impl Gallery {
         self.recount(writer);
     }
 
+    /// Lascia le miniature: si rifanno quando si rivedono.
+    pub fn forget(&mut self) {
+        self.thumbs.iter_mut().for_each(|t| *t = None);
+        (self.task.0, self.loading) = (None, None);
+    }
+
     fn recount(&mut self, writer: &mut Writer) {
         let n = self.shots.len();
         let w = self.kind.words();

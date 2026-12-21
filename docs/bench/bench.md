@@ -1,6 +1,14 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | dopo 783b8f5 | film H.264 High dalla microSD, 640x360 a 25 quadri al secondo, 631 kbit/s | primo quadro dopo **329 ms**, dopo un salto 292 ms; in 18 s mostrati **455**, saltati 13, non decodificati 4; persi ogni 2 s: 8, 5, 0, 0, 1, 3, 0, 0, 0, 0 | `film-test`, senza toccare niente per 20 s |
+| 2026-12-21 | dopo 783b8f5 | lo stesso, con comandi, pausa e salto, prima / dopo | persi 151 su 593 / **14 su 383**; comandi a quadro 17 / **11,4 ms** | `film-test`; prima: i quadri uscivano solo fra una decodifica e l'altra |
+| 2026-12-21 | dopo 783b8f5 | film a 640x360 e 30 quadri al secondo | mostrati 479, saltati 43, non decodificati 24 in 18 s | `film-test`, senza toccare niente |
+| 2026-12-21 | dopo 783b8f5 | film a 854x480 e 25 quadri al secondo, 978 kbit/s | mostrati **227**, saltati 19, non decodificati 202 in 19 s; primo quadro dopo 328 ms; memoria riservata 9264 KB su 11189 | `film-test`; prima non entrava in memoria (mancavano 320 KB) |
+| 2026-12-21 | dopo 783b8f5 | registrazione AVI in MJPEG, 1288x728 a 30 quadri al secondo | saltati **81 su 100** | `film-test`, file fatto sul PC (JPEG 4:2:0); strada non cambiata |
+| 2026-12-21 | dopo 783b8f5 | foto JPEG da 12 megapixel aperta da un'altra app | pronta a 800x600 in **595 ms**, lettura dalla microSD compresa | `film-test`, 392 KB |
+| 2026-12-21 | dopo 783b8f5 | decodifica H.264 a 360p, ms a quadro, prima / dopo | un core 38,9 / 38,7; due core 23,1 / **22,9**, e 21,2 / **21,0** al secondo giro | `cinema-test`, impronta uguale a ffmpeg |
+| 2026-12-21 | dopo 783b8f5 | YouTube a 360p col lettore comune | 807 mostrati, 14 saltati, 8 non decodificati in 33 s | robot `tube-test`, un giro |
 | 2026-12-21 | dopo aee329f | lettore di YouTube a 360p, stesso video pesante (1010 pezzi, 665 kbit/s), un minuto, prima / dopo | **20,2 / 24,3 quadri al secondo**; persi 276 su 1427 / 38 su 1425 (26 saltati, 12 non decodificati); 294 decodificati senza filtro dei bordi; nastro del suono vuoto 1 / 1 volte | robot `tube-test`, un giro da 57 s; il giro prima degli ultimi due ritocchi: 23,7 su 62 s |
 | 2026-12-21 | dopo aee329f | decodifica H.264 a 360p, ms a quadro, prima / dopo | un core 44,8 / **38,9**; due core 26,0 / **23,1**, e 24,4 / **21,2** al secondo giro; immagine più lenta con un core 84,6 / 71,1 | `cinema-test`, tutti i filtri accesi, impronta uguale a ffmpeg |
 | 2026-12-21 | dopo aee329f | senza filtro dei bordi sulle sole immagini che nessuna usa, contro l'immagine piena | cambiano 989 quadri su 1788; PSNR mediana 50,5 dB, 5% peggiore 45,4, minimo 42,4; SSIM mediana 0,9965, minimo 0,9768 | ffmpeg sul PC, un video vero a 360p; il nostro è uguale a quello di ffmpeg su 90 quadri di prova |

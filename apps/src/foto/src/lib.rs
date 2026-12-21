@@ -7,6 +7,7 @@ extern crate alloc;
 
 pub mod avi;
 mod capture;
+mod film;
 mod gallery;
 mod store;
 mod ui;
@@ -26,6 +27,10 @@ pub enum Kind {
 }
 
 static ENGLISH: AtomicBool = AtomicBool::new(false);
+
+fn english() -> bool {
+    ENGLISH.load(Ordering::Relaxed)
+}
 
 pub struct Words {
     title: &'static str,
@@ -133,7 +138,7 @@ impl Kind {
     fn exts(self) -> &'static [&'static str] {
         match self {
             Kind::Photo => &[".jpg", ".jpeg"],
-            Kind::Video => &[".avi"],
+            Kind::Video => &[".avi", store::FILMS[0], store::FILMS[1], store::FILMS[2]],
         }
     }
 
@@ -185,11 +190,19 @@ fn run(mut app: App, kind: Kind) {
     let mut writer = Writer::new();
     let mut capture = Box::new(capture::Capture::new(kind, &mut writer));
     let mut gallery = Box::new(gallery::Gallery::new(kind, &mut writer));
-    let mut viewer = Box::new(viewer::Viewer::new(kind));
-    let base = ui::backdrop();
+    let mut viewer = Box::new(viewer::Viewer::new(kind, core::mem::take(&mut app.fast)));
+    // Il fondo della galleria: come quello della camera, si fa la prima volta che si vede.
+    let mut base = Vec::new();
     capture.set_count(0, &mut writer);
-    let mut listing: Option<files::Task<Vec<store::Shot>>> = Some(Box::pin(store::shots(kind.folder(), kind.exts())));
-    let mut screen = Screen::Camera;
+    // Aperta per un file: si vede subito quello, coi suoi vicini di cartella, e indietro vuol dire fuori.
+    let direct = app.document.is_some();
+    let mut listing: Option<files::Task<(Vec<store::Shot>, usize)>> = Some(match app.document {
+        Some(path) => Box::pin(store::around(path, kind.exts())),
+        None => Box::pin(async move { (store::shots(kind.folder(), kind.exts()).await, 0) }),
+    });
+    let mut screen = if direct { Screen::View } else { Screen::Camera };
+    // L'ultimo quadro l'ha disegnato un film.
+    let mut filmed = false;
     let mut touch = Touch::default();
     let mut gestures = Vec::with_capacity(8);
     let mut dirty = Dirty::new(H / BAND, BAND);
@@ -219,6 +232,7 @@ fn run(mut app: App, kind: Kind) {
                 Screen::View => {
                     if let Some(viewer::Action::Close) = viewer.gesture(g, &gallery.shots) {
                         next = Screen::Gallery;
+                        leave = direct;
                     }
                 }
             }
@@ -230,12 +244,19 @@ fn run(mut app: App, kind: Kind) {
             capture.leave();
             return;
         }
-        if let Some(shots) = files::poll(&mut listing) {
+        if let Some((shots, at)) = files::poll(&mut listing) {
             capture.set_count(shots.len(), &mut writer);
             gallery.set(shots, &mut writer);
+            if direct {
+                viewer.open(at, &gallery.shots, &mut writer);
+                viewer.start(&gallery.shots);
+            }
             changed = true;
         }
-        changed |= gallery.step() && screen != Screen::View;
+        // Le miniature aspettano: a un film servono la microSD e i due core, e chi apre un file solo non le vede.
+        if !direct && !viewer.busy() {
+            changed |= gallery.step() && screen != Screen::View;
+        }
         match screen {
             Screen::Camera => {
                 if let Some(capture::Event::Saved(shot, thumb)) = capture.step(&mut writer, &mut changed) {
@@ -244,11 +265,21 @@ fn run(mut app: App, kind: Kind) {
                 }
             }
             Screen::View => {
+                if viewer.busy() {
+                    capture.dress(false);
+                    base = Vec::new();
+                }
+                if viewer.tight() {
+                    gallery.forget();
+                }
                 let (c, action) = viewer.step(&gallery.shots, &mut writer);
                 changed |= c;
                 if let Some(viewer::Action::Removed(i)) = action {
                     gallery.remove(i, &mut writer);
                     capture.set_count(gallery.shots.len(), &mut writer);
+                    if direct {
+                        return;
+                    }
                     if gallery.shots.is_empty() {
                         next = Screen::Gallery;
                     } else {
@@ -267,12 +298,22 @@ fn run(mut app: App, kind: Kind) {
             screen = next;
             changed = true;
         }
-        if changed {
+        if screen == Screen::View && viewer.filming() {
+            filmed = true;
+            wait_until(viewer.present(&mut app.screen, changed).min(now() + 12_000));
+            continue;
+        }
+        if changed || core::mem::take(&mut filmed) {
             dirty.all();
         }
         let back = app.screen.back_index();
         let drew = !dirty.clean(back);
         if drew {
+            match screen {
+                Screen::Camera => capture.dress(true),
+                Screen::Gallery if base.is_empty() => base = ui::backdrop(),
+                _ => {}
+            }
             let frame = Frame { screen, capture: &capture, gallery: &gallery, viewer: &viewer, base: &base };
             let bands: Vec<usize> = dirty.take(back).collect();
             app.screen.draw(&frame, bands.into_iter());
@@ -281,7 +322,7 @@ fn run(mut app: App, kind: Kind) {
         if drew || screen == Screen::Camera && capture.eye == capture::Eye::Live {
             app.screen.show();
         } else {
-            wait_until(now() + 12_000);
+            wait_until(viewer.due.min(now() + 12_000));
         }
     }
 }

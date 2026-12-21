@@ -3,9 +3,12 @@ name = Video
 name.en = Videos
 version = 0.2.0
 main = bin/video
+# I film li guarda col lettore del sistema, lo stesso di YouTube.
+opens = mp4 m4v mov avi
 card = yes
 camera = yes
 mic = yes
-stack = 24
-# Come Foto, più sei quadri da 256 KB in fila mentre si gira.
-memory = 12288
+# Come YouTube: i decodificatori di video e suono.
+stack = 80
+# Come Foto, più sei quadri da 256 KB in fila mentre si gira; e un film a 854 × 480 vuole una dozzina di MB.
+memory = 20480

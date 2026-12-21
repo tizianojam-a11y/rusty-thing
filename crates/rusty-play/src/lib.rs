@@ -5,6 +5,9 @@
 //! ora, [`Video::show`] li mette a schermo col PPA (`rusty_sdk::video`), ingranditi e centrati. [`Audio`] fa lo stesso
 //! col suono AAC: lo decodifica (`rusty-aac`), lo porta a 48 kHz ([`resample`]) e lo suona sul nastro del sistema, e il
 //! suo tempo è l'orologio dei quadri.
+//!
+//! [`Player`] li tiene insieme: prende i pezzi da una sorgente, che per YouTube è la rete e per i file è la microSD
+//! ([`card`]), si ferma, riparte, salta, e mette i comandi dell'app sopra i quadri.
 
 #![no_std]
 
@@ -13,9 +16,12 @@ extern crate alloc;
 extern crate std;
 
 pub mod audio;
+pub mod card;
+pub mod player;
 pub mod resample;
 mod stage;
 pub mod video;
 
 pub use audio::Audio;
+pub use player::Player;
 pub use video::Video;

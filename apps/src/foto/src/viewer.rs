@@ -4,18 +4,25 @@
 //!   ingrandite si spostano. Per l'ingrandimento si scioglie la foto intera.
 //! - I video partono dal loro primo quadro: si leggono un quadro alla volta, quello che serve adesso, e se il chip resta
 //!   indietro si salta avanti, così il tempo resta giusto. Sotto, la barra del tempo: si trascina.
+//! - I film (MP4) li guarda il lettore del sistema ([`film`](crate::film)): stessi comandi, disegnati sopra ai suoi quadri.
 //!
 //! Un tocco mostra o nasconde i comandi; il cestino chiede conferma.
 
 use crate::{
     Kind,
     avi::{self, Movie},
+    film::{Fast, Showing},
     store::{self, Shot},
     ui::{self, Gesture, Icon, Rect, W, H},
 };
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
+use rusty_play::{
+    card::{self, Film, Why},
+    player::{Cover, bands},
+};
 use rusty_fx::{Mask, Picture as Sprite, Writer, color};
 use rusty_sdk::{
+    Picture as Paint, Screen,
     files::{self, Error, File, Task},
     jpeg::{self, Picture as Image},
     now, sound,
@@ -26,6 +33,8 @@ const BACK: (i32, i32) = (52, 52);
 const TRASH: (i32, i32) = (W as i32 - 52, 52);
 const PLAY: (i32, i32) = (W as i32 / 2, H as i32 / 2);
 const BAR: Rect = Rect::new(150, 556, W as i32 - 300, 6);
+/// Il raggio dei suoi angoli.
+const ROUND: i32 = 3;
 /// Fra una foto e la vicina, scorrendo.
 const SPACE: f32 = 40.0;
 /// I comandi restano tanto dopo l'ultimo tocco, mentre il video va.
@@ -38,7 +47,44 @@ pub enum Action {
     Removed(usize),
 }
 
-/// Un video aperto.
+/// Le fasce che toccano i comandi: in alto, il tasto al centro, la barra.
+const COVER: u128 = bands(0, 96) | bands(PLAY.1 as usize - 48, PLAY.1 as usize + 48) | bands(BAR.y as usize - 48, H);
+
+/// Dove si è nel video che si guarda, comunque sia fatto.
+#[derive(Clone, Copy)]
+struct Timeline {
+    time: u64,
+    duration: u64,
+    playing: bool,
+    ended: bool,
+    scrubbing: bool,
+}
+
+impl Timeline {
+    fn player(p: &Player) -> Self {
+        Self { time: p.time(), duration: p.duration(), playing: p.playing, ended: p.time() >= p.duration(), scrubbing: p.scrubbing }
+    }
+
+    /// Quanta barra del tempo è già passata, in punti.
+    fn done(&self) -> i32 {
+        (self.time * BAR.w as u64 / self.duration.max(1)) as i32
+    }
+
+    fn film(f: &Showing) -> Self {
+        Self { time: f.time(), duration: f.duration(), playing: f.playing(), ended: f.ended(), scrubbing: f.scrubbing() }
+    }
+}
+
+/// I comandi sopra un film.
+struct Controls<'a>(&'a Viewer, Timeline);
+
+impl Paint for Controls<'_> {
+    fn paint(&self, rows: &mut [u16], _: usize, y0: usize) {
+        self.0.paint_controls(rows, y0, Some(self.1));
+    }
+}
+
+/// Un video girato qui, aperto.
 struct Player {
     file: ui::Only<Rc<File>>,
     movie: Movie,
@@ -190,7 +236,25 @@ fn pretty(title: &str) -> String {
 
 fn clock(us: u64) -> String {
     let s = us / 1_000_000;
-    format!("{}:{:02}", s / 60, s % 60)
+    if s < 3600 { format!("{}:{:02}", s / 60, s % 60) } else { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) }
+}
+
+/// Perché un film non si guarda, in parole.
+fn say(why: Why) -> String {
+    let it = !crate::english();
+    match why {
+        Why::File(_) => if it { "Il file non si legge." } else { "The file cannot be read." }.into(),
+        Why::Shape => if it { "Questo file non è un MP4 che il tablet sappia leggere." } else { "This is not an MP4 the tablet can read." }.into(),
+        Why::NoVideo => if it { "In questo file non c'è un video." } else { "There is no video in this file." }.into(),
+        Why::Memory => if it { "Questo video non sta nella memoria del tablet." } else { "This video does not fit in the tablet's memory." }.into(),
+        Why::Large(w, h) if it => format!("Questo video è {w} × {h}: il tablet arriva a 854 × 480."),
+        Why::Large(w, h) => format!("This video is {w} × {h}: the tablet goes up to 854 × 480."),
+        Why::Codec(name) if &name == b"avc1" => if it { "Questo video usa un tipo di H.264 che il tablet non sa leggere." } else { "This video uses a kind of H.264 the tablet cannot read." }.into(),
+        Why::Codec(name) => {
+            let name = core::str::from_utf8(&name).unwrap_or("?");
+            if it { format!("Questo video è compresso in {name}: il tablet legge solo H.264.") } else { format!("This video is compressed as {name}: the tablet only reads H.264.") }
+        }
+    }
 }
 
 pub struct Viewer {
@@ -215,6 +279,17 @@ pub struct Viewer {
     removing: ui::Only<Option<Task<Result<(), Error>>>>,
     opening: ui::Only<Option<Task<Option<(Rc<File>, Movie, Vec<(u32, u32)>, Vec<(u32, u32)>)>>>>,
     player: Option<Player>,
+    /// Il film che si apre, quello che si guarda (e quando va ripreso), e la memoria interna che gli serve.
+    finding: ui::Only<Option<Task<Result<Film, Why>>>>,
+    film: ui::Only<Option<Showing>>,
+    pub due: u64,
+    /// È finito mentre lo si mostrava.
+    news: bool,
+    fast: ui::Only<Option<Fast>>,
+    /// Perché un film non si guarda.
+    trouble: Mask,
+    /// Un film che non sta in memoria con tutto il resto: chi tiene il resto lo lasci, e si riprova.
+    tight: ui::Only<Option<Film>>,
     held: bool,
     // Disegni.
     back: Sprite,
@@ -230,7 +305,7 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    pub fn new(kind: Kind) -> Self {
+    pub fn new(kind: Kind, fast: &'static mut [u8]) -> Self {
         Self {
             kind,
             index: 0,
@@ -249,6 +324,13 @@ impl Viewer {
             removing: ui::Only(None),
             opening: ui::Only(None),
             player: None,
+            finding: ui::Only(None),
+            film: ui::Only(None),
+            due: u64::MAX,
+            news: false,
+            fast: ui::Only(Some(fast.split_at_mut(fast.len() / 2))),
+            trouble: Mask::default(),
+            tight: ui::Only(None),
             held: false,
             back: ui::button(Icon::Back, BUTTON_R, None),
             trash: ui::button(Icon::Trash, BUTTON_R, None),
@@ -268,13 +350,132 @@ impl Viewer {
         self.index = i;
         (self.dx, self.sliding, self.zoom, self.focus) = (0.0, None, 1.0, (0.5, 0.5));
         (self.controls, self.touched, self.confirm) = (true, now(), false);
-        self.player = None;
-        self.opening.0 = None;
+        self.stop();
         self.full = None;
         self.full_task.0 = None;
         self.cache.retain(|(j, _)| j.abs_diff(i) <= 1);
         self.label(shots, writer);
         self.ask = writer.text(17, true, 0, self.kind.words().confirm);
+    }
+
+    /// Chiude il video che si guarda, o che si sta aprendo.
+    pub fn stop(&mut self) {
+        self.player = None;
+        (self.opening.0, self.finding.0, self.tight.0) = (None, None, None);
+        if let Some(f) = self.film.0.take() {
+            self.fast.0 = Some(f.close());
+        }
+        (self.due, self.times.0, self.trouble) = (u64::MAX, u64::MAX, Mask::default());
+    }
+
+    /// Fa partire il video.
+    pub fn start(&mut self, shots: &[Shot]) {
+        let Some(shot) = shots.get(self.index).filter(|_| self.kind == Kind::Video && !self.starting()) else { return };
+        let path = shot.path(self.kind.folder());
+        if shot.film() {
+            self.finding.0 = Some(Box::pin(async move { card::open(&path).await }));
+        } else {
+            self.opening.0 = Some(Box::pin(open_video(path)));
+        }
+        self.trouble = Mask::default();
+    }
+
+    /// Un film si sta aprendo, e non se ne vede ancora niente.
+    fn starting(&self) -> bool {
+        self.finding.0.is_some() || self.tight.0.is_some() || self.film.0.as_ref().is_some_and(|f| !f.started())
+    }
+
+    /// Un film si apre, o si guarda: la memoria serve a lui.
+    pub fn busy(&self) -> bool {
+        self.finding.0.is_some() || self.tight.0.is_some() || self.film.0.is_some()
+    }
+
+    /// Non è bastato lasciare i fondi: servono anche le miniature.
+    pub fn tight(&self) -> bool {
+        self.tight.0.is_some()
+    }
+
+    /// Lo schermo è di un film: si disegna con [`Viewer::present`], non con [`Viewer::paint`].
+    pub fn filming(&self) -> bool {
+        self.film.0.as_ref().is_some_and(Showing::started)
+    }
+
+    /// Porta avanti il film e i suoi quadri a schermo, coi comandi sopra se si vedono; `fresh`: sono cambiati. Dice entro quando
+    /// ripassare.
+    pub fn present(&mut self, screen: &mut Screen, fresh: bool) -> u64 {
+        // I comandi leggono tutto il resto: intanto il film sta fuori.
+        let Some(mut film) = self.film.0.take() else { return 0 };
+        let ended = film.ended();
+        let controls = Controls(self, Timeline::film(&film));
+        let cover = self.controls.then_some(Cover { picture: &controls, bands: COVER });
+        let wake = film.play(screen, cover, fresh);
+        if ended != film.ended() {
+            (self.controls, self.news) = (true, true);
+        }
+        self.film.0 = Some(film);
+        wake
+    }
+
+    fn timeline(&self) -> Option<Timeline> {
+        match &self.film.0 {
+            Some(f) if f.started() => Some(Timeline::film(f)),
+            _ => self.player.as_ref().map(Timeline::player),
+        }
+    }
+
+    /// Il dito è sulla barra, a `x`.
+    fn aim(&mut self, x: i32) {
+        let at = |duration: u64| (x - BAR.x).clamp(0, BAR.w) as u64 * duration / BAR.w as u64;
+        if let Some(f) = &mut self.film.0 {
+            f.aim(at(f.duration()));
+        } else if let Some(p) = &mut self.player {
+            p.scrubbing = true;
+            p.seek(at(p.duration()));
+        }
+    }
+
+    /// Porta avanti il film: lo apre, lo decodifica, si accorge quando finisce. Dice se è cambiato qualcosa da vedere.
+    fn film_step(&mut self, writer: &mut Writer) -> bool {
+        let mut changed = false;
+        let again = self.tight.0.take();
+        let last = again.is_some();
+        if let Some(found) = again.map(Ok).or_else(|| files::poll(&mut self.finding.0))
+            && let Some(fast) = self.fast.0.take()
+        {
+            // I quadri vogliono la memoria delle foto sciolte: resta solo questa, se basta.
+            self.cache.retain(|(j, _)| *j == self.index && !last);
+            self.task.0 = None;
+            let made = match &found {
+                Ok(film) => Showing::new(film, fast),
+                Err(why) => Err((*why, fast)),
+            };
+            match made {
+                Ok(s) => self.film.0 = Some(s),
+                Err((Why::Memory, fast)) if !last => {
+                    self.fast.0 = Some(fast);
+                    self.tight.0 = found.ok();
+                }
+                Err((why, fast)) => {
+                    rusty_sdk::log!("film: non si guarda, {why:?}");
+                    self.fast.0 = Some(fast);
+                    self.trouble = writer.text(20, true, 0, &say(why));
+                }
+            }
+            self.touched = now();
+            changed = true;
+        }
+        if let Some(f) = self.film.0.as_mut().filter(|f| !f.started()) {
+            self.due = f.work();
+            if f.started() {
+                (self.due, self.touched, changed) = (u64::MAX, now(), true);
+            }
+        }
+        changed |= core::mem::take(&mut self.news);
+        if self.film.0.as_ref().is_some_and(Showing::failed) {
+            self.stop();
+            self.trouble = writer.text(20, true, 0, &say(Why::Shape));
+        }
+        changed
     }
 
     fn label(&mut self, shots: &[Shot], writer: &mut Writer) {
@@ -311,14 +512,17 @@ impl Viewer {
             }
         }
         // Prima questa, poi la prossima, poi la precedente.
-        if self.task.0.is_none() {
+        if self.task.0.is_none() && !self.busy() {
             let want = [Some(self.index), self.index.checked_add(1), self.index.checked_sub(1)];
             if let Some(i) = want.into_iter().flatten().find(|&i| i < shots.len() && self.picture(i).is_none() && !self.broken.contains(&i)) {
                 self.cache.retain(|(j, _)| j.abs_diff(self.index) <= 1);
                 let path = shots[i].path(self.kind.folder());
-                let video = self.kind == Kind::Video;
+                let (video, from) = (self.kind == Kind::Video, now());
                 self.task.0 = Some(Box::pin(async move {
                     let pic = if video { store::poster(path, W as u32, H as u32).await } else { store::photo(path, W as u32, H as u32).await };
+                    if let Some(p) = &pic {
+                        rusty_sdk::log!("foto: {} x {}, pronta a {} x {} in {} ms", p.full.0, p.full.1, p.width, p.height, (now() - from) / 1000);
+                    }
                     (i, pic)
                 }));
             }
@@ -376,6 +580,7 @@ impl Viewer {
             }
             changed = true;
         }
+        changed |= self.film_step(writer);
         if let Some(p) = &mut self.player {
             if let Some((i, pic)) = files::poll(&mut p.reading.0) {
                 if let Some(pic) = pic {
@@ -394,17 +599,19 @@ impl Viewer {
             }
             p.feed();
             p.listen();
+            changed |= p.playing;
+        }
+        if let Some(t) = self.timeline()
+            && self.controls
+        {
             // Il tempo scritto cambia una volta al secondo.
-            let (at, total) = (p.time() / 1_000_000, p.duration());
+            let at = t.time / 1_000_000;
             if self.times.0 != at {
-                self.times = (at, writer.text(15, true, 0, &clock(p.time())), writer.text(15, true, 0, &clock(total + 999_999)));
+                self.times = (at, writer.text(15, true, 0, &clock(t.time)), writer.text(15, true, 0, &clock(t.duration + 999_999)));
                 changed = true;
             }
-            if p.playing && self.controls && now() - self.touched > CONTROLS_US && !p.scrubbing {
+            if t.playing && now() - self.touched > CONTROLS_US && !t.scrubbing {
                 self.controls = false;
-                changed = true;
-            }
-            if p.playing {
                 changed = true;
             }
         }
@@ -417,24 +624,15 @@ impl Viewer {
         match g {
             Gesture::Down { x, y } => {
                 self.held = true;
-                if let Some(p) = &mut self.player
-                    && self.controls
-                    && y > BAR.y - 40
-                    && x >= BAR.x - 20
-                    && x <= BAR.x + BAR.w + 20
-                {
-                    p.scrubbing = true;
-                    let at = (x - BAR.x).clamp(0, BAR.w) as u64 * p.duration() / BAR.w as u64;
-                    p.seek(at);
+                if self.timeline().is_some() && self.controls && y > BAR.y - 40 && x >= BAR.x - 20 && x <= BAR.x + BAR.w + 20 {
+                    self.aim(x);
                 }
                 None
             }
             Gesture::Drag { dx, dy, x, .. } => {
-                if let Some(p) = &mut self.player
-                    && p.scrubbing
-                {
-                    let at = (x - BAR.x).clamp(0, BAR.w) as u64 * p.duration() / BAR.w as u64;
-                    p.seek(at);
+                let time = self.timeline();
+                if time.is_some_and(|t| t.scrubbing) {
+                    self.aim(x);
                     return None;
                 }
                 if self.zoomed() {
@@ -443,7 +641,7 @@ impl Viewer {
                     self.focus.0 -= dx / (s * w as f32);
                     self.focus.1 -= dy / (s * h as f32);
                     self.clamp_focus();
-                } else if self.player.is_none() {
+                } else if time.is_none() && !self.starting() {
                     self.dx += dx;
                     // Al primo e all'ultimo si resiste.
                     if (self.index == 0 && self.dx > 0.0) || (self.index + 1 >= shots.len() && self.dx < 0.0) {
@@ -457,7 +655,10 @@ impl Viewer {
                 if let Some(p) = &mut self.player {
                     p.scrubbing = false;
                 }
-                if !self.zoomed() && self.player.is_none() {
+                if let Some(f) = &mut self.film.0 {
+                    f.release();
+                }
+                if !self.zoomed() && self.timeline().is_none() {
                     let go = self.dx.abs() > W as f32 / 5.0 || vx.abs() > 14.0 && self.dx.abs() > 30.0;
                     let to = if !go {
                         0.0
@@ -503,12 +704,13 @@ impl Viewer {
             Gesture::Tap { x, y } | Gesture::DoubleTap { x, y } => {
                 self.held = false;
                 if self.controls && ui::near(x, y, BACK, BUTTON_R) {
+                    self.stop();
                     return Some(Action::Close);
                 }
                 if self.controls && ui::near(x, y, TRASH, BUTTON_R) {
-                    if self.confirm {
-                        let path = shots[self.index].path(self.kind.folder());
-                        self.player = None;
+                    if self.confirm && let Some(shot) = shots.get(self.index) {
+                        let path = shot.path(self.kind.folder());
+                        self.stop();
                         sound::cue(sound::Cue::Trash);
                         self.removing.0 = Some(Box::pin(store::remove(path)));
                         self.confirm = false;
@@ -519,22 +721,24 @@ impl Viewer {
                 }
                 self.confirm = false;
                 if !photo {
-                    match &mut self.player {
-                        None if ui::near(x, y, PLAY, 60) || !self.controls => {
-                            let path = shots[self.index].path(self.kind.folder());
-                            self.opening.0 = Some(Box::pin(open_video(path)));
+                    let near = ui::near(x, y, PLAY, 60);
+                    if self.timeline().is_none() {
+                        if near || !self.controls {
+                            self.start(shots);
                             return None;
                         }
-                        Some(p) if self.controls && ui::near(x, y, PLAY, 60) => {
+                    } else if self.controls && near {
+                        if let Some(f) = &mut self.film.0 {
+                            f.toggle();
+                        } else if let Some(p) = &mut self.player {
                             if p.time() >= p.duration() {
                                 (p.clock, p.shown) = (0, None);
                             }
                             let at = p.time();
                             p.playing = !p.playing;
                             p.seek(at);
-                            return None;
                         }
-                        _ => {}
+                        return None;
                     }
                 }
                 self.controls = !self.controls;
@@ -572,9 +776,7 @@ impl Viewer {
     }
 
     pub fn paint(&self, rows: &mut [u16], y0: usize) {
-        let n = rows.len() / W;
         rows.fill(0);
-        let band = (y0 as i32, (y0 + n) as i32);
         if let Some(p) = &self.player
             && let Some(pic) = &p.picture
         {
@@ -595,17 +797,22 @@ impl Viewer {
                 }
             }
         }
-        let video = self.kind == Kind::Video;
-        if video && (self.player.as_ref().is_none_or(|p| !p.playing) || self.controls) && self.dx.abs() < 1.0 {
-            let icon = match &self.player {
+        self.paint_controls(rows, y0, self.timeline());
+    }
+
+    /// Ciò che sta sopra all'immagine: i tasti, il nome, e la barra del tempo se si guarda un video.
+    fn paint_controls(&self, rows: &mut [u16], y0: usize, time: Option<Timeline>) {
+        let band = (y0 as i32, (y0 + rows.len() / W) as i32);
+        if self.kind == Kind::Video && (time.is_none() || self.controls) && self.dx.abs() < 1.0 && !self.starting() {
+            let icon = match time {
                 None => &self.play,
-                Some(p) if p.playing => &self.pause_icon,
-                Some(p) if p.time() >= p.duration() => &self.replay,
+                Some(t) if t.playing => &self.pause_icon,
+                Some(t) if t.ended => &self.replay,
                 Some(_) => &self.play,
             };
-            if self.player.is_none() || self.controls {
-                ui::put(rows, y0, icon, PLAY);
-            }
+            ui::put(rows, y0, icon, PLAY);
+            let t = &self.trouble;
+            t.paint(rows, W, y0, (W as i32 - t.w as i32) / 2, PLAY.1 + 84, |_| ui::SOFT);
         }
         if !self.controls {
             return;
@@ -621,16 +828,21 @@ impl Viewer {
                 a.paint(rows, W, y0, TRASH.0 - BUTTON_R - 16 - a.w as i32, TRASH.1 - a.h as i32 / 2, |_| color::hex(0xFF8A80));
             }
         }
-        if let Some(p) = &self.player
-            && band.1 > BAR.y - 60
+        if let Some(p) = time
+            && band.1 > BAR.y - 70
         {
             ui::shade(rows, y0, BAR.y - 70, H as i32, false, 24);
-            let done = (p.time() * BAR.w as u64 / p.duration().max(1)) as i32;
+            let done = p.done();
+            let (heard, rest) = (color::hex(ui::ACCENT), color::rgb(90, 94, 110));
             for y in BAR.y.max(band.0)..(BAR.y + BAR.h).min(band.1) {
-                for x in BAR.x..BAR.x + BAR.w {
-                    let d = ui::rounded(x as f32 + 0.5, y as f32 + 0.5, &BAR, 3.0);
-                    let c = if x - BAR.x < done { color::hex(ui::ACCENT) } else { color::rgb(90, 94, 110) };
-                    ui::ink(rows, (y - band.0) as usize * W + x as usize, d, c, 1.0);
+                let row = &mut rows[(y - band.0) as usize * W..][..W];
+                let done = (BAR.x + done.clamp(ROUND, BAR.w - ROUND)) as usize;
+                row[(BAR.x + ROUND) as usize..done].fill(heard);
+                row[done..(BAR.x + BAR.w - ROUND) as usize].fill(rest);
+                // Solo gli angoli sono tondi.
+                for x in (BAR.x..BAR.x + ROUND).chain(BAR.x + BAR.w - ROUND..BAR.x + BAR.w) {
+                    let d = ui::rounded(x as f32 + 0.5, y as f32 + 0.5, &BAR, ROUND as f32);
+                    ui::ink(row, x as usize, d, if x - BAR.x < p.done() { heard } else { rest }, 1.0);
                 }
             }
             // Il pomello.

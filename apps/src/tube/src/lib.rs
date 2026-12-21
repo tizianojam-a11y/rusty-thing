@@ -34,15 +34,6 @@ use rusty_ui::{
 use rusty_web::{Error, Options, net::Net};
 use store::{List, Store};
 
-/// Lo sfondo del video: nero.
-struct Black;
-
-impl rusty_sdk::Picture for Black {
-    fn paint(&self, rows: &mut [u16], _width: usize, _y: usize) {
-        rows.fill(0);
-    }
-}
-
 /// Le fasce da ridisegnare che dice la tastiera: qui si ridisegna sempre tutto.
 fn nothing() -> Bands {
     Bands::NONE
@@ -739,12 +730,11 @@ impl Tube {
                     self.face.thumbs = Vec::new();
                     self.thumbs.clear();
                     match rusty_play::Video::new(&ready.track, ready.rooms(), here, there) {
-                    Ok(v) => {
-                        self.play = Some(player::Play::new(s, ready, v));
-                    }
-                    Err(back) => {
-                        self.fast = Some(back);
-                        self.note(if it { "Il flusso non è H.264." } else { "The stream is not H.264." });
+                    Ok(v) => self.play = Some(player::play(s, ready, v)),
+                    Err((why, here, there)) => {
+                        self.fast = Some((here, there));
+                        log!("youtube: il video non si può guardare: {why:?}");
+                        self.note(if it { "Questo video il tablet non lo sa leggere." } else { "The tablet cannot read this video." });
                     }
                     }
                 }
@@ -940,12 +930,8 @@ pub fn main(mut app: App) {
                 tube.stop();
                 continue;
             };
-            if p.black > 0 {
-                p.black -= 1;
-                app.screen.draw(&Black, 0..app.screen.bands());
-                app.screen.show();
-            } else if !p.video.show(p.clock(), app.screen.size()) {
-                wait_until(due.min(now() + 20_000).min(p.video.wake().unwrap_or(u64::MAX)));
+            if let Some(wake) = p.present(&mut app.screen, None, false) {
+                wait_until(due.min(now() + 20_000).min(wake));
             }
             continue;
         }

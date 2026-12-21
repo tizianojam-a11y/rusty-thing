@@ -50,7 +50,7 @@ pub fn segment(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
 pub fn convex(p: (f32, f32), pts: &[(f32, f32)]) -> f32 {
     let n = pts.len();
     let area: f32 = (0..n).map(|i| pts[i].0 * pts[(i + 1) % n].1 - pts[(i + 1) % n].0 * pts[i].1).sum();
-    let sign = if area > 0.0 { -1.0 } else { 1.0 };
+    let sign = if area > 0.0 { 1.0 } else { -1.0 };
     (0..n)
         .map(|i| {
             let (a, b) = (pts[i], pts[(i + 1) % n]);
@@ -259,9 +259,7 @@ pub fn shade(rows: &mut [u16], y0: usize, from: i32, to: i32, top: bool, most: u
         if a == 0 {
             continue;
         }
-        for p in &mut rows[(y as usize - y0) * W..][..W] {
-            *p = color::mix(*p, 0, a);
-        }
+        color::dim(&mut rows[(y as usize - y0) * W..][..W], 32 - a);
     }
 }
 

@@ -245,3 +245,114 @@ pub fn intra_chroma(mode: u8, near: &Near, dst: &mut [u8], at: usize, stride: us
         _ => plane(near, 8, 34, dst, at, stride),
     }
 }
+
+/// La trasformata inversa di 8 valori (8.5.13.2, equazioni da 8-358 a 8-381).
+#[inline(always)]
+fn idct8([d0, d1, d2, d3, d4, d5, d6, d7]: [i32; 8]) -> [i32; 8] {
+    let e = [d0 + d4, d5 - d3 - d7 - (d7 >> 1), d0 - d4, d1 + d7 - d3 - (d3 >> 1), (d2 >> 1) - d6, d7 - d1 + d5 + (d5 >> 1), d2 + (d6 >> 1), d3 + d5 + d1 + (d1 >> 1)];
+    let f = [e[0] + e[6], e[1] + (e[7] >> 2), e[2] + e[4], e[3] + (e[5] >> 2), e[2] - e[4], (e[3] >> 2) - e[5], e[0] - e[6], e[7] - (e[1] >> 2)];
+    [f[0] + f[7], f[2] + f[5], f[4] + f[3], f[6] + f[1], f[6] - f[1], f[4] - f[3], f[2] - f[5], f[0] - f[7]]
+}
+
+/// Trasformata inversa 8x8 sommata alla predizione già in `dst`. `rows`: un bit per ogni riga di `d` che non è tutta zero.
+pub fn idct8_add(d: &[i32; 64], rows: u32, dst: &mut [u8], at: usize, stride: usize) {
+    let mut h = [0i32; 64];
+    for i in (0..8).filter(|i| rows >> i & 1 == 1) {
+        h[i * 8..i * 8 + 8].copy_from_slice(&idct8(core::array::from_fn(|j| d[i * 8 + j])));
+    }
+    let mut r = [0i32; 64];
+    for j in 0..8 {
+        for (i, v) in idct8(core::array::from_fn(|i| h[i * 8 + j])).into_iter().enumerate() {
+            r[i * 8 + j] = v;
+        }
+    }
+    for (i, r) in r.chunks_exact(8).enumerate() {
+        for (p, r) in dst[at + i * stride..at + i * stride + 8].iter_mut().zip(r) {
+            *p = clip(*p as i32 + ((r + 32) >> 6));
+        }
+    }
+}
+
+/// Come [`dc_add`] per un blocco 8x8.
+pub fn dc8_add(dc: i32, dst: &mut [u8], at: usize, stride: usize) {
+    let v = (dc + 32) >> 6;
+    if v == 0 {
+        return;
+    }
+    for i in 0..8 {
+        for p in &mut dst[at + i * stride..at + i * stride + 8] {
+            *p = clip(*p as i32 + v);
+        }
+    }
+}
+
+/// Predizione Intra_8x8 (8.3.2.2) in `dst`. `near.top` ha 16 valori se c'è (quelli a destra già sostituiti se mancano);
+/// `corner` dice se c'è anche l'angolo.
+pub fn intra8x8(mode: u8, near: &Near, corner: bool, dst: &mut [u8], at: usize, stride: usize) {
+    // I vicini in fila: a[7 - y] = p[-1, y], a[8] = p[-1, -1], a[9 + x] = p[x, -1]; `raw` prima del filtro (8.3.2.2.1).
+    let mut raw = [0i32; 25];
+    for (r, &l) in raw[..8].iter_mut().rev().zip(&near.left) {
+        *r = l as i32;
+    }
+    raw[8] = near.corner as i32;
+    for (r, &t) in raw[9..].iter_mut().zip(&near.top) {
+        *r = t as i32;
+    }
+    let mut a = [0i32; 25];
+    let (first, last) = (if near.has_left { 0 } else if corner { 8 } else { 9 }, if near.has_top { 24 } else if corner { 8 } else { 7 });
+    for k in 0..25 {
+        // Chi non c'è lo sostituisce il campione stesso: ai due capi, e attorno all'angolo quando manca.
+        let there = |i: usize| (first..=last).contains(&i) && (corner || i != 8);
+        let (b, f) = (if k > 0 && there(k - 1) { raw[k - 1] } else { raw[k] }, if k < 24 && there(k + 1) { raw[k + 1] } else { raw[k] });
+        a[k] = (b + 2 * raw[k] + f + 2) >> 2;
+    }
+    let t = |x: usize| a[9 + x];
+    let l = |y: usize| a[7 - y];
+    let two = |i: usize| (a[i] + a[i + 1] + 1) >> 1;
+    let three = |i: usize| (a[i] + 2 * a[i + 1] + a[i + 2] + 2) >> 2;
+    let dc = {
+        let (st, sl): (i32, i32) = ((0..8).map(t).sum(), (0..8).map(l).sum());
+        match (near.has_top, near.has_left) {
+            (true, true) => (st + sl + 8) >> 4,
+            (false, true) => (sl + 4) >> 3,
+            (true, false) => (st + 4) >> 3,
+            _ => 128,
+        }
+    };
+    for y in 0..8usize {
+        let row = &mut dst[at + y * stride..at + y * stride + 8];
+        for (x, p) in row.iter_mut().enumerate() {
+            *p = match mode {
+                0 => t(x),
+                1 => l(y),
+                2 => dc,
+                3 if x + y == 14 => (t(14) + 3 * t(15) + 2) >> 2,
+                3 => three(9 + x + y),
+                // In diagonale: i tre vicini centrati sull'angolo, spostati di x - y.
+                4 => three(7 + x - y),
+                5 => match 2 * x as i32 - y as i32 {
+                    z if z >= 0 && z % 2 == 0 => two(8 + x - y / 2),
+                    -1 => three(7),
+                    z if z > 0 => three(7 + x - y / 2),
+                    // p[-1, y - 2x - 1], p[-1, y - 2x - 2], p[-1, y - 2x - 3].
+                    _ => three(8 - (y - 2 * x)),
+                },
+                6 => match 2 * y as i32 - x as i32 {
+                    z if z >= 0 && z % 2 == 0 => two(7 - (y - x / 2)),
+                    z if z > 0 => three(7 - (y - x / 2)),
+                    -1 => three(7),
+                    // p[x - 2y - 1, -1], p[x - 2y - 2, -1], p[x - 2y - 3, -1].
+                    _ => three(9 + x - 2 * y - 3),
+                },
+                7 if y % 2 == 0 => two(9 + x + y / 2),
+                7 => three(9 + x + y / 2),
+                _ => match x + 2 * y {
+                    z if z > 13 => l(7),
+                    13 => (l(6) + 3 * l(7) + 2) >> 2,
+                    z if z % 2 == 0 => two(7 - (y + x / 2) - 1),
+                    _ => three(7 - (y + x / 2) - 2),
+                },
+            } as u8;
+        }
+    }
+}

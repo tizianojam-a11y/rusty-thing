@@ -6,6 +6,29 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-21: i film della microSD
+
+- **L'app Video apre i film** `.mp4`, `.m4v` e `.mov` in H.264 (CABAC, fino al profilo High) col lettore di YouTube, che adesso è
+  uno solo (`rusty-play`). Da Sfoglia si aprono toccandoli; anche le foto JPEG, nell'app Foto. In galleria i film hanno la loro
+  copertina.
+- **A 360p e 25 quadri al secondo**, sulla scheda: il primo quadro dopo 0,33 s, dopo un salto 0,3 s, suono a posto. Persi 17
+  quadri su 472 in 18 s, quasi tutti nei primi 4. A 30 quadri al secondo se ne perdono 67 su 546.
+- **Coi comandi in vista** i quadri escono anche nel mezzo di una decodifica (`stage::dressing`): in un giro con comandi, pausa e
+  salto si perdono 14 quadri su 383, prima 151 su 593. Disegnarli costa 11 ms a quadro, prima 17.
+- **A 854×480 si apre ma non è fluido**: 227 quadri mostrati su 448. I punti sono 1,8 volte quelli del 360p e le sole immagini di
+  riferimento riempiono i due core: le altre si saltano.
+- **Memoria**: i fondi delle schermate (2,7 MB) si fanno quando servono e si lasciano a un film che si apre; se non basta vanno via
+  anche le miniature. Le differenze dei vettori (`mvd`) stanno in due file di macroblocchi invece che in ogni quadro: 100 KB in meno
+  a quadro, a 854×480.
+- **Errori trovati e corretti**: con poca memoria il lettore aspettava quattro quadri pronti quando ce ne stanno due, e non partiva
+  mai; il sistema scartava un tocco a ogni quadro mandato a schermo, e nelle app lente se ne perdevano di interi; la pila del
+  sistema traboccava passando un file da un'app a un'altra; il triangolo del tasto play non si era mai visto.
+- **Non si aprono, e l'app lo dice**: film più grandi di 854×480, a frammenti, o in H.264 semplice (CAVLC). I video girati di
+  lato col telefono non si raddrizzano.
+- **Ancora lente le registrazioni del tablet** (AVI in MJPEG): con un file di prova da 1288×728 a 30 quadri al secondo se ne
+  saltano 81 su 100. Quella strada non è cambiata. Sospetto il rimpicciolimento, che lo fa la CPU: da misurare, e da dare al PPA.
+- Provato con filmati fatti apposta, e nel simulatore con tutte le sue prove; non ancora con un film vero dell'utente.
+
 ## 2026-12-21: YouTube a 360p, le scene pesanti
 
 - **Da 20,2 a 24,3 quadri al secondo** in un minuto dello stesso video pesante; i quadri persi scendono dal 19% al 3%. Non sono

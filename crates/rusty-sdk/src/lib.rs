@@ -313,6 +313,23 @@ fn present() {
     BACK.store(sys::show() as usize % FRAMES, Ordering::Relaxed);
 }
 
+/// Il disegno di [`Screen::over`]: ogni fascia comincia da ciò che nel framebuffer c'è già.
+struct Over<'a> {
+    picture: &'a dyn Picture,
+    fb: *mut u16,
+}
+
+// SAFETY: dal framebuffer si legge soltanto, e ogni filo solo la fascia che compone lui, prima che ci torni.
+unsafe impl Sync for Over<'_> {}
+
+impl Picture for Over<'_> {
+    fn paint(&self, rows: &mut [u16], width: usize, y0: usize) {
+        // SAFETY: `compose` dà solo fasce che stanno nel framebuffer, e nessuno scrive questa finché non è composta.
+        rows.copy_from_slice(unsafe { core::slice::from_raw_parts(self.fb.add(y0 * width), rows.len()) });
+        self.picture.paint(rows, width, y0);
+    }
+}
+
 impl Screen {
     /// # Safety
     /// I framebuffer hanno `size` pixel, come le stanze sono dell'app e nessun altro li usa. Una volta sola.
@@ -355,6 +372,22 @@ impl Screen {
         aside::compose(compose);
         #[cfg(not(feature = "alloc"))]
         compose(Some(1));
+    }
+
+    /// Come [`Screen::draw`], ma sopra a ciò che nel framebuffer c'è già, anche il quadro di un video appena dato al PPA
+    /// ([`video::show`]): lo aspetta, e `picture` trova le sue righe così come sono. Costa la lettura della PSRAM.
+    ///
+    /// # Panics
+    /// Come [`Screen::draw`].
+    pub fn over(&mut self, picture: &dyn Picture, bands: impl Iterator<Item = usize> + Clone) {
+        let n = self.width * BAND;
+        let fb = self.frames[self.back_index()];
+        for b in bands.clone() {
+            assert!(b < self.bands(), "fascia fuori dallo schermo");
+            // SAFETY: la fascia sta nel framebuffer, controllata qui sopra, e il prestito finisce con la chiamata.
+            let _ = sys::under(unsafe { core::slice::from_raw_parts(fb.add(b * n), n) });
+        }
+        self.draw(&Over { picture, fb }, bands);
     }
 
     /// Manda a schermo ciò che si è disegnato, al prossimo quadro del pannello. Aspetta solo se quello prima non è ancora

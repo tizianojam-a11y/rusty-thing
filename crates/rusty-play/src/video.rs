@@ -129,8 +129,18 @@ pub fn light() -> u32 {
 
 /// Memoria lasciata a tutto il resto dell'app mentre si guarda: rete, indice dei campioni, interfaccia. I posti per i
 /// pezzi scaricati chi guarda li prende prima di cominciare.
-#[cfg_attr(not(target_os = "none"), allow(dead_code))]
 const SPARE: usize = 500 << 10;
+
+/// La memoria libera dell'app; sul PC non si sa.
+fn free() -> Option<usize> {
+    #[cfg(target_os = "none")]
+    {
+        let (used, total) = rusty_sdk::memory();
+        Some(total.saturating_sub(used))
+    }
+    #[cfg(not(target_os = "none"))]
+    None
+}
 
 /// Quanti quadri e quante copie per il PPA riservare. I quadri sono quelli di riferimento (`refs`, lo dice il flusso),
 /// quello in corso e uno al secondo core; meglio con uno o due in più, così i due core non si aspettano. Le copie, da 6 a 9, sono di
@@ -138,13 +148,7 @@ const SPARE: usize = 500 << 10;
 /// `rest` sono i byte che servono a chi guarda, oltre a [`SPARE`].
 fn plan(bytes: Option<(usize, usize)>, refs: usize, rest: usize) -> (usize, usize) {
     let Some((set, pack)) = bytes else { return (0, 0) };
-    #[cfg(target_os = "none")]
-    let free = {
-        let (used, total) = rusty_sdk::memory();
-        total.saturating_sub(used + SPARE + rest)
-    };
-    #[cfg(not(target_os = "none"))]
-    let free = usize::MAX - rest;
+    let free = free().map_or(usize::MAX, |f| f.saturating_sub(SPARE + rest));
     let least = refs + 2;
     let mut plan = (least, 6);
     for more in [(least, 7), (least + 1, 7), (least + 1, 8), (least + 1, 9), (least + 2, 9)] {
@@ -155,12 +159,86 @@ fn plan(bytes: Option<(usize, usize)>, refs: usize, rest: usize) -> (usize, usiz
     plan
 }
 
+/// Perché un video non si può guardare.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refusal {
+    /// Non è H.264, o usa strumenti che il decodificatore non ha.
+    Unsupported,
+    /// I quadri che servono non stanno in memoria.
+    Memory,
+}
+
+/// Un decodificatore coi parametri della traccia, se li sa leggere tutti.
+fn decoder(track: &Track) -> Option<Decoder> {
+    let Codec::Avc { sps, pps, .. } = &track.codec else { return None };
+    let mut d = Decoder::new();
+    let all = !sps.is_empty() && !pps.is_empty() && sps.iter().chain(pps).all(|n| d.nal(n).is_ok());
+    all.then_some(d)
+}
+
+/// Un'immagine sola: decodifica `data`, un campione della traccia che è un quadro chiave, e la rimpicciolisce (o ingrandisce)
+/// quanto sta in `w` × `h`. Larghezza, altezza e punti RGB565.
+pub fn still(track: &Track, data: &[u8], w: usize, h: usize) -> Option<(usize, usize, Vec<u16>)> {
+    let Codec::Avc { nal_length, .. } = &track.codec else { return None };
+    let mut d = decoder(track)?;
+    for nal in rusty_mp4::nals(data, *nal_length) {
+        let _ = d.nal(nal);
+    }
+    d.flush();
+    let f = d.take()?;
+    let [l, r, t, b] = d.crop.map(|c| c as usize);
+    let (fw, fh) = ((f.planes[0].width - l - r) as u32, (f.planes[0].height - t - b) as u32);
+    // Il lato che riempie il suo posto, e l'altro in proporzione.
+    let (ow, oh) = if fw * h as u32 > fh * w as u32 { (w, (fh as usize * w / fw as usize).max(1)) } else { ((fw as usize * h / fh as usize).max(1), h) };
+    let (kr, kb) = if d.bt709 { (0.2126f32, 0.0722f32) } else { (0.299, 0.114) };
+    let (black, luma, chroma) = if d.full_range { (0, 1.0, 1.0) } else { (16, 255.0 / 219.0, 255.0 / 224.0) };
+    let fixed = |x: f32| (x * 65536.0) as i32;
+    let y_k = fixed(luma);
+    let (rv, bu) = (fixed(2.0 * (1.0 - kr) * chroma), fixed(2.0 * (1.0 - kb) * chroma));
+    let (gv, gu) = (fixed(2.0 * (1.0 - kr) * kr / (1.0 - kr - kb) * chroma), fixed(2.0 * (1.0 - kb) * kb / (1.0 - kr - kb) * chroma));
+    let mut out = Vec::with_capacity(ow * oh);
+    // Ogni punto è la media di quattro, presi dentro il suo pezzo di quadro.
+    let step = [fw * 256 / ow as u32, fh * 256 / oh as u32];
+    let pick = |i: usize, s: u32, k: u32, most: u32| ((i as u32 * s + s * (1 + 2 * k) / 4) / 256).min(most - 1) as usize;
+    for oy in 0..oh {
+        let rows = [0, 1].map(|k| pick(oy, step[1], k, fh) + t);
+        for ox in 0..ow {
+            let cols = [0, 1].map(|k| pick(ox, step[0], k, fw) + l);
+            let mean = |p: usize, shift: usize| {
+                let p = &f.planes[p];
+                let at = |r: usize, c: usize| p.data[(rows[r] >> shift) * p.width + (cols[c] >> shift)] as i32;
+                (at(0, 0) + at(0, 1) + at(1, 0) + at(1, 1) + 2) >> 2
+            };
+            let y = (mean(0, 0) - black) * y_k + 32768;
+            let (u, v) = (mean(1, 1) - 128, mean(2, 1) - 128);
+            let c = |x: i32| (x >> 16).clamp(0, 255) as u16;
+            let (r, g, b) = (c(y + rv * v), c(y - gv * v - gu * u), c(y + bu * u));
+            out.push((r >> 3) << 11 | (g >> 2) << 5 | b >> 3);
+        }
+    }
+    Some((ow, oh, out))
+}
+
 impl Video {
+    /// La memoria senza cui la traccia non si guarda: i quadri di riferimento, due per lavorarci e sei copie per il PPA. `None`
+    /// se non si sa decodificare.
+    pub fn least(track: &Track) -> Option<usize> {
+        let d = decoder(track)?;
+        d.frame_bytes().map(|(set, pack)| (d.references() + 2) * set + 6 * pack)
+    }
+
     /// Prepara il decodificatore per la traccia, che deve essere H.264. `here` e `there` sono memoria interna dell'app,
     /// una per core, per copiare i quadri nel formato del PPA: le ridà [`Video::close`]. `rest` è la memoria che servirà a chi
     /// guarda per i pezzi scaricati.
-    pub fn new(track: &Track, rest: usize, here: &'static mut [u8], there: &'static mut [u8]) -> Result<Self, (&'static mut [u8], &'static mut [u8])> {
-        let Codec::Avc { nal_length, sps, pps, .. } = &track.codec else { return Err((here, there)) };
+    pub fn new(track: &Track, rest: usize, here: &'static mut [u8], there: &'static mut [u8]) -> Result<Self, (Refusal, &'static mut [u8], &'static mut [u8])> {
+        let (Codec::Avc { nal_length, .. }, Some(mut d), Some(least)) = (&track.codec, decoder(track), Self::least(track)) else {
+            return Err((Refusal::Unsupported, here, there));
+        };
+        // Prima di prenderla: senza, l'app finirebbe lì.
+        if free().is_some_and(|f| least + SPARE + rest > f) {
+            rusty_sdk::log!("video: servono {} KB per {} quadri di riferimento, e ce ne sono {}", (least + SPARE + rest) / 1024, d.references(), free().unwrap_or(0) / 1024);
+            return Err((Refusal::Memory, here, there));
+        }
         let mut other = Mover::new(there, video::copy, video::sync);
         stage::with(|s| s.clear());
         ON.store(true, Ordering::Release);
@@ -180,16 +258,11 @@ impl Video {
             }
             BACK.with(|b| *b = Some(other.into_room()));
         });
-        let mut d = Decoder::new();
         d.parallel = true;
         d.packed = true;
         d.slim = true;
         d.mover = Some(Mover::new(here, video::copy, video::sync));
         d.relay = true;
-        for n in sps.iter().chain(pps) {
-            // Una testa rotta la si vede dal primo quadro che non esce.
-            let _ = d.nal(n);
-        }
         // Tutti i quadri che servono, subito (vedi `Decoder::reserve`); le copie per il PPA anche per i quadri in uscita e
         // quello sullo schermo.
         let t = rusty_sdk::now();
@@ -252,6 +325,27 @@ impl Video {
         if self.stats.ticks == 0 { 0.0 } else { self.fed as f32 * self.timescale as f32 / self.stats.ticks as f32 }
     }
 
+    /// Il tempo zero del video, nei tic della traccia, quando non è il primo quadro che esce.
+    pub fn count_from(&mut self, zero: i64) {
+        self.first = Some(zero);
+    }
+
+    /// Butta tutto ciò che è in corso: i prossimi campioni vengono da un altro punto, e cominciano con un quadro chiave. Il
+    /// quadro a schermo resta.
+    pub fn restart(&mut self) {
+        stage::with(|s| s.restart());
+        while let Some((at, job)) = TALK.with(|t| t.todo.pop_front()) {
+            let done = if job.spare() { job.skip() } else { self.run((at, job)) };
+            self.d.done(done);
+            self.out -= 1;
+        }
+        self.d.flush();
+        self.pump(true);
+        stage::with(|s| s.restart());
+        self.times.clear();
+        self.pump(false);
+    }
+
     /// Il video è finito: escono anche gli ultimi quadri.
     pub fn end(&mut self) {
         self.d.flush();
@@ -309,12 +403,13 @@ impl Video {
     }
 
     /// Dice che ora è nel video (`clock`, microsecondi dal primo quadro) e manda a schermo ciò che è ora di mandare. Da qui in
-    /// poi lo si fa anche mentre si decodifica. `screen` è la misura dello schermo. Vero se ha fatto qualcosa.
-    pub fn show(&mut self, clock: u64, screen: (usize, usize)) -> bool {
+    /// poi lo si fa anche mentre si decodifica. `still`: il tempo è fermo. `screen` è la misura dello schermo. Vero se ha fatto
+    /// qualcosa.
+    pub fn show(&mut self, clock: u64, still: bool, screen: (usize, usize)) -> bool {
         let lost = stage::with(|s| {
             let colors = if self.d.bt709 { video::BT709 } else { 0 } | if self.d.full_range { video::FULL } else { 0 };
             s.look = Look { crop: self.d.crop.map(|c| c as usize), colors, screen };
-            s.set_clock(clock);
+            s.set_clock(clock, still);
             s.skipped
         }) + self.dropped;
         if let Some(l) = self.stats.lost.get_mut((clock / 2_000_000) as usize) {
@@ -322,6 +417,27 @@ impl Video {
         }
         self.stats.counted = lost;
         stage::turn()
+    }
+
+    /// Da qui in poi i quadri che il PPA ha finito li manda al pannello chi chiama ([`Video::waiting`], [`Video::presented`]),
+    /// perché ci disegna sopra; o di nuovo no.
+    pub fn by_hand(&mut self, yes: bool) {
+        stage::with(|s| s.by_hand = yes);
+    }
+
+    /// Un quadro è stato dato al PPA e aspetta chi lo mandi al pannello.
+    pub fn waiting(&self) -> bool {
+        stage::with(|s| s.waiting())
+    }
+
+    /// Ridà al PPA il quadro che c'è a schermo, per disegnarci sopra altro.
+    pub fn again(&mut self) {
+        stage::with(|s| s.again());
+    }
+
+    /// Un quadro è già andato a schermo, e il rettangolo che occupa.
+    pub fn showing(&self) -> bool {
+        stage::with(|s| s.showing())
     }
 
     /// Quando [`Video::show`] ha qualcosa da fare prima del prossimo quadro (tempo della scheda).

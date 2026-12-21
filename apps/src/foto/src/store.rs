@@ -19,18 +19,44 @@ pub struct Shot {
 }
 
 impl Shot {
+    /// Dove sta. Quelli aperti da un'altra app hanno per nome tutto il percorso: possono stare ovunque.
     pub fn path(&self, folder: &str) -> String {
-        alloc::format!("{folder}/{}", self.name)
+        if self.name.contains('/') { self.name.clone() } else { alloc::format!("{folder}/{}", self.name) }
     }
 
     /// Il nome senza l'estensione: per quelli fatti qui, la data e l'ora.
     pub fn title(&self) -> &str {
-        self.name.rsplit_once('.').map_or(&self.name, |(stem, _)| stem)
+        let name = self.name.rsplit_once('/').map_or(&*self.name, |(_, n)| n);
+        name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+    }
+
+    /// Un film: lo guarda il lettore del sistema. Gli altri video sono quelli girati qui.
+    pub fn film(&self) -> bool {
+        film(&self.name)
     }
 }
 
 fn ends_with(name: &str, ext: &str) -> bool {
     name.len() > ext.len() && name.is_char_boundary(name.len() - ext.len()) && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext)
+}
+
+/// I file che guarda il lettore del sistema.
+pub const FILMS: [&str; 3] = [".mp4", ".m4v", ".mov"];
+
+fn film(name: &str) -> bool {
+    FILMS.iter().any(|x| ends_with(name, x))
+}
+
+/// Il file `path`, che un'altra app ha chiesto di aprire, e i suoi vicini di cartella: tutti, e il posto di quello chiesto.
+pub async fn around(path: &str, exts: &[&str]) -> (Vec<Shot>, usize) {
+    let folder = path.rsplit_once('/').map_or("", |(f, _)| f);
+    let mut all = shots(folder, exts).await;
+    all.iter_mut().for_each(|s| s.name = s.path(folder));
+    match all.iter().position(|s| s.name == path) {
+        Some(i) => (all, i),
+        // Non si trova: si prova lo stesso ad aprire lui.
+        None => (alloc::vec![Shot { name: path.into(), size: 0 }], 0),
+    }
 }
 
 /// Le foto o i video di una cartella, dal più nuovo: i nomi sono date, e l'ordine dei nomi è quello del tempo.
@@ -76,8 +102,13 @@ pub async fn photo(path: String, w: u32, h: u32) -> Option<Image> {
     jpeg::decode(&data, want(w, h))
 }
 
-/// Il primo quadro di un video, come una foto.
+/// Il primo quadro di un video, come una foto; di un film, un quadro poco dopo l'inizio.
 pub async fn poster(path: String, w: u32, h: u32) -> Option<Image> {
+    if film(&path) {
+        let film = rusty_play::card::open(&path).await.ok()?;
+        let (width, height, pixels) = film.poster(w as usize, h as usize).await?;
+        return Some(Image { width, height, pixels, full: (film.width as u32, film.height as u32) });
+    }
     let file = files::open(&path).await.ok()?;
     let head = read(&file, 0, 64 * 1024).await.ok()?;
     let m = avi::movie(&head, file.size)?;

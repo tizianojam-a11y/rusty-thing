@@ -10,15 +10,22 @@ use rusty_mp4::{Codec, Sample, Track};
 
 /// La frequenza del sistema.
 const RATE: u64 = 48_000;
+/// Le coppie già sentite che si tolgono per volta: un quarto di secondo.
+const HEARD: usize = RATE as usize / 4;
 
 pub struct Audio {
     dec: rusty_aac::Decoder,
     /// Senza, se il suono è già a 48 kHz.
     rs: Option<Resampler>,
-    /// A 48 kHz, in attesa di posto sul nastro ([`pair`]).
+    /// A 48 kHz ([`pair`]): prima ciò che è già sul nastro, `on` coppie, poi ciò che aspetta il suo posto. Quelle sul nastro si
+    /// tengono finché non si sono sentite: fermandosi il nastro si butta, e ripartendo ci tornano.
     pending: Vec<u32>,
-    /// Coppie prese dal nastro da quando si suona.
+    on: usize,
+    /// Coppie prese dal nastro da quando si suona, e il momento del video in cui si è cominciato (microsecondi).
     put: u64,
+    base: i64,
+    /// Il primo blocco dopo un salto si somma alla coda di quello che c'era prima: esce muto.
+    fresh: bool,
     playing: bool,
     /// Quante volte il nastro è rimasto vuoto suonando, e se lo è adesso.
     pub dry: u32,
@@ -47,9 +54,12 @@ impl Audio {
         let rate = dec.rate();
         Some(Self {
             rs: (rate as u64 != RATE).then(|| Resampler::new(rate, RATE as u32)),
-            pending: Vec::with_capacity(RATE as usize / 2),
+            pending: Vec::with_capacity(RATE as usize),
+            on: 0,
             dec,
             put: 0,
+            base: 0,
+            fresh: false,
             playing: false,
             dry: 0,
             was_dry: false,
@@ -76,6 +86,7 @@ impl Audio {
             self.broken += 1;
             [SILENCE; 2]
         });
+        let [left, right] = if core::mem::take(&mut self.fresh) { [SILENCE; 2] } else { [left, right] };
         let t1 = rusty_sdk::now();
         match &mut self.rs {
             Some(rs) => rs.run(left, right, &mut self.pending),
@@ -92,7 +103,7 @@ impl Audio {
     /// Microsecondi di suono pronti: in attesa e sul nastro.
     pub fn ahead_us(&self) -> u64 {
         let tape = if self.playing { rusty_sdk::sound::tape_left() as u64 } else { 0 };
-        (self.pending.len() as u64 + tape) * 1_000_000 / RATE
+        ((self.pending.len() - self.on) as u64 + tape) * 1_000_000 / RATE
     }
 
     /// Da qui il suono va al nastro.
@@ -109,25 +120,56 @@ impl Audio {
         if !self.playing {
             return;
         }
-        let dry = rusty_sdk::sound::tape_left() == 0;
-        if dry && !self.was_dry {
+        let left = rusty_sdk::sound::tape_left() as usize;
+        if left == 0 && !self.was_dry {
             self.dry += 1;
         }
-        self.was_dry = dry && self.pending.is_empty();
-        if self.pending.is_empty() {
+        // Ciò che si è sentito non serve più; si toglie un po' per volta, perché il resto si sposta.
+        let heard = self.on.saturating_sub(left);
+        if heard >= HEARD {
+            self.pending.drain(..heard);
+            self.on -= heard;
+        }
+        let waiting = &self.pending[self.on..];
+        self.was_dry = left == 0 && waiting.is_empty();
+        if waiting.is_empty() {
             return;
         }
         // SAFETY: `u32` non ha buchi ed è allineato almeno quanto `i16`; ogni parola sono due campioni ([`pair`]).
-        let values = unsafe { core::slice::from_raw_parts(self.pending.as_ptr().cast::<i16>(), self.pending.len() * 2) };
+        let values = unsafe { core::slice::from_raw_parts(waiting.as_ptr().cast::<i16>(), waiting.len() * 2) };
         let taken = rusty_sdk::sound::tape_stereo(values) / 2;
-        self.pending.drain(..taken);
+        self.on += taken;
         self.put += taken as u64;
     }
 
-    /// Microsecondi di suono sentiti da quando suona.
+    /// Si ferma: ciò che era sul nastro ci tornerà con [`Audio::play`].
+    pub fn pause(&mut self) {
+        if core::mem::take(&mut self.playing) {
+            let left = (rusty_sdk::sound::tape_left() as usize).min(self.on);
+            rusty_sdk::sound::tape_stop();
+            self.on -= left;
+            self.put -= left as u64;
+        }
+    }
+
+    /// Ricomincia da un altro punto: il prossimo campione è dell'istante `from`, e il video parte da `at` (microsecondi). Se il
+    /// suono comincia dopo, prima c'è silenzio.
+    pub fn restart(&mut self, from: i64, at: u64) {
+        if core::mem::take(&mut self.playing) {
+            rusty_sdk::sound::tape_stop();
+        }
+        self.pending.clear();
+        (self.on, self.put, self.was_dry, self.fresh) = (0, 0, false, at > 0);
+        let late = (from - at as i64).clamp(0, 5_000_000);
+        self.base = from - late;
+        self.pending.resize((late as u64 * RATE / 1_000_000) as usize, 0);
+    }
+
+    /// L'istante del video che si sente, in microsecondi.
     pub fn clock(&self) -> u64 {
-        let heard = self.put.saturating_sub(rusty_sdk::sound::tape_left() as u64);
-        heard * 1_000_000 / RATE
+        let left = if self.playing { rusty_sdk::sound::tape_left() as u64 } else { 0 };
+        let heard = self.put.saturating_sub(left);
+        (self.base + (heard * 1_000_000 / RATE) as i64).max(0) as u64
     }
 }
 

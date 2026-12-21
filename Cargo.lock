@@ -882,6 +882,7 @@ dependencies = [
  "rusty-audio",
  "rusty-fx",
  "rusty-math",
+ "rusty-play",
  "rusty-sdk",
  "rusty-time",
 ]

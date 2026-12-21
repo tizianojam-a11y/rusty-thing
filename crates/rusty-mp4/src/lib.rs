@@ -3,12 +3,16 @@
 //!
 //! Si legge senza copiare: la testa dà [`Track`], l'indice dà dove sta ogni pezzo ([`Piece`]), e ogni pezzo scaricato
 //! dà i suoi campioni ([`Sample`]), con il posto dentro i byte del pezzo.
+//!
+//! I file normali, quelli salvati su una scheda o su un PC, hanno un indice diverso: li legge [`file`].
 
 #![no_std]
 
 extern crate alloc;
 
 use alloc::vec::Vec;
+
+pub mod file;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -169,7 +173,11 @@ fn u64_at(d: &[u8], i: usize) -> Got<u64> {
 /// Legge la testa: `data` comincia dal primo byte del file e arriva almeno alla fine di `moov`.
 pub fn track(data: &[u8]) -> Got<Track> {
     let moov = find(data, b"moov")?;
-    let trak = find(moov, b"trak")?;
+    describe(moov, find(moov, b"trak")?)
+}
+
+/// La descrizione della traccia `trak` di `moov`.
+fn describe(moov: &[u8], trak: &[u8]) -> Got<Track> {
     let tkhd = path(trak, &[b"tkhd"])?;
     let id = if tkhd.first() == Some(&1) { u32_at(tkhd, 20)? } else { u32_at(tkhd, 12)? };
     let mdhd = path(trak, &[b"mdia", b"mdhd"])?;

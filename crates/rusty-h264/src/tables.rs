@@ -81,3 +81,61 @@ pub static BLK_XY: [(usize, usize); 16] = {
     }
     out
 };
+
+/// Tabella 8-14, zig-zag dei blocchi 8x8: posizione nella lista → posizione nel blocco in ordine di riga (`8 * i + j`).
+#[rustfmt::skip]
+pub static ZIGZAG8: [u8; 64] = [
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
+    12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+    35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
+    58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
+];
+
+/// Tabella 9-43 per i macroblocchi a quadri: ctxIdxInc di `significant_coeff_flag` e di `last_significant_coeff_flag` per
+/// ogni posto della lista di un blocco 8x8, tranne l'ultimo che non si legge.
+#[rustfmt::skip]
+pub static SIG8: [u8; 63] = [
+    0, 1, 2, 3, 4, 5, 5, 4, 4, 3, 3, 4, 4, 4, 5, 5,
+    4, 4, 4, 4, 3, 3, 6, 7, 7, 7, 8, 9, 10, 9, 8, 7,
+    7, 6, 11, 12, 13, 11, 6, 7, 8, 9, 14, 10, 9, 8, 6, 11,
+    12, 13, 11, 6, 9, 14, 10, 9, 11, 12, 13, 11, 14, 10, 12,
+];
+#[rustfmt::skip]
+pub static LAST8: [u8; 63] = [
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4,
+    5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8,
+];
+
+/// Equazione 8-318: v per qP % 6; le colonne le sceglie [`NORM8`].
+pub static V8: [[i32; 6]; 6] =
+    [[20, 18, 32, 19, 25, 24], [22, 19, 35, 21, 28, 26], [26, 23, 42, 24, 33, 31], [28, 25, 45, 26, 35, 33], [32, 28, 51, 30, 40, 38], [36, 32, 58, 34, 46, 43]];
+
+/// normAdjust8x8 (8-317) per ogni posizione in ordine di riga, per qP % 6.
+pub static NORM8: [[i32; 64]; 6] = {
+    let mut out = [[0; 64]; 6];
+    let mut m = 0;
+    while m < 6 {
+        let mut k = 0;
+        while k < 64 {
+            let (i, j) = (k / 8, k % 8);
+            out[m][k] = V8[m][if i % 4 == 0 && j % 4 == 0 {
+                0
+            } else if i % 2 == 1 && j % 2 == 1 {
+                1
+            } else if i % 4 == 2 && j % 4 == 2 {
+                2
+            } else if i % 4 == 0 && j % 2 == 1 || i % 2 == 1 && j % 4 == 0 {
+                3
+            } else if i % 4 == 0 && j % 4 == 2 || i % 4 == 2 && j % 4 == 0 {
+                4
+            } else {
+                5
+            }];
+            k += 1;
+        }
+        m += 1;
+    }
+    out
+};

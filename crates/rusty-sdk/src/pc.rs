@@ -180,8 +180,27 @@ pub enum Heard {
 
 /// Il microfono del PC: i test ci mettono i campioni che l'app sentirà.
 pub static MIC: Mutex<std::collections::VecDeque<i16>> = Mutex::new(std::collections::VecDeque::new());
-/// Il nastro del PC: i campioni che l'app ha mandato a suonare.
+/// Il nastro del PC: i campioni che l'app ha mandato a suonare, tutti. Quanti ne restano lo dice [`TAPE_END`].
 pub static TAPE: Mutex<std::vec::Vec<i16>> = Mutex::new(std::vec::Vec::new());
+
+/// Quando il nastro sarà vuoto: scorre a tempo vero, 48 campioni al millesimo, come sulla scheda.
+static TAPE_END: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// Ne tiene un secondo.
+const TAPE_LONG: usize = 48_000;
+
+fn tape_left() -> usize {
+    let left = TAPE_END.lock().unwrap().map_or(std::time::Duration::ZERO, |end| end.saturating_duration_since(std::time::Instant::now()));
+    (left.as_micros() as usize * 48).div_ceil(1000)
+}
+
+/// Quanti campioni prende, dei `n` che gli si danno.
+fn tape_take(n: usize) -> usize {
+    let n = n.min(TAPE_LONG.saturating_sub(tape_left()));
+    let mut end = TAPE_END.lock().unwrap();
+    let t = std::time::Instant::now();
+    *end = Some(end.map_or(t, |e| e.max(t)) + std::time::Duration::from_nanos(n as u64 * 1_000_000 / 48));
+    n
+}
 
 pub static HEARD: Mutex<std::vec::Vec<Heard>> = Mutex::new(std::vec::Vec::new());
 
@@ -194,9 +213,12 @@ pub fn sound(operation: u32, a: u32, b: u32) -> Result<u32, rusty_abi::Error> {
         op::INTENSITY => Heard::Intensity(a),
         op::SYSTEM => Heard::System(a, op::unplay(b)),
         op::LISTEN => Heard::Listen(a != 0),
-        op::TAPE_STOP => Heard::TapeStop,
+        op::TAPE_STOP => {
+            *TAPE_END.lock().unwrap() = None;
+            Heard::TapeStop
+        }
         op::LEVEL => return Ok(MIC.lock().unwrap().iter().take(240).map(|s| s.unsigned_abs() as u32).max().unwrap_or(0)),
-        op::TAPE_LEFT => return Ok(0),
+        op::TAPE_LEFT => return Ok(tape_left() as u32),
         _ => return Err(rusty_abi::Error::Value),
     };
     HEARD.lock().unwrap().push(heard);
@@ -217,14 +239,17 @@ pub fn sound_samples(operation: u32, at: *const i16, len: usize) -> Result<u32, 
         }
         op::TAPE => {
             // SAFETY: chi chiama dà `len` campioni leggibili da `at` (lo fa `sound::tape` con una fetta).
-            TAPE.lock().unwrap().extend_from_slice(unsafe { core::slice::from_raw_parts(at, len) });
-            Ok(len as u32)
+            let samples = unsafe { core::slice::from_raw_parts(at, len) };
+            let n = tape_take(len);
+            TAPE.lock().unwrap().extend_from_slice(&samples[..n]);
+            Ok(n as u32)
         }
         op::TAPE_STEREO => {
             // SAFETY: come sopra (lo fa `sound::tape_stereo`). Sul PC il nastro è mono: la media dei due canali.
             let values = unsafe { core::slice::from_raw_parts(at, len) };
-            TAPE.lock().unwrap().extend(values.chunks_exact(2).map(|p| ((p[0] as i32 + p[1] as i32) / 2) as i16));
-            Ok(len as u32)
+            let n = tape_take(len / 2);
+            TAPE.lock().unwrap().extend(values[..2 * n].chunks_exact(2).map(|p| ((p[0] as i32 + p[1] as i32) / 2) as i16));
+            Ok(2 * n as u32)
         }
         _ => Err(rusty_abi::Error::Value),
     }
@@ -271,6 +296,10 @@ pub fn sync() {}
 /// Come sulla scheda: `data` è di chi risponde finché [`filed`] non dice che ha finito.
 #[cfg(feature = "alloc")]
 pub unsafe fn file(op: u32, file: u32, at: u64, path: &str, to: &str, data: (*mut u8, usize), fill: bool) -> Result<(), rusty_abi::Error> {
+    // Come la scheda (`fw/system/src/app.rs`): dove scrive il DMA vuole righe di cache intere.
+    if data.1 > rusty_abi::file::MOST as usize || fill && (data.0 as usize | data.1) % 64 != 0 {
+        return Err(rusty_abi::Error::Value);
+    }
     use std::string::ToString;
     let files = system().files.as_ref().ok_or(rusty_abi::Error::Denied)?;
     let data = match data {
@@ -365,6 +394,11 @@ pub fn video(plan: &rusty_abi::video::Plan, bytes: &[u8]) -> Result<(), rusty_ab
             frame[(ay + oy) as usize * WIDTH + (ax + ox) as usize] = (c(r) >> 3) << 11 | (c(g) >> 2) << 5 | c(b) >> 3;
         }
     }
+    Ok(())
+}
+
+/// Sul PC la memoria è una sola.
+pub fn under(_: &[u16]) -> Result<(), rusty_abi::Error> {
     Ok(())
 }
 
