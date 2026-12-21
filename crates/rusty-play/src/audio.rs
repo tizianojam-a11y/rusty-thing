@@ -15,9 +15,7 @@ pub struct Audio {
     dec: rusty_aac::Decoder,
     /// Senza, se il suono è già a 48 kHz.
     rs: Option<Resampler>,
-    frame: Vec<i16>,
-    /// Il blocco decodificato in coppie, e a 48 kHz in attesa di posto sul nastro ([`pair`]).
-    pairs: Vec<u32>,
+    /// A 48 kHz, in attesa di posto sul nastro ([`pair`]).
     pending: Vec<u32>,
     /// Coppie prese dal nastro da quando si suona.
     put: u64,
@@ -42,7 +40,6 @@ impl Audio {
         self.rs.as_ref().is_some_and(|r| r.vector)
     }
 
-
     /// Per una traccia AAC; `None` se non lo è o non si sa leggere.
     pub fn new(track: &Track) -> Option<Self> {
         let Codec::Aac { config, .. } = &track.codec else { return None };
@@ -50,8 +47,6 @@ impl Audio {
         let rate = dec.rate();
         Some(Self {
             rs: (rate as u64 != RATE).then(|| Resampler::new(rate, RATE as u32)),
-            frame: alloc::vec![0; rusty_aac::FRAME * dec.channels()],
-            pairs: Vec::with_capacity(rusty_aac::FRAME),
             pending: Vec::with_capacity(RATE as usize / 2),
             dec,
             put: 0,
@@ -75,25 +70,16 @@ impl Audio {
             self.broken += 1;
             return;
         };
-        let n = match self.dec.decode(bytes, &mut self.frame) {
-            Ok(n) => n,
-            Err(_) => {
-                // Un blocco rotto: al suo posto silenzio, così il tempo resta giusto.
-                self.broken += 1;
-                self.frame.fill(0);
-                rusty_aac::FRAME
-            }
-        };
+        const SILENCE: &[i16; rusty_aac::FRAME] = &[0; rusty_aac::FRAME];
+        let [left, right] = self.dec.planes(bytes).unwrap_or_else(|_| {
+            // Un blocco rotto: al suo posto silenzio, così il tempo resta giusto.
+            self.broken += 1;
+            [SILENCE; 2]
+        });
         let t1 = rusty_sdk::now();
-        self.pairs.clear();
-        if self.dec.channels() == 2 {
-            self.pairs.extend(self.frame[..n * 2].chunks_exact(2).map(|p| pair(p[0], p[1])));
-        } else {
-            self.pairs.extend(self.frame[..n].iter().map(|&v| pair(v, v)));
-        }
         match &mut self.rs {
-            Some(rs) => rs.run(&self.pairs, &mut self.pending),
-            None => self.pending.extend_from_slice(&self.pairs),
+            Some(rs) => rs.run(left, right, &mut self.pending),
+            None => self.pending.extend(left.iter().zip(right).map(|(l, r)| pair(*l, *r))),
         }
         let t2 = rusty_sdk::now();
         self.frames += 1;

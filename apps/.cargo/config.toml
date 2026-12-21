@@ -15,6 +15,9 @@ rustflags = [
   "-C", "link-arg=-znorelro",
   # La grana della protezione della memoria: i due pezzi non si dividono mai una riga.
   "-C", "link-arg=-zmax-page-size=128",
+  # Come il P4: un'istruzione alla volta, in ordine, e i risultati della FPU dopo 4-5 cicli. Non cambia le istruzioni usate,
+  # solo il loro ordine: il suono dei video ci guadagna il 3% (docs/bench, 21/12/2026).
+  "-C", "target-cpu=sifive-e24",
   "-C", "target-feature=+zba,+zbb,+zbs",
   # Un'app che cade si chiude e basta: le tabelle per risalire la pila sarebbero solo peso.
   "-C", "link-arg=-Tleggero.ld",

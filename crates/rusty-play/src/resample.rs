@@ -186,20 +186,19 @@ impl Resampler {
         0
     }
 
-    /// Dà le coppie `input` ([`pair`]) e mette in fondo a `out` quelle che ne escono.
+    /// Dà i campioni dei due canali (tanti uguali) e mette in fondo a `out` le coppie ([`pair`]) che ne escono.
     #[inline(never)]
-    pub fn run(&mut self, input: &[u32], out: &mut Vec<u32>) {
-        // In fondo ai piani, separati, e un blocco in più.
-        let blocks = (self.len + input.len()).div_ceil(8) + 1;
+    pub fn run(&mut self, left: &[i16], right: &[i16], out: &mut Vec<u32>) {
+        // In fondo ai piani, e un blocco in più.
+        let new = left.len().min(right.len());
+        let blocks = (self.len + new).div_ceil(8) + 1;
         if self.left.len() < blocks {
             self.left.resize(blocks, Block::default());
             self.right.resize(blocks, Block::default());
         }
-        let (l, r) = (samples_mut(&mut self.left), samples_mut(&mut self.right));
-        for ((&p, a), b) in input.iter().zip(&mut l[self.len..]).zip(&mut r[self.len..]) {
-            (*a, *b) = (p as i16, (p >> 16) as i16);
-        }
-        self.len += input.len();
+        samples_mut(&mut self.left)[self.len..self.len + new].copy_from_slice(&left[..new]);
+        samples_mut(&mut self.right)[self.len..self.len + new].copy_from_slice(&right[..new]);
+        self.len += new;
         // Variabili locali e un pezzo d'uscita sulla pila, copiato a blocchi.
         let (shift, up, down) = (self.shift, self.up, self.down);
         let half = 1i32 << (shift - 1);
@@ -350,15 +349,11 @@ mod tests {
     #[test]
     fn seno_pulito() {
         let mut r = Resampler::new(44_100, 48_000);
-        let input: Vec<u32> = (0..44_100)
-            .map(|i| {
-                let v = (libm::sin(2.0 * core::f64::consts::PI * 1000.0 * i as f64 / 44_100.0) * 16_000.0) as i16;
-                pair(v, -v)
-            })
-            .collect();
+        let left: Vec<i16> = (0..44_100).map(|i| (libm::sin(2.0 * core::f64::consts::PI * 1000.0 * i as f64 / 44_100.0) * 16_000.0) as i16).collect();
+        let right: Vec<i16> = left.iter().map(|v| -v).collect();
         let mut pairs = Vec::new();
-        for block in input.chunks(1024) {
-            r.run(block, &mut pairs);
+        for (l, right) in left.chunks(1024).zip(right.chunks(1024)) {
+            r.run(l, right, &mut pairs);
         }
         let out: Vec<i16> = pairs.iter().flat_map(|&p| [p as i16, (p >> 16) as i16]).collect();
         let n = out.len() / 2;

@@ -6,6 +6,32 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-21: decodifica AAC 3,4 volte più veloce
+
+- Banco sulla scheda: sempre gli stessi 200 blocchi veri di YouTube (solo in locale), 12 giri, il tempo più breve di ogni blocco.
+  **Da 1293 a 380 µs a blocco** (due canali, 23,2 ms di suono). Il "più breve" del lettore, 1,1 ms, era solo un blocco
+  facile. Il banco era provvisorio e non è nel progetto.
+- Misurate le istruzioni della FPU: ognuna parte in un ciclo, ma somme e prodotti danno il risultato dopo 4, `fmadd` dopo 5.
+- **Trasformata e finestre** (563 + 201 + 139 di uscita → 240 µs): FFT in base 8, tre passate invece di nove, con
+  `fmadd`; si calcola solo la metà di mezzo dei valori, il resto è lo specchio; rotazione finale, finestra, somma e
+  arrotondamento a 16 bit in un giro solo.
+- **Spettro** (213 → 77 µs): un accesso ai bit per simbolo, valori già pronti in tabella, un giro per ogni famiglia di
+  libri; i dati si copiano con qualche zero in fondo, così non c'è un caso particolare per la fine. **TNS** (101 → 22 µs): forma
+  trasposta, tutto nei registri. Testa 49 → 24 µs, coppia M/S 32 → 22 µs.
+- I due canali vanno al ricampionatore separati, senza mescolarli e ridividerli.
+- Uguale a ffmpeg entro 1 sugli stessi 8 file, con SNR 3–5 dB più alto (100,8–111,8 dB). Prove nuove contro le formule:
+  ogni simbolo di ogni libro coi segni e le fughe, gli impulsi (che ffmpeg non genera), il TNS, tutti i passaggi fra
+  finestre lunghe e corte.
+- Ipotesi provate e sbagliate: la cache non c'entra (tabelle 8 volte più piccole, o lo stesso spettro letto due volte di
+  fila: stesso tempo); `cfg(target_feature = "f")` sul Rust stabile è sempre falso, quindi le istruzioni si accendono con
+  la nostra opzione `p4`.
+- Le app si compilano con `target-cpu=sifive-e24`: stesse istruzioni, ordine adatto a un processore che aspetta la FPU.
+  Trasformata -5%, blocco -3%. `sifive-e76` invece peggiora la trasformata.
+- Nel lettore, con le interruzioni: da 1744 a 645–670 µs in media (tre giri). Il tempo di decodifica del video cambia
+  da 16 a 26 s fra due giri uguali: su quello non si conclude niente.
+- Il suono di prova `crates/rusty-aac/tests/data/prova.aac` è fatto così:
+  `ffmpeg -f lavfi -i "aevalsrc='0.4*sin(2*PI*(200+3000*t)*t)+if(lt(mod(t\,0.4)\,0.006)\,random(0)-0.5\,0)|0.3*sin(2*PI*440*t)+0.3*sin(2*PI*(200+3000*t)*t)':d=2:s=44100" -f lavfi -i "anoisesrc=d=2:c=pink:r=44100:a=0.15" -filter_complex "[1]asplit[n1][n2];[n2]adelay=2[n3];[n1][n3]amerge[nn];[0][nn]amix=inputs=2:normalize=0" -c:a aac -aac_is 1 -aac_pns 1 -b:a 48k -f adts prova.aac`
+
 ## 2026-12-21: ricampionatore vettoriale, 3,9 volte più veloce
 
 - Le 32 moltiplicazioni di un canale ora sono quattro istruzioni `esp.vmulas.s16.xacc` (otto prodotti a 16 bit sommati

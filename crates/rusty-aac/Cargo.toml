@@ -10,3 +10,7 @@ description = "Decodificatore AAC-LC senza std: il suono dei video di YouTube e 
 
 [dependencies]
 libm = "0.2"
+
+[features]
+# La CPU è un ESP32-P4: moltiplica-e-somma in virgola mobile, parole a indirizzi non allineati (`src/math.rs`).
+p4 = []

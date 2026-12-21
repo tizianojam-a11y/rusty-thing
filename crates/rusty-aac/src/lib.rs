@@ -16,12 +16,13 @@ mod bits;
 mod huffman;
 mod ics;
 mod imdct;
+mod math;
 mod tables;
 mod window;
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use bits::Bits;
+use bits::{Bits, Input};
 use ics::{INTENSITY_HCB, INTENSITY_HCB2, Ics, Info, NOISE_HCB, Quant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +41,8 @@ pub const FRAME: usize = 1024;
 const RATES: [u32; 13] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
 
 pub struct Decoder {
+    /// Il blocco che si legge.
+    input: Input,
     rate_index: usize,
     rate: u32,
     channels: usize,
@@ -49,7 +52,7 @@ pub struct Decoder {
     ics: [Box<Ics>; 2],
     carry: Vec<Carry>,
     noise: u32,
-    pcm: Box<[f32; FRAME]>,
+    pcm: [Box<[i16; FRAME]>; 2],
     /// Quante volte si è usato ogni strumento: [`Tools`].
     pub tools: Tools,
 }
@@ -70,7 +73,8 @@ use window::Carry;
 impl Decoder {
     /// Dalla configurazione: tipo 2 (LC), frequenza e canali (1 o 2).
     pub fn new(config: &[u8]) -> Result<Self, Error> {
-        let mut b = Bits::new(config);
+        let mut input = Input::default();
+        let mut b = input.load(config);
         let mut kind = b.read(5)?;
         if kind == 31 {
             kind = 32 + b.read(6)?;
@@ -96,6 +100,7 @@ impl Decoder {
             return Err(Error::Unsupported);
         }
         Ok(Self {
+            input,
             rate_index: rate_index.min(11),
             rate,
             channels,
@@ -105,7 +110,7 @@ impl Decoder {
             ics: [Box::default(), Box::default()],
             carry: (0..channels).map(|_| Carry::default()).collect(),
             noise: 0x1F2E_3D4C,
-            pcm: Box::new([0.0; FRAME]),
+            pcm: [Box::new([0; FRAME]), Box::new([0; FRAME])],
             tools: Tools::default(),
         })
     }
@@ -124,7 +129,25 @@ impl Decoder {
         if out.len() < FRAME * chans {
             return Err(Error::Short);
         }
-        let mut b = Bits::new(frame);
+        for (c, plane) in self.planes(frame)?.into_iter().enumerate().take(chans) {
+            out[c..].iter_mut().step_by(chans).zip(plane).for_each(|(o, v)| *o = *v);
+        }
+        Ok(FRAME)
+    }
+
+    /// Decodifica un blocco e dà i due canali, ognuno per conto suo; con un canale solo, due volte lo stesso.
+    pub fn planes(&mut self, frame: &[u8]) -> Result<[&[i16; FRAME]; 2], Error> {
+        // Fuori dal decodificatore per il tempo del blocco: `b` la legge mentre il resto cambia.
+        let mut input = core::mem::take(&mut self.input);
+        let r = self.block(input.load(frame));
+        self.input = input;
+        r?;
+        Ok([&self.pcm[0], &self.pcm[self.channels - 1]])
+    }
+
+    /// Un `raw_data_block`: i campioni vanno in `pcm`.
+    fn block(&mut self, mut b: Bits) -> Result<(), Error> {
+        let chans = self.channels;
         let mut done = 0;
         loop {
             let id = b.read(3)?;
@@ -139,8 +162,7 @@ impl Decoder {
                     ics.read(&mut b, &self.books, &self.quant, self.rate_index, None, &mut self.noise)?;
                     ics.count(&mut self.tools);
                     ics.apply_tns(self.rate_index);
-                    self.bank.synth(&ics.info, &ics.spec, &mut self.carry[done], &mut self.pcm);
-                    put(&self.pcm, out, done, chans);
+                    self.bank.synth(&ics.info, &ics.spec, &mut self.carry[done], &mut self.pcm[done]);
                     done += 1;
                 }
                 // CPE: una coppia.
@@ -154,8 +176,7 @@ impl Decoder {
                         let ics = &mut self.ics[c];
                         ics.count(&mut self.tools);
                         ics.apply_tns(self.rate_index);
-                        self.bank.synth(&ics.info, &ics.spec, &mut self.carry[done + c], &mut self.pcm);
-                        put(&self.pcm, out, done + c, chans);
+                        self.bank.synth(&ics.info, &ics.spec, &mut self.carry[done + c], &mut self.pcm[done + c]);
                     }
                     done += 2;
                 }
@@ -188,13 +209,14 @@ impl Decoder {
         if done != chans {
             return Err(Error::Broken);
         }
-        Ok(FRAME)
+        Ok(())
     }
 
     /// Una coppia di canali: finestre in comune, M/S e intensità.
     fn pair(&mut self, b: &mut Bits) -> Result<(), Error> {
         let common = b.bit()?;
-        let mut ms = [[false; 64]; 8];
+        // Un bit per banda, la prima in basso.
+        let mut ms = [0u64; 8];
         let mut ms_present = 0;
         let info = if common {
             let info = Info::read(b)?;
@@ -202,12 +224,13 @@ impl Decoder {
             match ms_present {
                 1 => {
                     for g in ms.iter_mut().take(info.n_groups) {
-                        for m in g.iter_mut().take(info.max_sfb) {
-                            *m = b.bit()?;
+                        for k in (0..info.max_sfb).step_by(24) {
+                            let n = (info.max_sfb - k).min(24) as u32;
+                            *g |= ((b.read(n)?.reverse_bits() >> (32 - n)) as u64) << k;
                         }
                     }
                 }
-                2 => ms.iter_mut().for_each(|g| g.fill(true)),
+                2 => ms = [u64::MAX; 8],
                 3 => return Err(Error::Broken),
                 _ => {}
             }
@@ -230,25 +253,27 @@ impl Decoder {
             let windows = info.groups[g] as usize;
             for k in 0..info.max_sfb {
                 let (start, end) = (bands[k] as usize, bands[k + 1] as usize);
-                let (lc, rc) = (l.cb[g][k], r.cb[g][k]);
+                let (lc, rc, ms) = (l.cb[g][k], r.cb[g][k], ms[g] >> k & 1 != 0);
                 for w in w0..w0 + windows {
                     let (lo, hi) = (w * 128 + start, w * 128 + end);
                     if rc == INTENSITY_HCB || rc == INTENSITY_HCB2 {
                         self.tools.intensity_bands += 1;
                         // Il destro è il sinistro, scalato: 0,5^(posizione/4), col segno del libro e di M/S.
                         let mut scale = libm::powf(0.5, 0.25 * r.sf[g][k] as f32);
-                        if (rc == INTENSITY_HCB2) != (ms_present == 1 && ms[g][k]) {
+                        if (rc == INTENSITY_HCB2) != (ms_present == 1 && ms) {
                             scale = -scale;
                         }
-                        for i in lo..hi {
-                            r.spec[i] = l.spec[i] * scale;
+                        for (r, l) in r.spec[lo..hi].iter_mut().zip(&l.spec[lo..hi]) {
+                            *r = l * scale;
                         }
-                    } else if ms[g][k] && lc != NOISE_HCB && rc != NOISE_HCB {
+                    } else if ms && lc != NOISE_HCB && rc != NOISE_HCB {
                         self.tools.ms_bands += 1;
-                        for i in lo..hi {
-                            let (m, s) = (l.spec[i], r.spec[i]);
-                            l.spec[i] = m + s;
-                            r.spec[i] = m - s;
+                        // Le bande sono lunghe sempre un multiplo di quattro.
+                        let (l, r) = (l.spec[lo..hi].as_chunks_mut::<4>().0, r.spec[lo..hi].as_chunks_mut::<4>().0);
+                        for (l, r) in l.iter_mut().zip(r) {
+                            let (m, s) = (*l, *r);
+                            *l = [m[0] + s[0], m[1] + s[1], m[2] + s[2], m[3] + s[3]];
+                            *r = [m[0] - s[0], m[1] - s[1], m[2] - s[2], m[3] - s[3]];
                         }
                     }
                 }
@@ -257,20 +282,6 @@ impl Decoder {
         }
         Ok(())
     }
-}
-
-/// Un canale nei campioni alternati, arrotondato e tagliato a 16 bit.
-fn put(pcm: &[f32; FRAME], out: &mut [i16], c: usize, chans: usize) {
-    for (o, &v) in out[c..].iter_mut().step_by(chans).zip(pcm.iter()) {
-        *o = to_i16(v);
-    }
-}
-
-/// Arrotondato al più vicino e tagliato a 16 bit, con la conversione del processore (`as` satura) invece di `roundf`,
-/// che è fatta a programma.
-#[inline(always)]
-pub fn to_i16(v: f32) -> i16 {
-    ((v + if v >= 0.0 { 0.5 } else { -0.5 }) as i32).clamp(-32768, 32767) as i16
 }
 
 /// L'intestazione ADTS (quella dei file `.aac`): la configurazione equivalente, la lunghezza dell'intestazione e del

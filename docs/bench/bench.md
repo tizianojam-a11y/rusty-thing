@@ -1,6 +1,11 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | dopo 6501de4 | decodifica AAC-LC stereo, a blocco da 23,2 ms, prima / dopo | **1293 / 380 µs** (dopo: min 343, max 533) | banco sulla scheda, 200 blocchi veri, il più breve di 12 giri |
+| 2026-12-21 | dopo 6501de4 | le fasi, prima / dopo, µs | trasformata, finestre e uscita 903 / 240; spettro 213 / 77; TNS 101 / 22; testa 49 / 24; coppia 32 / 22 | stesso banco |
+| 2026-12-21 | dopo 6501de4 | AAC-LC contro ffmpeg dopo il lavoro | 8 file: scarto massimo 1, SNR 100,8–111,8 dB | `examples/confronta.rs`, PC |
+| 2026-12-21 | dopo 6501de4 | decodifica AAC nel lettore di YouTube, 240p | in media 645–670 µs a blocco con le interruzioni (prima 1744), il più breve 347–359 | robot `tube-test`, 3 giri da circa 2450 blocchi |
+| 2026-12-21 | dopo 6501de4 | FPU del P4 a 400 MHz, cicli | fadd, fmul: 1 a istruzione, risultato dopo 4; fmadd: dopo 5; `lw` non allineata: 2 in più | giri di istruzioni sulla scheda |
 | 2026-12-21 | dopo 39e4edf | ricampionatore 44,1 → 48 kHz, Rust / vettoriale (`vmulas.s16.xacc`) | il più breve **1181 / 300 µs** a blocco da 23,2 ms, in media 1362 / 404 µs; stessi numeri (512 finestre provate all'avvio) | robot `tube-test`, 240p, 2585 blocchi |
 | 2026-12-21 | dopo 9636fc6 | AAC-LC `rusty-aac` contro ffmpeg 9.0.2 | 8 file (7 sintetici + 5318 blocchi di YouTube): scarto massimo 1, SNR 97–108 dB; sul PC 23–40 µs a blocco | `examples/confronta.rs`, PC |
 | 2026-12-21 | dopo 9636fc6 | suono di YouTube sul tablet, a blocco da 23,2 ms: decodifica / cambio di frequenza 44,1 → 48 kHz | il più breve **1123 / 1181 µs**, in media 1745 / 1362 µs (con le interruzioni); 13 cicli a presa nel ricampionatore | robot `tube-test`, 240p, 2444 blocchi |
