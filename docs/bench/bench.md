@@ -1,11 +1,14 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | dopo 273a3a2 | registrazione AVI in MJPEG 4:2:0, 1288x728 a 30 quadri al secondo, 540 quadri con l'audio, prima / dopo | mostrati **70 / 540** su 540 (4 / 30 al secondo) | `film-test`, stesso file (43 KB a quadro); dopo: otto giri, tutti 540 |
+| 2026-12-21 | dopo 273a3a2 | lo stesso, con comandi, pausa e salto | 614-615 mostrati, 0 saltati in sette giri; in un altro 609 e 5, per un quadro da 205 ms | `film-test`; comandi a quadro 9,6 ms |
+| 2026-12-21 | dopo 273a3a2 | un JPEG 1288x728 sciolto intero dal chip (`jpeg::Sheet`) | **12,1 ms** in media, 21,5 al massimo | mentre il PPA e la microSD lavorano |
 | 2026-12-21 | dopo 783b8f5 | film H.264 High dalla microSD, 640x360 a 25 quadri al secondo, 631 kbit/s | primo quadro dopo **329 ms**, dopo un salto 292 ms; in 18 s mostrati **455**, saltati 13, non decodificati 4; persi ogni 2 s: 8, 5, 0, 0, 1, 3, 0, 0, 0, 0 | `film-test`, senza toccare niente per 20 s |
 | 2026-12-21 | dopo 783b8f5 | lo stesso, con comandi, pausa e salto, prima / dopo | persi 151 su 593 / **14 su 383**; comandi a quadro 17 / **11,4 ms** | `film-test`; prima: i quadri uscivano solo fra una decodifica e l'altra |
 | 2026-12-21 | dopo 783b8f5 | film a 640x360 e 30 quadri al secondo | mostrati 479, saltati 43, non decodificati 24 in 18 s | `film-test`, senza toccare niente |
 | 2026-12-21 | dopo 783b8f5 | film a 854x480 e 25 quadri al secondo, 978 kbit/s | mostrati **227**, saltati 19, non decodificati 202 in 19 s; primo quadro dopo 328 ms; memoria riservata 9264 KB su 11189 | `film-test`; prima non entrava in memoria (mancavano 320 KB) |
-| 2026-12-21 | dopo 783b8f5 | registrazione AVI in MJPEG, 1288x728 a 30 quadri al secondo | saltati **81 su 100** | `film-test`, file fatto sul PC (JPEG 4:2:0); strada non cambiata |
+| 2026-12-21 | dopo 783b8f5 | AVI in MJPEG 4:2:2 in un formato raro, 1288x728 a 30 quadri al secondo | saltati 81 su 100 | `film-test`; il chip non legge quel formato e lo scioglie il programma, in 437 ms a quadro: non è quello della camera |
 | 2026-12-21 | dopo 783b8f5 | foto JPEG da 12 megapixel aperta da un'altra app | pronta a 800x600 in **595 ms**, lettura dalla microSD compresa | `film-test`, 392 KB |
 | 2026-12-21 | dopo 783b8f5 | decodifica H.264 a 360p, ms a quadro, prima / dopo | un core 38,9 / 38,7; due core 23,1 / **22,9**, e 21,2 / **21,0** al secondo giro | `cinema-test`, impronta uguale a ffmpeg |
 | 2026-12-21 | dopo 783b8f5 | YouTube a 360p col lettore comune | 807 mostrati, 14 saltati, 8 non decodificati in 33 s | robot `tube-test`, un giro |

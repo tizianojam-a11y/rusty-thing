@@ -739,6 +739,15 @@ fn robot(screen: Task) -> ! {
         put(None);
         rt::sleep(400_000);
     };
+    // Il primo tocco esce, o fa vedere i comandi se erano nascosti: allora esce il secondo.
+    let leave = |turn: u32| {
+        info!("robot: esce");
+        tap(52, 52);
+        rt::sleep(1_500_000);
+        if ON_AIR.load(core::sync::atomic::Ordering::Relaxed) == turn {
+            tap(52, 52);
+        }
+    };
     let mut turn = 0;
     loop {
         if ON_AIR.load(core::sync::atomic::Ordering::Relaxed) == turn {
@@ -748,9 +757,7 @@ fn robot(screen: Task) -> ! {
         turn += 1;
         if turn % 2 == 1 {
             rt::sleep(20_000_000);
-            info!("robot: esce");
-            tap(700, 200);
-            tap(52, 52);
+            leave(turn);
             continue;
         }
         rt::sleep(3_500_000);
@@ -770,10 +777,7 @@ fn robot(screen: Task) -> ! {
         (0..30).for_each(|k| put(Some((500 - 8 * k, 556))));
         put(None);
         rt::sleep(5_000_000);
-        info!("robot: esce");
-        tap(700, 200);
-        tap(52, 52);
-        rt::sleep(500_000);
+        leave(turn);
     }
 }
 

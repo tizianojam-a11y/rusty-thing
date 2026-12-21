@@ -124,7 +124,7 @@ I passi si scrivono quando la tappa si avvicina, sui numeri di quel momento.
     prima arrivava a 10), poi il traguardo e il cartello del livello dopo; dopo il terzo il gatto è a casa. Il quadro si disegna
     fra due passi del gioco, secondo l'ora. Mancano gli scenari nuovi dei livelli 2 e 3 (da approvare a parole) e le misure sul tablet.
   - ⬜ **Un quarto gioco pensato per il gamepad**, non per il tocco, dopo i tre di oggi.
-  - 🔶 film H.264 dalla microSD: fluidi a 360p, a 480p metà dei quadri; registrazioni AVI da accelerare col PPA; ⬜ **webcam USB**, un'app che fa vedere la camera al PC (usa il driver USB di B5 e il JPEG del chip; parte solo
+  - 🔶 film H.264 dalla microSD: fluidi a 360p, a 480p metà dei quadri; registrazioni AVI a 30 quadri al secondo; ⬜ **webcam USB**, un'app che fa vedere la camera al PC (usa il driver USB di B5 e il JPEG del chip; parte solo
     se la si apre, e si vede che è accesa). Moduli: `apps/*`, `rusty-media`.
 - **G** ⬜: firme, orologio a batteria, consumi e batteria, core a basso consumo, una settimana senza riavvii. **Nessun eFuse** sulla
   scheda di sviluppo.

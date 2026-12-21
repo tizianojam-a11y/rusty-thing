@@ -381,7 +381,7 @@ impl Shrink {
     }
 }
 
-/// Un quadro YUV 4:2:0 di un video, come lo legge la PPA: `rusty_abi::video`, righe di `width` × 3 / 2 byte, il blu
+/// Un quadro di un video. YUV 4:2:0, come lo legge la PPA: `rusty_abi::video`, righe di `width` × 3 / 2 byte, il blu
 /// sulle righe pari e il rosso sulle dispari (`OUYY_EVYY`).
 #[derive(Clone, Copy)]
 pub struct Frame {
@@ -390,6 +390,8 @@ pub struct Frame {
     pub height: usize,
     /// Il rettangolo da mostrare: `x`, `y`, larghezza, altezza. Tutti pari.
     pub crop: [usize; 4],
+    /// È già fatto di punti RGB565, righe di `width` × 2 byte: allora si può anche rimpicciolire.
+    pub points: bool,
 }
 
 /// Come leggere i colori: le formule BT.709 al posto delle BT.601, e la gamma intera (0..255) al posto di 16..235.
@@ -429,7 +431,7 @@ pub const fn scaled(size: usize, scale: usize) -> usize {
 }
 
 /// Mette `frame` nello schermo `screen`, `width` × `height` in RGB565, con l'angolo in alto a sinistra in `at` e ingrandito
-/// di `scale` sedicesimi per lato (da 16 a 4095: da uguale a quasi 256 volte). La PPA converte e ingrandisce da sola, un
+/// di `scale` sedicesimi per lato (da 16 a 4095: da uguale a quasi 256 volte; se è fatto di punti, da 1). La PPA converte e ingrandisce da sola, un
 /// punto per ciclo, mentre la CPU fa altro; aspetta solo che la camera le lasci il turno.
 ///
 /// I byte del quadro la PPA li legge dalla memoria: chi chiama ha già scritto ciò che la cache ricordava.
@@ -444,22 +446,23 @@ pub async unsafe fn enlarge(frame: Frame, screen: *mut u16, width: usize, height
     let [x, y, w, h] = frame.crop;
     let even = [x, y, w, h, frame.width, frame.height, at.0, at.1].iter().all(|n| n % 2 == 0);
     let inside = w > 0 && h > 0 && x + w <= frame.width && y + h <= frame.height && frame.width < 1 << 14 && frame.height < 1 << 14;
-    let fits = (16..4096).contains(&scale.0) && (16..4096).contains(&scale.1) && at.0 + scaled(w, scale.0) <= width && at.1 + scaled(h, scale.1) <= height;
+    let (least, out) = (if frame.points { 1 } else { 16 }, (scaled(w, scale.0), scaled(h, scale.1)));
+    let fits = (least..4096).contains(&scale.0) && (least..4096).contains(&scale.1) && out.0 > 0 && out.1 > 0 && at.0 + out.0 <= width && at.1 + out.1 <= height;
     if !(even && inside && fits) {
         return Err(Refusal::Size);
     }
     let turn = hold().await;
-    let source = Area { at: frame.at.cast_mut(), width: frame.width, height: frame.height, block: (w, h), offset: (x, y), pbyte: PBYTE_1B5 };
+    let source = Area { at: frame.at.cast_mut(), width: frame.width, height: frame.height, block: (w, h), offset: (x, y), pbyte: if frame.points { PBYTE_2B0 } else { PBYTE_1B5 } };
     // In uscita i pezzi li decide la PPA: il blocco del descrittore conta solo se è pari (`ppa_srm.c`).
     let target = Area { at: screen.cast(), width, height, block: (2, 2), offset: at, pbyte: PBYTE_2B0 };
     let p = engine();
     p.srm_scal_rotate().modify(|_, w| w.scal_rotate_rst().set_bit());
     p.srm_scal_rotate().modify(|_, w| w.scal_rotate_rst().clear_bit());
-    // SAFETY: valori di `ppa_ll.h`: 8 è YUV420 in entrata, 2 RGB565 in uscita; blocchi da 32 × 32 (rev. 3); la scala è
+    // SAFETY: valori di `ppa_ll.h`: 8 è YUV420 e 2 RGB565; blocchi da 32 × 32 (rev. 3); la scala è
     // la parte intera e i sedicesimi, controllati sopra.
     unsafe {
         p.srm_byte_order().write(|wr| wr.srm_bk_size_sel().clear_bit().srm_macro_bk_ro_bypass().bit(loses_tail(w, h, scale)));
-        p.srm_color_mode().write(|wr| wr.srm_rx_cm().bits(8).srm_tx_cm().bits(2).yuv_rx_range().bit(colors.full).yuv2rgb_protocal().bit(colors.bt709));
+        p.srm_color_mode().write(|wr| wr.srm_rx_cm().bits(if frame.points { 2 } else { 8 }).srm_tx_cm().bits(2).yuv_rx_range().bit(colors.full).yuv2rgb_protocal().bit(colors.bt709));
         p.srm_scal_rotate().write(|wr| {
             wr.srm_scal_x_int().bits((scale.0 >> 4) as u8).srm_scal_x_frag().bits((scale.0 & 15) as u8);
             wr.srm_scal_y_int().bits((scale.1 >> 4) as u8).srm_scal_y_frag().bits((scale.1 & 15) as u8);
@@ -467,8 +470,10 @@ pub async unsafe fn enlarge(frame: Frame, screen: *mut u16, width: usize, height
         });
     }
     // SAFETY: il turno è nostro, quindi anche il canale 2; aree controllate sopra, e la memoria la promette chi chiama
-    // finché c'è il risultato, che ferma il canale prima di lasciare il turno. In entrata pezzi da 36 × 36 per YUV420.
-    let running = unsafe { Channel::<2>::start(source, target, 1, (36, 36), || _ = p.srm_scal_rotate().modify(|_, w| w.scal_rotate_start().set_bit())) };
+    // finché c'è il risultato, che ferma il canale prima di lasciare il turno. In entrata pezzi da 36 × 36 per YUV420,
+    // da 34 × 34 per RGB565.
+    let block = if frame.points { (34, 34) } else { (36, 36) };
+    let running = unsafe { Channel::<2>::start(source, target, 1, block, || _ = p.srm_scal_rotate().modify(|_, w| w.scal_rotate_start().set_bit())) };
     Ok(Showing { running, _turn: turn })
 }
 

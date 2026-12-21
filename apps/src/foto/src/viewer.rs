@@ -2,8 +2,8 @@
 //!
 //! - Le foto scorrono col dito verso le vicine, già sciolte in memoria; con due dita, o due tocchi, si ingrandiscono, e da
 //!   ingrandite si spostano. Per l'ingrandimento si scioglie la foto intera.
-//! - I video partono dal loro primo quadro: si leggono un quadro alla volta, quello che serve adesso, e se il chip resta
-//!   indietro si salta avanti, così il tempo resta giusto. Sotto, la barra del tempo: si trascina.
+//! - I video girati qui li mostrano i chip ([`reel`](crate::reel)); se restano indietro si salta avanti, così il tempo resta
+//!   giusto. Sotto, la barra del tempo: si trascina.
 //! - I film (MP4) li guarda il lettore del sistema ([`film`](crate::film)): stessi comandi, disegnati sopra ai suoi quadri.
 //!
 //! Un tocco mostra o nasconde i comandi; il cestino chiede conferma.
@@ -12,6 +12,7 @@ use crate::{
     Kind,
     avi::{self, Movie},
     film::{Fast, Showing},
+    reel::Reel,
     store::{self, Shot},
     ui::{self, Gesture, Icon, Rect, W, H},
 };
@@ -24,7 +25,7 @@ use rusty_fx::{Mask, Picture as Sprite, Writer, color};
 use rusty_sdk::{
     Picture as Paint, Screen,
     files::{self, Error, File, Task},
-    jpeg::{self, Picture as Image},
+    jpeg::{Blank, Picture as Image},
     now, sound,
 };
 
@@ -88,18 +89,13 @@ impl Paint for Controls<'_> {
 struct Player {
     file: ui::Only<Rc<File>>,
     movie: Movie,
-    frames: Vec<(u32, u32)>,
+    /// I quadri.
+    reel: ui::Only<Reel>,
     playing: bool,
     /// Il tempo del video quando si è fermato, o `now()` meno il tempo del video se va.
     clock: u64,
-    /// Il quadro che si vede, e quello che si sta leggendo.
-    shown: Option<usize>,
-    reading: ui::Only<Option<Task<(usize, Option<Image>)>>>,
-    picture: Option<Image>,
     /// Il dito sulla barra.
     scrubbing: bool,
-    /// Quadri saltati perché il chip non stava al passo, per il registro.
-    skipped: u32,
     /// Il suono: i pezzi (dalla parola `movi`, byte), il campione con cui comincia ognuno, il prossimo da mettere sul
     /// nastro, e la lettura in corso con il suo giro (un salto nel tempo ne comincia un altro, e butta le letture vecchie).
     sounds: Vec<(u32, u32)>,
@@ -124,7 +120,7 @@ impl Drop for Player {
 
 impl Player {
     fn duration(&self) -> u64 {
-        self.frames.len() as u64 * self.movie.frame_us.max(1) as u64
+        self.reel.0.duration()
     }
 
     fn time(&self) -> u64 {
@@ -182,30 +178,6 @@ impl Player {
         let take = ((len - inside) as usize).min(SIP);
         let (file, at, turn) = (self.file.0.clone(), self.movie.movi + off as u64 + 8 + inside as u64, self.turn);
         self.hearing.0 = Some(Box::pin(async move { (turn, store::read(&file, at, take).await.ok()) }));
-    }
-
-    fn frame_at(&self, at: u64) -> usize {
-        ((at / self.movie.frame_us.max(1) as u64) as usize).min(self.frames.len().saturating_sub(1))
-    }
-
-    /// Fa partire la lettura del quadro di adesso, se non c'è già. Più quadri dell'indice possono essere lo stesso.
-    fn feed(&mut self) {
-        if self.reading.0.is_some() || self.frames.is_empty() {
-            return;
-        }
-        let i = self.frame_at(self.time());
-        if self.shown.is_some_and(|s| s == i || self.frames[s].0 == self.frames[i].0) {
-            return;
-        }
-        if let Some(s) = self.shown {
-            self.skipped += (i.saturating_sub(s + 1)) as u32;
-        }
-        let (off, len) = self.frames[i];
-        let (file, at) = (self.file.0.clone(), self.movie.movi + off as u64 + 8);
-        self.reading.0 = Some(Box::pin(async move {
-            let data = store::read(&file, at, len as usize).await.ok();
-            (i, data.and_then(|d| jpeg::decode(&d, store::want(W as u32, H as u32))))
-        }));
     }
 }
 
@@ -385,9 +357,9 @@ impl Viewer {
         self.finding.0.is_some() || self.tight.0.is_some() || self.film.0.as_ref().is_some_and(|f| !f.started())
     }
 
-    /// Un film si apre, o si guarda: la memoria serve a lui.
+    /// Un film o un video si apre, o si guarda: la memoria serve a lui.
     pub fn busy(&self) -> bool {
-        self.finding.0.is_some() || self.tight.0.is_some() || self.film.0.is_some()
+        self.opening.0.is_some() || self.player.is_some() || self.finding.0.is_some() || self.tight.0.is_some() || self.film.0.is_some()
     }
 
     /// Non è bastato lasciare i fondi: servono anche le miniature.
@@ -395,15 +367,22 @@ impl Viewer {
         self.tight.0.is_some()
     }
 
-    /// Lo schermo è di un film: si disegna con [`Viewer::present`], non con [`Viewer::paint`].
+    /// Lo schermo è di un film o di un video: si disegna con [`Viewer::present`], non con [`Viewer::paint`].
     pub fn filming(&self) -> bool {
-        self.film.0.as_ref().is_some_and(Showing::started)
+        self.player.is_some() || self.film.0.as_ref().is_some_and(Showing::started)
     }
 
     /// Porta avanti il film e i suoi quadri a schermo, coi comandi sopra se si vedono; `fresh`: sono cambiati. Dice entro quando
     /// ripassare.
     pub fn present(&mut self, screen: &mut Screen, fresh: bool) -> u64 {
         // I comandi leggono tutto il resto: intanto il film sta fuori.
+        if let Some(mut p) = self.player.take() {
+            let (controls, t) = (Controls(self, Timeline::player(&p)), p.time());
+            let cover = self.controls.then_some(Cover { picture: &controls, bands: COVER });
+            let wake = p.reel.0.play(screen, cover, fresh, t, p.playing);
+            self.player = Some(p);
+            return wake;
+        }
         let Some(mut film) = self.film.0.take() else { return 0 };
         let ended = film.ended();
         let controls = Controls(self, Timeline::film(&film));
@@ -555,25 +534,20 @@ impl Viewer {
                 Some((file, movie, frames, sounds)) if !frames.is_empty() => {
                     let starts = sounds.iter().scan(0u64, |at, s| Some(core::mem::replace(at, *at + s.1 as u64 / 2))).collect();
                     rusty_sdk::log!("video: {} quadri da {} us, {} x {}, {} pezzi di suono", frames.len(), movie.frame_us, movie.width, movie.height, sounds.len());
-                    let mut p = Player {
+                    let reel = ui::Only(Reel::new(file.clone(), movie.movi, frames, movie.frame_us));
+                    self.player = Some(Player {
                         file: ui::Only(file),
+                        reel,
                         movie,
-                        frames,
                         playing: true,
                         clock: now(),
-                        shown: None,
-                        reading: ui::Only(None),
-                        picture: None,
                         scrubbing: false,
-                        skipped: 0,
                         sounds,
                         starts,
                         heard: 0,
                         turn: 0,
                         hearing: ui::Only(None),
-                    };
-                    p.feed();
-                    self.player = Some(p);
+                    });
                     self.touched = now();
                 }
                 _ => rusty_sdk::log!("video: non si legge"),
@@ -582,24 +556,18 @@ impl Viewer {
         }
         changed |= self.film_step(writer);
         if let Some(p) = &mut self.player {
-            if let Some((i, pic)) = files::poll(&mut p.reading.0) {
-                if let Some(pic) = pic {
-                    (p.picture, p.shown) = (Some(pic), Some(i));
-                    changed = true;
-                } else {
-                    p.shown = Some(i);
-                }
-            }
             if p.playing && p.time() >= p.duration() {
                 p.playing = false;
                 p.clock = p.duration();
-                rusty_sdk::log!("video: finito, {} quadri saltati", p.skipped);
                 self.controls = true;
                 changed = true;
             }
-            p.feed();
             p.listen();
-            changed |= p.playing;
+            if let Some(why) = p.reel.0.failed {
+                self.stop();
+                self.trouble = writer.text(20, true, 0, &say(if why == Blank::Memory { Why::Memory } else { Why::File(Error::Value) }));
+                changed = true;
+            }
         }
         if let Some(t) = self.timeline()
             && self.controls
@@ -732,11 +700,12 @@ impl Viewer {
                             f.toggle();
                         } else if let Some(p) = &mut self.player {
                             if p.time() >= p.duration() {
-                                (p.clock, p.shown) = (0, None);
+                                p.clock = 0;
                             }
                             let at = p.time();
                             p.playing = !p.playing;
                             p.seek(at);
+                            p.reel.0.forget();
                         }
                         return None;
                     }
@@ -777,11 +746,7 @@ impl Viewer {
 
     pub fn paint(&self, rows: &mut [u16], y0: usize) {
         rows.fill(0);
-        if let Some(p) = &self.player
-            && let Some(pic) = &p.picture
-        {
-            blit(rows, y0, pic, 1.0, (0.5, 0.5), 0.0);
-        } else if self.zoomed() {
+        if self.zoomed() {
             match (&self.full, self.picture(self.index)) {
                 (Some((_, f)), _) => blit(rows, y0, f, self.scale(), self.focus, 0.0),
                 (None, Some(p)) => blit(rows, y0, p, self.fit() * self.zoom, self.focus, 0.0),

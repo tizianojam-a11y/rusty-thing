@@ -666,7 +666,7 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
 
     /// Comincia a mettere a schermo un quadro di video col PPA: [`call::VIDEO`].
     fn video(&mut self, at: u32, len: u32) -> Result<u32, Error> {
-        use abi::video::{BT709, FULL, Plan, row};
+        use abi::video::{BT709, FULL, POINTS, Plan, line};
         use rusty_bsp::pixels::{self, Colors, Frame, Refusal};
         if self.front.is_none() {
             return Err(Error::Busy);
@@ -682,7 +682,7 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
             return Err(Error::Pointer);
         }
         let (width, height) = (plan.width as usize, plan.height as usize);
-        if row(width) * height > bytes as usize {
+        if line(width, plan.colors) * height > bytes as usize {
             return Err(Error::Value);
         }
         let front = self.front.as_mut().ok_or(Error::Busy)?;
@@ -691,7 +691,7 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
         // ricorda, e basta.
         let data = unsafe { core::slice::from_raw_parts(start as *const u8, bytes as usize) };
         esp_hal::dma::aligned::DmaAlignedRef::new(data).map_err(|_| Error::Pointer)?.writeback();
-        let frame = Frame { at: data.as_ptr(), width, height, crop: plan.crop.map(usize::from) };
+        let frame = Frame { at: data.as_ptr(), width, height, crop: plan.crop.map(usize::from), points: plan.colors & POINTS != 0 };
         let colors = Colors { bt709: plan.colors & BT709 != 0, full: plan.colors & FULL != 0 };
         let (to, scale) = ((plan.at[0] as usize, plan.at[1] as usize), (plan.scale[0] as usize, plan.scale[1] as usize));
         let screen = front.stage.panel.back_buffer().as_mut_ptr();

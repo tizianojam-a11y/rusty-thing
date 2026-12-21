@@ -15,8 +15,8 @@
 /// Cresce a ogni aggiunta. 1: schermo, fili, dita. 2: i file della microSD. 3: aprire un file con un'altra app. 4: internet,
 /// numeri a caso, l'ora, e ciò che l'app vuole ritrovare. 5: le foto JPEG sciolte dal chip. 10: le sette lingue
 /// ([`Start::language`]). 11: il suono ([`call::SOUND`]). 12: il microfono e il nastro ([`sound::LISTEN`], [`sound::TAPE`]).
-/// 13: i video ([`call::VIDEO`]). 14: disegnarci sopra ([`call::UNDER`]).
-pub const VERSION: u32 = 14;
+/// 13: i video ([`call::VIDEO`]). 14: disegnarci sopra ([`call::UNDER`]). 15: quadri già in RGB565 ([`video::POINTS`]).
+pub const VERSION: u32 = 15;
 
 /// I numeri delle chiamate.
 pub mod call {
@@ -201,9 +201,9 @@ pub mod video {
         /// Dove va l'angolo in alto a sinistra, nello schermo.
         pub at: [u16; 2],
         /// Quanto ingrandire, in sedicesimi, in larghezza e in altezza: 16 lascia com'è, 24 è una volta e mezza. Da 16 a
-        /// 4095.
+        /// 4095; con [`POINTS`] anche meno di 16, che rimpicciolisce.
         pub scale: [u16; 2],
-        /// [`BT709`] e [`FULL`].
+        /// [`BT709`] e [`FULL`], o [`POINTS`].
         pub colors: u32,
     }
 
@@ -211,10 +211,22 @@ pub mod video {
     pub const BT709: u32 = 1;
     /// Luminosità da 0 a 255, al posto di 16..235 della televisione.
     pub const FULL: u32 = 2;
+    /// Il quadro è già fatto di punti RGB565, come quelli che scioglie il chip JPEG: righe di `width` × 2 byte.
+    pub const POINTS: u32 = 4;
 
     /// I byte di una riga di `width` punti.
     pub const fn row(width: usize) -> usize {
         width * 3 / 2
+    }
+
+    /// Come [`row`], secondo i `colors` del [`Plan`].
+    pub const fn line(width: usize, colors: u32) -> usize {
+        if colors & POINTS != 0 { width * 2 } else { row(width) }
+    }
+
+    /// La scala più piccola, secondo i `colors` del [`Plan`].
+    pub const fn least(colors: u32) -> u32 {
+        if colors & POINTS != 0 { 1 } else { 16 }
     }
 
     /// I punti che diventano `size` punti ingranditi di `scale` sedicesimi.

@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 /// La copia col DMA del filo che chiama, [`rusty_abi::call::COPY`], e l'attesa che finisca: per chi compone in memoria
 /// interna (`App::fast`) e porta il risultato in PSRAM, come `rusty_h264::packed::Mover`.
 pub use crate::sys::{copy, sync};
-pub use rusty_abi::video::{BT709, FULL, Plan, fit, row, scaled};
+pub use rusty_abi::video::{BT709, FULL, POINTS, Plan, fit, row, scaled};
 use rusty_abi::{Error, Span};
 
 /// Memoria per un quadro di `width` × `height` punti, nel formato del PPA, allineata a righe di cache intere.
@@ -67,7 +67,7 @@ impl Buffer {
 }
 
 /// Come [`Buffer::show`], per un quadro che l'app ha già nel formato del PPA, `size` punti, in memoria sua allineata a 128
-/// byte (come `rusty_h264::packed::Packed`).
+/// byte (come `rusty_h264::packed::Packed`), o in punti RGB565 con [`POINTS`] (come [`Sheet`](crate::jpeg::Sheet)).
 pub fn show(bytes: &[u8], size: (usize, usize), crop: [u16; 4], at: [u16; 2], scale: [u16; 2], colors: u32) -> Result<(), Error> {
     let data = Span { start: bytes.as_ptr() as u32, len: bytes.len() as u32 };
     let plan = Plan { data, width: size.0 as u16, height: size.1 as u16, crop, at, scale, colors };

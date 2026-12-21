@@ -195,14 +195,14 @@ impl Picture for Dressed<'_> {
     }
 }
 
-/// Chi mette i comandi sopra ai quadri.
+/// Chi mette i comandi sopra ai quadri, e li manda a schermo.
 #[derive(Clone, Copy)]
-struct Hand {
+pub struct Hand {
     /// Le fasce di ogni framebuffer dove c'è altro oltre al quadro, da ripulire: i comandi di prima, o tutto all'inizio.
     stains: [u128; FRAMES],
     /// I quadri su cui si sono disegnati, e quanto ci si è messo.
-    dressed: u32,
-    dressed_us: u64,
+    pub dressed: u32,
+    pub dressed_us: u64,
 }
 
 impl Default for Hand {
@@ -212,9 +212,9 @@ impl Default for Hand {
 }
 
 impl Hand {
-    /// Il quadro che il PPA ha ingrandito: gli mette sopra i comandi e lo manda.
-    fn dress(&mut self, screen: &mut Screen, cover: Option<Cover>) {
-        let Some(frame) = stage::with(|s| s.frame()) else { return };
+    /// Il quadro che il PPA ha ingrandito, nel rettangolo `frame` dello schermo (`x`, `y`, larghezza, altezza): gli mette sopra i
+    /// comandi e lo manda.
+    pub fn dress(&mut self, screen: &mut Screen, cover: Option<Cover>, frame: [usize; 4]) {
         let t = now();
         let back = screen.back_index();
         let new = cover.map_or(0, |c| c.bands);
@@ -226,12 +226,18 @@ impl Hand {
         self.dressed_us += now() - t;
         self.stains[back] = new;
         screen.show();
-        stage::with(|s| s.presented());
         self.clean(screen);
     }
 
+    /// Lo stesso, col quadro del lettore.
+    fn dress_stage(&mut self, screen: &mut Screen, cover: Option<Cover>) {
+        let Some(frame) = stage::with(|s| s.frame()) else { return };
+        self.dress(screen, cover, frame);
+        stage::with(|s| s.presented());
+    }
+
     /// Il primo giro di ogni framebuffer: via l'interfaccia che c'era, prima che il PPA ci metta un quadro.
-    fn clean(&mut self, screen: &mut Screen) {
+    pub fn clean(&mut self, screen: &mut Screen) {
         let stains = &mut self.stains[screen.back_index()];
         if *stains == u128::MAX {
             screen.draw(&Black, 0..screen.bands());
@@ -413,7 +419,7 @@ impl<S: Source> Player<S> {
             if now() < wake {
                 return Some(wake);
             }
-            self.hand.dress(screen, cover);
+            self.hand.dress_stage(screen, cover);
             return None;
         }
         if did { None } else { Some(self.video.wake().unwrap_or(u64::MAX)) }
@@ -432,7 +438,7 @@ impl<S: Source> Player<S> {
             return self.work();
         }
         let mut hand = self.hand;
-        let due = stage::dressing(&mut || hand.dress(screen, cover), || self.work());
+        let due = stage::dressing(&mut || hand.dress_stage(screen, cover), || self.work());
         self.hand = hand;
         due
     }

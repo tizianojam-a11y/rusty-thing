@@ -9,6 +9,7 @@ pub mod avi;
 mod capture;
 mod film;
 mod gallery;
+mod reel;
 mod store;
 mod ui;
 mod viewer;

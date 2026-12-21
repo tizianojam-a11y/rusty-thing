@@ -356,16 +356,16 @@ pub fn snap(to: &mut [u8], quality: u8) -> Result<usize, rusty_abi::Error> {
 pub fn video(plan: &rusty_abi::video::Plan, bytes: &[u8]) -> Result<(), rusty_abi::Error> {
     use rusty_abi::{
         Error,
-        video::{BT709, FULL, row, scaled},
+        video::{BT709, FULL, POINTS, least, line, scaled},
     };
     let [cx, cy, cw, ch] = plan.crop.map(u32::from);
     let (w, h) = (plan.width as u32, plan.height as u32);
     let [ax, ay] = plan.at.map(u32::from);
     let [sx, sy] = plan.scale.map(u32::from);
     let even = [cx, cy, cw, ch, w, h, ax, ay].iter().all(|n| n % 2 == 0);
-    let inside = cw > 0 && ch > 0 && cx + cw <= w && cy + ch <= h && row(w as usize) * h as usize <= bytes.len();
+    let inside = cw > 0 && ch > 0 && cx + cw <= w && cy + ch <= h && line(w as usize, plan.colors) * h as usize <= bytes.len();
     let (ow, oh) = (scaled(cw, sx), scaled(ch, sy));
-    if !(even && inside && (16..4096).contains(&sx) && (16..4096).contains(&sy) && ax + ow <= WIDTH as u32 && ay + oh <= HEIGHT as u32) {
+    if !(even && inside && (least(plan.colors)..4096).contains(&sx) && (least(plan.colors)..4096).contains(&sy) && ow > 0 && oh > 0 && ax + ow <= WIDTH as u32 && ay + oh <= HEIGHT as u32) {
         return Err(Error::Value);
     }
     if bytes.as_ptr() as usize % 128 != 0 || bytes.len() % 128 != 0 {
@@ -377,11 +377,16 @@ pub fn video(plan: &rusty_abi::video::Plan, bytes: &[u8]) -> Result<(), rusty_ab
     let frame = unsafe { core::slice::from_raw_parts_mut((s.frames + back * WIDTH * HEIGHT * 2) as *mut u16, WIDTH * HEIGHT) };
     let (kr, kb) = if plan.colors & BT709 != 0 { (0.2126, 0.0722) } else { (0.299, 0.114) };
     let full = plan.colors & FULL != 0;
-    let stride = row(w as usize);
+    let stride = line(w as usize, plan.colors);
     for oy in 0..oh {
         let sy_ = (cy + oy * 16 / sy) as usize;
         for ox in 0..ow {
             let sx_ = (cx + ox * 16 / sx) as usize;
+            if plan.colors & POINTS != 0 {
+                let at = sy_ * stride + sx_ * 2;
+                frame[(ay + oy) as usize * WIDTH + (ax + ox) as usize] = u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+                continue;
+            }
             let (even_row, pair) = (sy_ & !1, sx_ / 2 * 3);
             let luma = bytes[sy_ * stride + pair + 1 + sx_ % 2] as f32;
             let (u, v) = (bytes[even_row * stride + pair] as f32 - 128.0, bytes[(even_row + 1) * stride + pair] as f32 - 128.0);

@@ -6,6 +6,23 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-21: le registrazioni del tablet a 30 quadri al secondo
+
+- **Da 4 a 30 quadri al secondo.** Stesso file, 1288×728 in MJPEG con l'audio, 18 s: il lettore di prima mostrava 70 quadri su 540,
+  questo 540 su 540. Coi comandi in vista, una pausa e un salto: 615 mostrati, nessuno saltato.
+- **I quadri non passano più dalla CPU** (`apps/src/foto/src/reel.rs`): li scioglie il chip JPEG in 12 ms, li rimpicciolisce il PPA,
+  e intanto la microSD legge il prossimo. Prima il rimpicciolimento lo faceva la CPU.
+- **Sistema**: `call::VIDEO` accetta anche quadri in RGB565 (`video::POINTS`), e quelli li può rimpicciolire. Il contratto delle app
+  sale alla versione 15. Nella SDK c'è `jpeg::Sheet`, un'immagine intera sciolta dal chip in un colpo, da riusare.
+- **Comandi**: gli stessi dei film, disegnati sopra il quadro del PPA.
+- **Cambia un poco l'inquadratura**: il PPA va a sedicesimi, così il video riempie la larghezza dello schermo e perde 14 punti su
+  1288 per lato. La copertina, che non passa di lì, è intera.
+- **Una misura sbagliata, corretta**: il primo file di prova era in un 4:2:2 scritto in un modo raro, che il chip non legge. Un file così
+  si vede ancora a 2 quadri al secondo, sciolto dal programma; la camera del tablet scrive 4:2:0.
+- **Da capire**: in un giro su otto un quadro ci ha messo 0,2 s invece di 12 ms, e se ne sono persi 5. Non è più successo, nemmeno
+  cercandolo.
+- Provato con un file fatto sul PC nel formato della camera; non ancora con una registrazione vera.
+
 ## 2026-12-21: i film della microSD
 
 - **L'app Video apre i film** `.mp4`, `.m4v` e `.mov` in H.264 (CABAC, fino al profilo High) col lettore di YouTube, che adesso è
@@ -25,8 +42,7 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
   sistema traboccava passando un file da un'app a un'altra; il triangolo del tasto play non si era mai visto.
 - **Non si aprono, e l'app lo dice**: film più grandi di 854×480, a frammenti, o in H.264 semplice (CAVLC). I video girati di
   lato col telefono non si raddrizzano.
-- **Ancora lente le registrazioni del tablet** (AVI in MJPEG): con un file di prova da 1288×728 a 30 quadri al secondo se ne
-  saltano 81 su 100. Quella strada non è cambiata. Sospetto il rimpicciolimento, che lo fa la CPU: da misurare, e da dare al PPA.
+- **Ancora lente le registrazioni del tablet** (AVI in MJPEG): accelerate lo stesso giorno, qui sopra.
 - Provato con filmati fatti apposta, e nel simulatore con tutte le sue prove; non ancora con un film vero dell'utente.
 
 ## 2026-12-21: YouTube a 360p, le scene pesanti
