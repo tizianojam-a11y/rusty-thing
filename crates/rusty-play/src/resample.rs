@@ -55,12 +55,14 @@ fn gcd(a: usize, b: usize) -> usize {
     if b == 0 { a } else { gcd(b, a % b) }
 }
 
-/// I0 di Bessel, per serie.
-fn bessel0(x: f64) -> f64 {
-    let (mut sum, mut term) = (1.0, 1.0);
-    for k in 1..60 {
-        term *= x / 2.0 / k as f64;
+/// I0 di Bessel, per serie, finché i termini contano. In precisione semplice, che la scheda fa in hardware: le prese hanno
+/// 16 bit.
+fn bessel0(x: f32) -> f32 {
+    let (mut sum, mut term, mut k) = (1.0f32, 1.0f32, 1.0f32);
+    while term * term > sum * 1e-9 {
+        term *= x / 2.0 / k;
         sum += term * term;
+        k += 1.0;
     }
     sum
 }
@@ -92,15 +94,20 @@ impl Resampler {
         // Taglio, in frazioni della frequenza dopo gli zeri (`from × up`).
         let cut = 20_000f64.min(0.45 * from.min(to) as f64) / (from as f64 * up as f64);
         let middle = (n - 1) as f64 / 2.0;
-        let beta = 8.0;
-        let h: Vec<f64> = (0..n)
+        let beta = 8.0f32;
+        let top = bessel0(beta) as f64;
+        // Il filtro è simmetrico: se ne calcola metà.
+        let mut h: Vec<f64> = (0..n.div_ceil(2))
             .map(|i| {
                 let x = i as f64 - middle;
                 let sinc = if x == 0.0 { 2.0 * cut } else { libm::sin(2.0 * core::f64::consts::PI * cut * x) / (core::f64::consts::PI * x) };
                 let r = x / (middle + 1.0);
-                sinc * bessel0(beta * libm::sqrt((1.0 - r * r).max(0.0))) / bessel0(beta)
+                sinc * bessel0(beta * libm::sqrtf((1.0 - r * r).max(0.0) as f32)) as f64 / top
             })
             .collect();
+        for i in h.len()..n {
+            h.push(h[n - 1 - i]);
+        }
         // Ogni fase deve sommare a 1: niente ondulazione del volume da un campione all'altro.
         let phases: Vec<Vec<f64>> = (0..up)
             .map(|p| {

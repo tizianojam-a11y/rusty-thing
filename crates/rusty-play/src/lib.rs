@@ -14,6 +14,7 @@ extern crate std;
 
 pub mod audio;
 pub mod resample;
+mod stage;
 pub mod video;
 
 pub use audio::Audio;

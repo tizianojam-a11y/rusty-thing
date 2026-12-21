@@ -17,6 +17,9 @@ extern crate alloc;
 mod bits;
 mod cabac;
 mod deblock;
+pub mod blocks;
+pub mod center;
+pub mod edges;
 mod init;
 pub mod inter;
 mod mb;
@@ -24,6 +27,7 @@ pub mod packed;
 pub mod pie;
 pub mod params;
 mod recon;
+pub mod relay;
 mod slice;
 mod tables;
 
@@ -135,20 +139,44 @@ struct Part {
     refs: [Vec<Arc<Frame>>; 2],
 }
 
-/// Un'immagine non di riferimento da decodificare altrove (per esempio sull'altro core): nessun'altra immagine ne
-/// dipende, e i suoi riferimenti sono già pronti. [`Job::run`] la decodifica, [`Decoder::done`] la riporta.
+/// Un'immagine da decodificare altrove (per esempio sull'altro core). [`Job::run`] la decodifica, [`Decoder::done`] la
+/// riporta. Di solito nessun'altra immagine ne dipende e i suoi riferimenti sono già pronti; con [`Decoder::relay`] no: i
+/// lavori si cominciano allora nell'ordine in cui [`Decoder::job`] li dà.
 pub struct Job {
     id: u32,
     poc: i32,
     pic: Picture,
     parts: Vec<Part>,
     chroma_qp_offset: [i32; 2],
+    /// Il quadro di riferimento che si sta scrivendo: `pic` ne usa i piani e i macroblocchi, che restano suoi.
+    target: Option<Arc<Frame>>,
+    /// Che cosa fare mentre si aspettano le righe di un riferimento (di base, niente).
+    pub idle: fn(),
+}
+
+/// Ciò che si chiama a ogni fila di macroblocchi: quante sono finite, e chi porta le righe in PSRAM.
+pub type Each<'e> = dyn FnMut(usize, Option<&mut packed::Mover>) + 'e;
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        if let Some(t) = &self.target {
+            for p in &mut self.pic.planes {
+                let hollow = p.hollow();
+                core::mem::forget(core::mem::replace(p, hollow));
+            }
+            core::mem::forget(core::mem::take(&mut self.pic.mbs));
+            // Anche se nessuno l'ha decodificata: chi l'aspetta deve andare avanti.
+            t.rows.finish();
+        }
+    }
 }
 
 /// Un [`Job`] finito.
 pub struct Done {
     id: u32,
     frame: Frame,
+    /// I riferimenti che ha usato: se intanto sono usciti dal buffer, la loro memoria torna da riusare e non al sistema.
+    refs: Vec<Arc<Frame>>,
 }
 
 impl Job {
@@ -158,21 +186,52 @@ impl Job {
     }
 
     /// Come [`Self::run`], col [`packed::Mover`] del filo che lo fa.
-    pub fn run_with(mut self, mut mover: Option<&mut packed::Mover>) -> Done {
+    pub fn run_with(self, mover: Option<&mut packed::Mover>) -> Done {
+        self.run_between(mover, &mut |_, _| {})
+    }
+
+    /// Come [`Self::run_with`]; fra una fila di macroblocchi e l'altra, un paio di millisecondi, chiama `each`: per fare
+    /// intanto ciò che non aspetta.
+    pub fn run_between(mut self, mut mover: Option<&mut packed::Mover>, each: &mut Each) -> Done {
+        let target = self.target.clone();
+        let mut each = |rows: usize, m: Option<&mut packed::Mover>| {
+            if let Some(t) = &target {
+                t.rows.set(rows);
+            }
+            each(rows, m);
+        };
         for p in &self.parts {
             let refs: [Vec<&Frame>; 2] = [p.refs[0].iter().map(|f| &**f).collect(), p.refs[1].iter().map(|f| &**f).collect()];
             if let Ok(mut s) = Slice::new(&p.header, &p.pps, &p.sps, [&refs[0], &refs[1]], &mut self.pic, &p.data, p.at) {
-                let _ = s.run_with(mover.as_deref_mut());
+                s.idle = self.idle;
+                let _ = s.run_with(mover.as_deref_mut(), &mut each);
             }
         }
         deblock::filter(&mut self.pic, self.chroma_qp_offset, mover);
-        Done { id: self.id, frame: Frame { planes: self.pic.planes, poc: self.poc, id: self.id, long_term: false, col: self.pic.mbs, packed: self.pic.packed, dropped: false } }
+        self.end(false)
     }
 
-    /// Non la decodifica: torna subito, segnata come [`Frame::dropped`]. Per chi è in ritardo e la salterebbe comunque;
-    /// nessun'altra immagine ne dipende.
+    /// Nessuna immagine la usa come riferimento: si può saltare.
+    pub fn spare(&self) -> bool {
+        self.target.is_none()
+    }
+
+    /// Non la decodifica: torna subito, segnata come [`Frame::dropped`]. Per chi è in ritardo e la salterebbe comunque; solo
+    /// se [`Job::spare`].
     pub fn skip(self) -> Done {
-        Done { id: self.id, frame: Frame { planes: self.pic.planes, poc: self.poc, id: self.id, long_term: false, col: self.pic.mbs, packed: self.pic.packed, dropped: true } }
+        assert!(self.spare(), "un'immagine di riferimento non si salta");
+        self.end(true)
+    }
+
+    fn end(mut self, dropped: bool) -> Done {
+        let (id, poc) = (self.id, self.poc);
+        let packed = self.pic.packed.take();
+        let hollow = self.pic.planes.each_ref().map(Plane::hollow);
+        let (planes, col) = if self.target.is_some() { (hollow, Vec::new()) } else { (core::mem::replace(&mut self.pic.planes, hollow), core::mem::take(&mut self.pic.mbs)) };
+        let frame = Frame { planes, poc, id, long_term: false, col, packed, dropped, rows: relay::Rows::all() };
+        let refs = core::mem::take(&mut self.parts).into_iter().flat_map(|p| p.refs).flatten().chain(self.target.clone()).collect();
+        // Qui finisce `self`, che lascia al quadro i suoi piani e lo segna finito.
+        Done { id, frame, refs }
     }
 }
 
@@ -185,6 +244,9 @@ struct Stored {
     long: Option<u32>,
     /// Ancora da mostrare.
     waiting: bool,
+    /// Con [`Decoder::slim`], ciò che si mostrerà di un riferimento: il solo formato del PPA. Così i piani vivono finché
+    /// servono a predire, e la copia finché non è stata mostrata. Con [`Decoder::relay`] arriva quando è decodificato.
+    face: Option<Slot>,
 }
 
 /// L'immagine in corso, con ciò che serve per chiuderla.
@@ -244,6 +306,8 @@ pub struct Decoder {
     pub slim: bool,
     /// Chi porta il formato del PPA in PSRAM per i quadri decodificati qui; senza, lo scrive la CPU.
     pub mover: Option<packed::Mover>,
+    /// Con `parallel`, `packed` e `slim`: anche le immagini di riferimento diventano [`Job`] ([`relay`]).
+    pub relay: bool,
     next_id: u32,
     prev_msb: i32,
     prev_lsb: i32,
@@ -287,6 +351,7 @@ impl Decoder {
             bt709: false,
             packed: false,
             mover: None,
+            relay: false,
         }
     }
 
@@ -348,6 +413,17 @@ impl Decoder {
         Some((w * h * (384 + core::mem::size_of::<Mb>()) + 3 * inter::MARGIN, w * h * 384))
     }
 
+    /// Quanti quadri di riferimento tiene il flusso, secondo il primo SPS arrivato.
+    pub fn references(&self) -> usize {
+        self.sps.iter().flatten().next().map_or(0, |s| s.max_num_ref_frames.max(1) as usize)
+    }
+
+    /// Quadri (piani e macroblocchi, e con `packed` le copie) da riusare: con nessuno, la prossima immagine ne prende di nuovi
+    /// dalla memoria.
+    pub fn spare(&self) -> usize {
+        if self.packed { self.pool.len().min(self.packs.len()) } else { self.pool.len() }
+    }
+
     /// Quadri che il decodificatore tiene: nel buffer delle immagini, in uscita, e da riusare.
     pub fn held(&self) -> (usize, usize, usize) {
         (self.dpb.len(), self.out.len(), self.pool.len() + self.packs.len())
@@ -385,12 +461,11 @@ impl Decoder {
 
     /// Con `slim`, un quadro non di riferimento lascia piani e macroblocchi e tiene il formato del PPA.
     fn thin(&mut self, f: Frame) -> Frame {
-        if !self.slim || f.packed.is_none() {
+        if !self.slim || f.packed.is_none() || f.planes[0].data.is_empty() {
             return f;
         }
-        let empty = |p: &Plane| Plane { data: Vec::new(), width: p.width, height: p.height };
-        let planes = [empty(&f.planes[0]), empty(&f.planes[1]), empty(&f.planes[2])];
-        let thin = Frame { planes, poc: f.poc, id: f.id, long_term: false, col: Vec::new(), packed: f.packed, dropped: f.dropped };
+        let planes = f.planes.each_ref().map(Plane::hollow);
+        let thin = Frame { planes, poc: f.poc, id: f.id, long_term: false, col: Vec::new(), packed: f.packed, dropped: f.dropped, rows: relay::Rows::all() };
         if self.pool.len() < POOL {
             self.pool.push((f.planes, f.col));
         }
@@ -401,8 +476,16 @@ impl Decoder {
     fn prune(&mut self) {
         let mut i = 0;
         while i < self.dpb.len() {
-            let s = &self.dpb[i];
-            if s.short || s.long.is_some() || s.waiting {
+            let s = &mut self.dpb[i];
+            if s.short || s.long.is_some() {
+                i += 1;
+            } else if s.waiting {
+                // Non serve più a predire: finché non si mostra, basta la copia.
+                if let Some(f) = s.face.take()
+                    && let Slot::Ready(old) = core::mem::replace(&mut s.frame, f)
+                {
+                    self.recycle(old);
+                }
                 i += 1;
             } else if let Slot::Ready(f) = self.dpb.remove(i).frame {
                 self.recycle(f);
@@ -417,18 +500,26 @@ impl Decoder {
 
     /// Quante immagini sono state date via e non sono ancora tornate.
     pub fn pending(&self) -> usize {
-        self.out.iter().chain(self.dpb.iter().map(|s| &s.frame)).filter(|s| matches!(s, Slot::Pending { .. })).count() + self.jobs.len()
+        self.out.iter().chain(self.dpb.iter().map(|s| s.face.as_ref().unwrap_or(&s.frame))).filter(|s| matches!(s, Slot::Pending { .. })).count() + self.jobs.len()
     }
 
     /// Riporta un'immagine decodificata altrove.
     pub fn done(&mut self, d: Done) {
-        // Ogni lavoro è un'immagine non di riferimento.
         let f = Arc::new(self.thin(d.frame));
-        for s in self.out.iter_mut().chain(self.dpb.iter_mut().map(|s| &mut s.frame)) {
+        for s in self.out.iter_mut().chain(self.dpb.iter_mut().flat_map(|s| [Some(&mut s.frame), s.face.as_mut()]).flatten()) {
             if matches!(s, Slot::Pending { id, .. } if *id == d.id) {
                 *s = Slot::Ready(f.clone());
             }
         }
+        for r in d.refs {
+            self.recycle(r);
+        }
+    }
+
+    /// L'immagine in corso è completa: la chiude subito, invece di aspettare che cominci la prossima. Per chi sa dove finisce,
+    /// come i campioni di un MP4.
+    pub fn close_picture(&mut self) {
+        self.finish();
     }
 
     /// Fine del flusso: chiude l'immagine in corso e fa uscire tutto.
@@ -463,7 +554,7 @@ impl Decoder {
         }
         let refs: [Vec<&Frame>; 2] = [lists[0].iter().map(|&i| self.dpb[i].frame.frame()).collect(), lists[1].iter().map(|&i| self.dpb[i].frame.frame()).collect()];
         let mut s = Slice::new(&h, &pps, &sps, [&refs[0], &refs[1]], &mut cur.pic, data, at)?;
-        s.run_with(self.mover.as_mut())
+        s.run_with(self.mover.as_mut(), &mut |_, _| {})
     }
 
     /// La prima slice di un'immagine: ordine di uscita (8.2.1) e immagine vuota.
@@ -546,7 +637,8 @@ impl Decoder {
         self.crop = sps.crop;
         self.full_range = sps.full_range;
         self.bt709 = sps.bt709;
-        let parts = (self.parallel && h.nal_ref_idc == 0).then(Vec::new);
+        let relay = self.relay && self.packed && self.slim;
+        let parts = (self.parallel && (h.nal_ref_idc == 0 || relay)).then(Vec::new);
         self.cur = Some(Current { pic, header: h.clone(), sps: sps.clone(), pps: pps.clone(), frame_num: h.frame_num, poc_msb: msb, frame_num_offset, parts });
         Ok(())
     }
@@ -558,18 +650,24 @@ impl Decoder {
         self.slices = cur.pic.base + cur.pic.filter.len() as u32 + cur.parts.as_ref().map_or(0, |p| p.len() as u32);
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
-        if let Some(parts) = cur.parts.take() {
+        let mut parts = cur.parts.take();
+        if cur.header.nal_ref_idc == 0
+            && let Some(parts) = parts.take()
+        {
             // Non di riferimento: niente marcatura, e nessuno la userà per predire. Va altrove; nel buffer resta il posto
             // per l'ordine di uscita.
             let poc = cur.pic.poc;
             self.prev_frame_num = cur.frame_num;
             self.prev_frame_num_offset = cur.frame_num_offset;
-            self.jobs.push_back(Job { id, poc, pic: cur.pic, parts, chroma_qp_offset: cur.pps.chroma_qp_offset });
-            self.dpb.push(Stored { frame: Slot::Pending { id, poc }, frame_num: cur.frame_num, short: false, long: None, waiting: true });
+            self.jobs.push_back(Job { id, poc, pic: cur.pic, parts, chroma_qp_offset: cur.pps.chroma_qp_offset, target: None, idle: core::hint::spin_loop });
+            self.dpb.push(Stored { frame: Slot::Pending { id, poc }, frame_num: cur.frame_num, short: false, long: None, waiting: true, face: None });
             self.bump(Self::reorder(&cur.sps));
             return;
         }
-        deblock::filter(&mut cur.pic, cur.pps.chroma_qp_offset, self.mover.as_mut());
+        // Con la staffetta il filtro lo fa chi decodifica.
+        if parts.is_none() {
+            deblock::filter(&mut cur.pic, cur.pps.chroma_qp_offset, self.mover.as_mut());
+        }
         let h = &cur.header;
         let mut poc = cur.pic.poc;
         let max_frame_num = 1i32 << cur.sps.log2_max_frame_num;
@@ -641,8 +739,31 @@ impl Decoder {
             }
             poc = 0;
         }
-        let frame = Frame { planes: cur.pic.planes, poc, id, long_term: long.is_some(), col: cur.pic.mbs, packed: cur.pic.packed, dropped: false };
-        let frame = Slot::Ready(Arc::new(if h.nal_ref_idc == 0 { self.thin(frame) } else { frame }));
+        let rows = if parts.is_some() { relay::Rows::none() } else { relay::Rows::all() };
+        let hollow = cur.pic.planes.each_ref().map(Plane::hollow);
+        let planes = core::mem::replace(&mut cur.pic.planes, hollow.clone());
+        let mut frame = Frame { planes, poc, id, long_term: long.is_some(), col: core::mem::take(&mut cur.pic.mbs), packed: None, dropped: false, rows };
+        let (frame, face) = if let Some(parts) = parts {
+            let mut pic = cur.pic;
+            let target = Arc::new(frame);
+            // SAFETY: `pic` prende in prestito i piani e i macroblocchi di `target` come doppioni che non si liberano mai: lo
+            // fa `Job::drop`, che li dimentica, e ogni lavoro tiene `target` finché vive. Li scrive solo il filo del lavoro,
+            // e gli altri ne leggono solo le file che `Rows` dice finite.
+            pic.planes = unsafe { core::ptr::read(&target.planes) };
+            // SAFETY: come sopra. Il vettore vuoto che c'era non ha memoria da liberare.
+            pic.mbs = unsafe { core::ptr::read(&target.col) };
+            self.jobs.push_back(Job { id, poc, pic, parts, chroma_qp_offset: cur.pps.chroma_qp_offset, target: Some(target.clone()), idle: core::hint::spin_loop });
+            (Slot::Ready(target), Some(Slot::Pending { id, poc }))
+        } else {
+            let packed = cur.pic.packed.take();
+            if self.slim && h.nal_ref_idc != 0 && packed.is_some() {
+                let face = Frame { planes: hollow, poc, id, long_term: false, col: Vec::new(), packed, dropped: false, rows: relay::Rows::all() };
+                (Slot::Ready(Arc::new(frame)), Some(Slot::Ready(Arc::new(face))))
+            } else {
+                frame.packed = packed;
+                (Slot::Ready(Arc::new(if h.nal_ref_idc == 0 { self.thin(frame) } else { frame })), None)
+            }
+        };
         if h.nal_ref_idc != 0 {
             self.prev_msb = if mmco5 { 0 } else { cur.poc_msb };
             self.prev_lsb = if mmco5 { 0 } else { h.poc_lsb as i32 };
@@ -650,7 +771,7 @@ impl Decoder {
         self.prev_frame_num = if mmco5 { 0 } else { cur.frame_num };
         self.prev_frame_num_offset = if mmco5 { 0 } else { cur.frame_num_offset };
         self.prune();
-        self.dpb.push(Stored { frame, frame_num: if mmco5 { 0 } else { cur.frame_num }, short: h.nal_ref_idc != 0 && long.is_none(), long, waiting: true });
+        self.dpb.push(Stored { frame, frame_num: if mmco5 { 0 } else { cur.frame_num }, short: h.nal_ref_idc != 0 && long.is_none(), long, waiting: true, face });
         self.bump(Self::reorder(&cur.sps));
     }
 
@@ -669,7 +790,9 @@ impl Decoder {
             }
             let i = *waiting.iter().min_by_key(|&&i| self.dpb[i].frame.poc()).unwrap();
             self.dpb[i].waiting = false;
-            self.out.push_back(self.dpb[i].frame.clone());
+            let face = self.dpb[i].face.take();
+            let slot = face.unwrap_or_else(|| self.dpb[i].frame.clone());
+            self.out.push_back(slot);
         }
         self.prune();
     }

@@ -66,6 +66,16 @@ Rusty-thing resta il banco di prova: userà questi crate come chiunque altro.
 - **GitHub.** Un driver OV02C10 in Rust in [narf](https://github.com/hodgesds/narf), sotto **GPL-2.0**, derivato da quello di Linux: non se ne può prendere niente per un crate MIT/Apache. Altri sono in C, per Linux o per ESP-IDF.
 - **Provenienza della nostra tabella.** `fw/bsp/src/camera/table.rs` è stata letta dal firmware di fabbrica, ma il nome del formato e i valori sono quelli di `esp_cam_sensor` di Espressif (`sensors/ov02c10/private_include/ov02c10_settings.h`, `ov02c10_input_24M_MIPI_1lane_raw10_1288x728_30fps`), sotto **Apache-2.0**. Prima di pubblicare `ov02c10` la fonte va citata così, con l'avviso Apache, e i commenti su esposizione e guadagni, che oggi citano Linux (GPL), vanno ricontrollati su `esp_cam_sensor`.
 
+## Controllo del 21 dicembre 2026: serve pubblicare altro?
+
+- `rusty-ppu`, `ov02c10` ed `esp32p4-isp` non sono cambiati dopo la 0.1.0: nessuna versione nuova.
+- `rusty-h264` e `rusty-aac` non possono uscire con questi nomi: su crates.io ci sono già `rusty_h264` 0.19.0 e `rusty_aac` 2.3.1,
+  di altri, e trattino e trattino basso contano come lo stesso nome. Sono anche più completi dei nostri.
+- La parte che può servire ad altri è la decodifica H.264 con le istruzioni vettoriali e i due core del P4. Fra i crate trovati
+  cercando `esp32p4` e `h264 no_std` non ce n'è una. Prima di pubblicarla servono un nome nuovo, documentazione in inglese, un
+  esempio che giri senza Rusty-thing e un'interfaccia ferma: quella di oggi è appena cambiata.
+- Una versione pubblicata su crates.io non si può cancellare, solo ritirare: meglio una volta sola e bene.
+
 ## Fasi
 
 Ogni fase si chiude quando passa la sua prova sulla scheda. Nessuna blocca Rusty-thing, che continua a usare la sua copia finché la versione nuova non è pronta.

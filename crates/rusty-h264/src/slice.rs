@@ -8,7 +8,7 @@ use crate::inter::{self, Mix, Plane};
 use crate::mb::Mb;
 use crate::params::{Header, Kind, Pps, Sps};
 use crate::recon::{self, Near};
-use crate::tables::{BLK_XY, qpc};
+use crate::tables::{BLK_XY, NORM, ZIGZAG, qpc};
 
 /// Un quadro decodificato, come riferimento.
 pub struct Frame {
@@ -22,6 +22,8 @@ pub struct Frame {
     pub packed: Option<crate::packed::Packed>,
     /// Non decodificato ([`crate::Job::skip`]): il contenuto non vale niente, conta solo il posto nell'ordine.
     pub dropped: bool,
+    /// Quanto è finito, se un altro filo lo sta ancora decodificando.
+    pub rows: crate::relay::Rows,
 }
 
 /// L'immagine in costruzione.
@@ -90,12 +92,85 @@ pub struct Slice<'a, 'b> {
     /// Quali blocchi hanno coefficienti: `coef` (bit `r`), `cac` (bit `cc * 4 + b`), `cdc` (bit `cc`). Le tabelle valgono
     /// solo dove il bit è acceso: così non si azzerano a ogni macroblocco (memset era il 6% sulla scheda).
     nz: u16,
+    /// Fra questi, i blocchi della luma col solo coefficiente DC.
+    only: u16,
     cnz: u8,
     cdcnz: u8,
     /// Le due predizioni di un blocco prima di mescolarle, e la memoria di lavoro: vivono quanto la slice, così non si
     /// azzerano a ogni blocco.
-    bufs: [[u8; inter::BUF]; 2],
+    bufs: [inter::Buf; 2],
     scratch: inter::Scratch,
+    /// Che cosa fare mentre si aspettano le righe di un riferimento ancora in lavorazione ([`crate::relay`]).
+    pub idle: fn(),
+}
+
+/// I livelli di un blocco (7.3.5.3.3, 9.3.3.1.3): `put` riceve posto nella lista e valore di quelli non nulli, dall'ultimo.
+/// Torna un bit per posto. Vanno dritti dove servono: passare da una lista azzerata, riordinata e poi scalata costava
+/// quattro giri sui 16 posti, e in un blocco i livelli sono pochi.
+fn levels(c: &mut Cabac, cat: usize, max: usize, mut put: impl FnMut(usize, i32)) -> u32 {
+    let sig = 105 + [0, 15, 29, 44, 47][cat];
+    let last = 166 + [0, 15, 29, 44, 47][cat];
+    let abs = 227 + [0, 10, 20, 30, 39][cat];
+    let mut flags = 0u32;
+    let mut n = max;
+    let mut i = 0;
+    while i + 1 < n {
+        let inc = if cat == 3 { i.min(2) } else { i };
+        if c.decision(sig + inc) == 1 {
+            flags |= 1 << i;
+            if c.decision(last + inc) == 1 {
+                n = i + 1;
+                break;
+            }
+        }
+        i += 1;
+    }
+    flags |= 1 << (n - 1);
+    let (mut eq1, mut gt1) = (0usize, 0usize);
+    let mut left = flags;
+    while left != 0 {
+        let i = 31 - left.leading_zeros() as usize;
+        left &= !(1 << i);
+        let inc0 = if gt1 != 0 { 0 } else { (1 + eq1).min(4) };
+        let mut v = 0i32;
+        if c.decision(abs + inc0) == 1 {
+            v = 1;
+            let ctx = abs + 5 + gt1.min(4 - (cat == 3) as usize);
+            while v < 14 && c.decision(ctx) == 1 {
+                v += 1;
+            }
+            if v == 14 {
+                let mut k = 0;
+                while c.bypass() == 1 && k < 30 {
+                    v += 1 << k;
+                    k += 1;
+                }
+                while k > 0 {
+                    k -= 1;
+                    v += (c.bypass() as i32) << k;
+                }
+            }
+        }
+        let level = v + 1;
+        if level == 1 {
+            eq1 += 1;
+        } else {
+            gt1 += 1;
+        }
+        put(i, if c.bypass() == 1 { -level } else { level });
+    }
+    flags
+}
+
+/// I livelli di un blocco 4x4 in `b`, in ordine di riga e già scalati con le matrici piatte (8.5.6, 8.5.12.1):
+/// `c * 16 * v << qP / 6 >> 4`, che è esatto. La lista comincia dal coefficiente `16 - max`.
+fn block(c: &mut Cabac, cat: usize, max: usize, qp: i32, b: &mut [i32; 16]) -> u32 {
+    let (norm, s) = (&NORM[(qp % 6) as usize], qp / 6);
+    *b = [0; 16];
+    levels(c, cat, max, |i, v| {
+        let k = ZIGZAG[(16 - max + i) & 15];
+        b[k] = (v * norm[k]) << s;
+    })
 }
 
 impl<'a, 'b> Slice<'a, 'b> {
@@ -125,20 +200,19 @@ impl<'a, 'b> Slice<'a, 'b> {
             cdc: [[0; 4]; 2],
             cac: [[[0; 16]; 4]; 2],
             nz: 0,
+            only: 0,
             cnz: 0,
             cdcnz: 0,
-            bufs: [[0; inter::BUF]; 2],
+            bufs: [const { inter::Buf([0; 256 + inter::MARGIN]) }; 2],
             scratch: inter::Scratch::default(),
+            idle: core::hint::spin_loop,
         })
     }
 
-    pub fn run(&mut self) -> Result<(), Error> {
-        self.run_with(None)
-    }
-
-    /// Come [`Self::run`]: finita una fila di macroblocchi filtra quella sopra, e la copia nel formato del PPA col
+    /// Decodifica la slice. Finita una fila di macroblocchi filtra quella sopra, e la copia nel formato del PPA col
     /// [`crate::packed::Mover`] del filo, se c'è.
-    pub fn run_with(&mut self, mut mover: Option<&mut crate::packed::Mover>) -> Result<(), Error> {
+    /// Fra una fila e l'altra chiama `each`, con quante sono finite.
+    pub fn run_with(&mut self, mut mover: Option<&mut crate::packed::Mover>, each: &mut crate::Each) -> Result<(), Error> {
         let total = self.pic.w * self.pic.h;
         let mut addr = self.h.first_mb as usize;
         loop {
@@ -148,6 +222,12 @@ impl<'a, 'b> Slice<'a, 'b> {
                 return Err(Error::Broken);
             }
             self.begin(addr);
+            if (self.mx == 0 || addr == self.h.first_mb as usize)
+                && let Some(col) = self.refs[1].first()
+            {
+                // Il moto diretto legge i macroblocchi di questa fila.
+                col.rows.wait(self.my as usize + 1, self.idle);
+            }
             let skip = self.h.kind != Kind::I && self.skip_flag();
             let r = if skip { self.skipped() } else { self.macroblock() };
             #[cfg(feature = "trace")]
@@ -159,6 +239,7 @@ impl<'a, 'b> Slice<'a, 'b> {
             let last = self.c.terminate() == 1;
             if (addr + 1) % self.pic.w == 0 && addr >= self.pic.w {
                 crate::deblock::rows(self.pic, self.pps.chroma_qp_offset, addr / self.pic.w, mover.as_deref_mut());
+                each(self.pic.filtered, mover.as_deref_mut());
             }
             if last {
                 return Ok(());
@@ -422,62 +503,6 @@ impl<'a, 'b> Slice<'a, 'b> {
         flag
     }
 
-    /// residual_block_cabac (7.3.5.3.3) dopo coded_block_flag: i livelli nell'ordine della lista.
-    fn levels(&mut self, cat: usize, max: usize, out: &mut [i32]) {
-        let sig = 105 + [0, 15, 29, 44, 47][cat];
-        let last = 166 + [0, 15, 29, 44, 47][cat];
-        let abs = 227 + [0, 10, 20, 30, 39][cat];
-        let mut flags = [false; 16];
-        let mut n = max;
-        let mut i = 0;
-        while i + 1 < n {
-            let inc = if cat == 3 { i.min(2) } else { i };
-            if self.c.decision(sig + inc) == 1 {
-                flags[i] = true;
-                if self.c.decision(last + inc) == 1 {
-                    n = i + 1;
-                    break;
-                }
-            }
-            i += 1;
-        }
-        flags[n - 1] = true;
-        out[..max].fill(0);
-        let (mut eq1, mut gt1) = (0usize, 0usize);
-        for i in (0..n).rev() {
-            if !flags[i] {
-                continue;
-            }
-            let inc0 = if gt1 != 0 { 0 } else { (1 + eq1).min(4) };
-            let mut v = 0i32;
-            if self.c.decision(abs + inc0) == 1 {
-                v = 1;
-                let ctx = abs + 5 + gt1.min(4 - (cat == 3) as usize);
-                while v < 14 && self.c.decision(ctx) == 1 {
-                    v += 1;
-                }
-                if v == 14 {
-                    let mut k = 0;
-                    while self.c.bypass() == 1 && k < 30 {
-                        v += 1 << k;
-                        k += 1;
-                    }
-                    while k > 0 {
-                        k -= 1;
-                        v += (self.c.bypass() as i32) << k;
-                    }
-                }
-            }
-            let level = v + 1;
-            if level == 1 {
-                eq1 += 1;
-            } else {
-                gt1 += 1;
-            }
-            out[i] = if self.c.bypass() == 1 { -level } else { level };
-        }
-    }
-
     // ---------------------------------------------------------------------------------------------------------------
     // Macroblocchi.
 
@@ -664,13 +689,12 @@ impl<'a, 'b> Slice<'a, 'b> {
         }
         self.set_qp();
         (self.nz, self.cnz, self.cdcnz) = (0, 0, 0);
-        let mut list = [0i32; 16];
+        self.only = 0;
         if i16 {
             self.dc = [0; 16];
             if self.cbf(0, 0, 0) {
-                self.levels(0, 16, &mut list);
                 let mut c = [0; 16];
-                recon::unzig(&list, 0, &mut c);
+                levels(&mut self.c, 0, 16, |i, v| c[ZIGZAG[i & 15]] = v);
                 self.dc = recon::luma_dc(&c, self.qp);
             }
         }
@@ -682,20 +706,18 @@ impl<'a, 'b> Slice<'a, 'b> {
             }
             let (cat, max) = if i16 { (1, 15) } else { (2, 16) };
             if self.cbf(cat, r, 0) {
-                self.levels(cat, max, &mut list);
-                let mut c = [0; 16];
-                recon::unzig(&list[..max], 16 - max, &mut c);
-                recon::scale(&mut c, self.qp, i16);
-                self.coef[r] = c;
+                let found = block(&mut self.c, cat, max, self.qp, &mut self.coef[r]);
                 self.nz |= 1 << r;
+                self.only |= ((found == 1 && !i16) as u16) << r;
             }
         }
         if cbp >> 4 != 0 {
             for cc in 0..2 {
                 if self.cbf(3, 0, cc) {
-                    self.levels(3, 4, &mut list);
+                    let mut list = [0; 4];
+                    levels(&mut self.c, 3, 4, |i, v| list[i & 3] = v);
                     let q = self.mb().qpc[cc] as i32;
-                    self.cdc[cc] = recon::chroma_dc(&[list[0], list[1], list[2], list[3]], q);
+                    self.cdc[cc] = recon::chroma_dc(&list, q);
                     self.cdcnz |= 1 << cc;
                 }
             }
@@ -704,12 +726,8 @@ impl<'a, 'b> Slice<'a, 'b> {
             for cc in 0..2 {
                 for b in 0..4 {
                     if self.cbf(4, b, cc) {
-                        self.levels(4, 15, &mut list);
-                        let mut c = [0; 16];
-                        recon::unzig(&list[..15], 1, &mut c);
                         let q = self.mb().qpc[cc] as i32;
-                        recon::scale(&mut c, q, true);
-                        self.cac[cc][b] = c;
+                        block(&mut self.c, 4, 15, q, &mut self.cac[cc][b]);
                         self.cnz |= 1 << (cc * 4 + b);
                     }
                 }
@@ -730,6 +748,10 @@ impl<'a, 'b> Slice<'a, 'b> {
             return;
         }
         let c = &mut self.coef[r];
+        if self.only >> r & 1 == 1 {
+            recon::dc_add(c[0], &mut p.data, at, w);
+            return;
+        }
         if i16 {
             c[0] = dc;
         }
@@ -1163,6 +1185,11 @@ impl<'a, 'b> Slice<'a, 'b> {
         }
     }
 
+    /// Di quanti blocchi 4x4 in 4x4 cambia il moto diretto: con `direct_8x8_inference` tutto l'8x8 prende quello di un angolo.
+    fn direct_step(&self) -> usize {
+        if self.sps.direct_8x8_inference { 2 } else { 1 }
+    }
+
     fn spatial8x8(&mut self, k: usize) {
         let (refs, mvs) = match self.spatial {
             Some(s) => s,
@@ -1196,14 +1223,15 @@ impl<'a, 'b> Slice<'a, 'b> {
         };
         let (x0, y0) = ((k & 1) * 2, (k >> 1) * 2);
         let long = self.refs[1].first().is_none_or(|f| f.long_term);
-        for y in y0..y0 + 2 {
-            for x in x0..x0 + 2 {
+        let n = self.direct_step();
+        for y in (y0..y0 + 2).step_by(n) {
+            for x in (x0..x0 + 2).step_by(n) {
                 let i = y * 4 + x;
                 let (_, mv_col, ref_col, _) = self.colocated(i);
                 let zero = !long && ref_col == 0 && (-1..=1).contains(&mv_col[0]) && (-1..=1).contains(&mv_col[1]);
                 for list in 0..2 {
                     let mv = if refs[list] < 0 || (refs[list] == 0 && zero) { [0, 0] } else { mvs[list] };
-                    self.set_motion(list, Part { x, y, w: 1, h: 1, pred: 0 }, refs[list], mv, false);
+                    self.set_motion(list, Part { x, y, w: n, h: n, pred: 0 }, refs[list], mv, false);
                 }
             }
         }
@@ -1211,8 +1239,9 @@ impl<'a, 'b> Slice<'a, 'b> {
 
     fn temporal8x8(&mut self, k: usize) {
         let (x0, y0) = ((k & 1) * 2, (k >> 1) * 2);
-        for y in y0..y0 + 2 {
-            for x in x0..x0 + 2 {
+        let n = self.direct_step();
+        for y in (y0..y0 + 2).step_by(n) {
+            for x in (x0..x0 + 2).step_by(n) {
                 let i = y * 4 + x;
                 let (_, mv_col, ref_col, id_col) = self.colocated(i);
                 let r0 = if ref_col < 0 { 0 } else { self.refs[0].iter().position(|f| f.id == id_col).unwrap_or(0) as i8 };
@@ -1231,8 +1260,8 @@ impl<'a, 'b> Slice<'a, 'b> {
                         }
                     }
                 }
-                self.set_motion(0, Part { x, y, w: 1, h: 1, pred: 0 }, r0, mv0, false);
-                self.set_motion(1, Part { x, y, w: 1, h: 1, pred: 0 }, 0, mv1, false);
+                self.set_motion(0, Part { x, y, w: n, h: n, pred: 0 }, r0, mv0, false);
+                self.set_motion(1, Part { x, y, w: n, h: n, pred: 0 }, 0, mv1, false);
             }
         }
     }
@@ -1314,6 +1343,11 @@ impl<'a, 'b> Slice<'a, 'b> {
         let (bx, by) = (self.mx * 16 + p.x as i32 * 4, self.my * 16 + p.y as i32 * 4);
         let (w, h) = (p.w * 4, p.h * 4);
         let refs: [Option<&Frame>; 2] = core::array::from_fn(|l| if refi[l] < 0 { None } else { self.refs[l].get(refi[l] as usize).copied() });
+        for (f, mv) in refs.iter().zip(mvs) {
+            if let Some(f) = f {
+                f.rows.need(by + (mv[1] as i32 >> 2) + h as i32 + 2, self.idle);
+            }
+        }
         let Slice { pic, bufs, scratch, .. } = self;
         for plane in 0..3 {
             #[cfg(feature = "profile")]
@@ -1348,7 +1382,7 @@ impl<'a, 'b> Slice<'a, 'b> {
                 _ => {
                     for list in 0..2 {
                         if let Some(f) = refs[list] {
-                            one(f, list, &mut bufs[list], 16, scratch);
+                            one(f, list, &mut bufs[list].0, 16, scratch);
                         }
                     }
                     #[cfg(feature = "profile")]
@@ -1357,7 +1391,7 @@ impl<'a, 'b> Slice<'a, 'b> {
                     }
                     #[cfg(feature = "trace")]
                     crate::count(1000 + plane, matches!(mixes[plane], Mix::Weighted { .. }) as usize, refs[0].is_some() && refs[1].is_some());
-                    let (a, b) = (refs[0].map(|_| &bufs[0][..]), refs[1].map(|_| &bufs[1][..]));
+                    let (a, b) = (refs[0].map(|_| &bufs[0].0[..]), refs[1].map(|_| &bufs[1].0[..]));
                     #[cfg(feature = "trace")]
                     let _mix = crate::Timer(3 + plane, std::time::Instant::now());
                     inter::mix(mixes[plane], a, b, pw, ph, &mut dst.data, at, stride);

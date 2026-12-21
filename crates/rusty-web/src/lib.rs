@@ -3,8 +3,9 @@
 //!
 //! Il client non sa che cosa sia una rete: parla con un [`Connect`], che apre un [`Wire`] verso un nome. Sulla scheda e
 //! nel simulatore è [`net::Net`] (feature `net`: presa di `rusty-sdk`, cifratura di `rusty-tls`); nelle prove è un
-//! server finto. Ogni richiesta usa un collegamento suo e lo chiude (`Connection: close`): semplice, e i feed e le
-//! API che servono alle app sono pochi e piccoli.
+//! server finto. Un collegamento finito bene resta aperto per la richiesta dopo allo stesso server, se il [`Connect`] sa
+//! tenerlo ([`Connect::keep`]): aprirne uno cifrato costa un viaggio in più e quasi mezzo secondo di conti (la firma RSA del
+//! certificato), e un lettore video ne chiede uno ogni pochi secondi.
 
 #![no_std]
 // Le app girano su un solo filo: ai futuri non serve `Send`.
@@ -57,6 +58,14 @@ pub trait Wire {
 pub trait Connect {
     type Wire: Wire;
     async fn open(&mut self, url: &Url) -> Result<Self::Wire, Error>;
+    /// Sa tenere aperti i collegamenti fra una richiesta e l'altra.
+    const KEEPS: bool = false;
+    /// Un collegamento verso lo stesso server lasciato aperto da una richiesta finita.
+    fn idle(&mut self, _url: &Url) -> Option<Self::Wire> {
+        None
+    }
+    /// Un collegamento che può servire ancora.
+    fn keep(&mut self, _url: &Url, _wire: Self::Wire) {}
     /// Microsecondi da un momento qualunque: servono solo le differenze.
     fn now(&self) -> u64;
 }
@@ -158,14 +167,16 @@ async fn fetch(c: &mut impl Connect, url: &str, mut sent: Sent<'_>, o: &Options<
     Err(Error::Hops)
 }
 
-/// La testa della richiesta.
-pub fn request(url: &Url, sent: Sent<'_>, o: &Options<'_>) -> String {
+/// La testa della richiesta. `keep`: il collegamento resta aperto (in HTTP/1.1 è così se non si dice altro).
+pub fn request(url: &Url, sent: Sent<'_>, o: &Options<'_>, keep: bool) -> String {
     let host = if url.host.contains(':') { format!("[{}]", url.host) } else { url.host.clone() };
     let host = if url.default_port() { host } else { format!("{host}:{}", url.port) };
     let method = if sent.is_some() { "POST" } else { "GET" };
     let mut r = format!(
-        "{method} {} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {AGENT}\r\nAccept: {}\r\nAccept-Encoding: gzip\r\nConnection: close\r\n",
-        url.path, o.accept
+        "{method} {} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {AGENT}\r\nAccept: {}\r\nAccept-Encoding: gzip\r\n{}",
+        url.path,
+        o.accept,
+        if keep { "" } else { "Connection: close\r\n" }
     );
     if let Some((kind, body)) = sent {
         r.push_str(&format!("Content-Type: {kind}\r\nContent-Length: {}\r\n", body.len()));
@@ -183,13 +194,39 @@ pub fn request(url: &Url, sent: Sent<'_>, o: &Options<'_>) -> String {
     r
 }
 
-async fn once(c: &mut impl Connect, url: &Url, sent: Sent<'_>, o: &Options<'_>, deadline: u64) -> Result<Response, Error> {
-    let mut wire = c.open(url).await?;
-    let mut out = request(url, sent, o).into_bytes();
+async fn once<C: Connect>(c: &mut C, url: &Url, sent: Sent<'_>, o: &Options<'_>, deadline: u64) -> Result<Response, Error> {
+    let mut out = request(url, sent, o, C::KEEPS).into_bytes();
     if let Some((_, body)) = sent {
         out.extend_from_slice(body);
     }
-    wire.write(&out).await?;
+    // Un collegamento tenuto può essersi chiuso intanto: se muore prima di un solo byte di risposta, si rifà con uno nuovo.
+    // Solo i GET, che si possono ripetere (RFC 9110, 9.2.2 e RFC 9112, 9.3.1).
+    if sent.is_none()
+        && let Some(mut wire) = c.idle(url)
+    {
+        let mut heard = false;
+        match exchange(c, &mut wire, url, &out, o, deadline, &mut heard).await {
+            Err(Error::Net | Error::Tls | Error::Cut) if !heard => {}
+            r => return finish(c, url, wire, r),
+        }
+    }
+    let mut wire = c.open(url).await?;
+    let r = exchange(c, &mut wire, url, &out, o, deadline, &mut false).await;
+    finish(c, url, wire, r)
+}
+
+/// Tiene il collegamento, se la risposta è finita in ordine e il server non lo chiude.
+fn finish<C: Connect>(c: &mut C, url: &Url, wire: C::Wire, r: Result<(Response, bool), Error>) -> Result<Response, Error> {
+    let (response, open) = r?;
+    if C::KEEPS && open {
+        c.keep(url, wire);
+    }
+    Ok(response)
+}
+
+/// Una domanda e la sua risposta. Dice anche se il collegamento può servire ancora; `heard` se è arrivato qualcosa.
+async fn exchange<C: Connect>(c: &C, wire: &mut C::Wire, url: &Url, out: &[u8], o: &Options<'_>, deadline: u64, heard: &mut bool) -> Result<(Response, bool), Error> {
+    wire.write(out).await?;
     let mut bite = vec![0; BITE];
     let mut all = Vec::new();
     // La testa; le risposte 1xx (100 Continue, 103 Early Hints) si saltano.
@@ -209,11 +246,15 @@ async fn once(c: &mut impl Connect, url: &Url, sent: Sent<'_>, o: &Options<'_>, 
         if n == 0 {
             return Err(Error::Cut);
         }
+        *heard = true;
         all.extend_from_slice(&bite[..n]);
     };
     // Compresso, il corpo può essere al più grande quanto il limite.
-    let mut body = Body::new_in(head.framing()?, o.most, o.room.map(|r| r.0.take()));
-    body.feed(&rest)?;
+    let framing = head.framing()?;
+    let close = head.get("connection").is_some_and(|v| v.split(',').any(|t| t.trim().eq_ignore_ascii_case("close")));
+    let mut body = Body::new_in(framing, o.most, o.room.map(|r| r.0.take()));
+    // Byte oltre la fine del corpo non sono di nessuna domanda: quel collegamento non si usa più.
+    let mut extra = body.feed(&rest)?;
     rest.clear();
     while !body.done() {
         if c.now() > deadline {
@@ -224,10 +265,11 @@ async fn once(c: &mut impl Connect, url: &Url, sent: Sent<'_>, o: &Options<'_>, 
             body.closed()?;
             break;
         }
-        body.feed(&bite[..n])?;
+        extra += body.feed(&bite[..n])?;
     }
     let data = if head.gzip() && !body.out.is_empty() { gunzip(&body.out, o.most)? } else { body.out };
-    Ok(Response { url: url.clone(), head, body: data })
+    let open = !close && extra == 0 && framing != body::Framing::Close;
+    Ok((Response { url: url.clone(), head, body: data }, open))
 }
 
 #[cfg(test)]

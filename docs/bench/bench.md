@@ -1,6 +1,13 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | dopo a021b75 | lettore di YouTube a 360p (640x360, 25 quadri al secondo), stesso video pesante (1010 pezzi, 665 kbit/s), prima / dopo | **16,0 / 20,6 quadri al secondo** in media: 25 pieni nelle scene normali, 17–19 in quelle pesanti (tutti e due i core pieni); un minuto intero: 1151 mostrati, 155 saltati, 121 non decodificati in 57 s; nastro del suono vuoto 34 / 1 volte | robot `tube-test`, 36 e 57 s |
+| 2026-12-21 | dopo a021b75 | lo stesso con un video medio (290 pezzi, 633 kbit/s) | **18,4 / 23,7 quadri al secondo**: 853 mostrati, 14 saltati, 40 non decodificati in 36 s | robot `tube-test`; il video in cima alla ricerca cambia da un giro all'altro: si confrontano solo giri con lo stesso |
+| 2026-12-21 | dopo a021b75 | decodifica H.264 a 360p, passo per passo, ms a quadro con due core | 38,5 (prima) → 33,7 (copie, medie e filtri a blocchi interi) → 30,3 (il secondo core filtra le immagini del primo; poi tolto) → 29,0 (intreccio e pesi vettoriali) → **26,0** (staffetta); con un core 57,0 → 44,9 | `cinema-test`, impronta uguale a ffmpeg a ogni passo |
+| 2026-12-21 | dopo a021b75 | istruzioni vettoriali contro le formule, sulla scheda | 0 sbagliati: bordi 30.000, centro 5.000, copie, medie e mezzi campioni 20.000, pesi 29.688, righe intrecciate 5.000 | `cinema-test` |
+| 2026-12-21 | dopo a021b75 | quadri a orologio, anche nel mezzo di una decodifica, e suono decodificato per primo | stesso video pesante: dal secondo 2 al 12 perso 1 quadro su 250 (prima circa 10 ogni 2 s); nastro vuoto 22 / 1 volte | robot `tube-test`, 36 s |
+| 2026-12-21 | dopo a021b75 | collegamenti tenuti aperti fra un pezzo e l'altro | un pezzo 1323 → 632 ms e 1570 → 772 ms; teste e indici 1073 → 677 ms; una miniatura 570 → 30–140 ms | robot `tube-test` |
+| 2026-12-21 | dopo a021b75 | tabelle del suono all'inizio di un video | 243 ms (radice cubica in precisione semplice al posto di `pow` in doppia) | robot `tube-test` |
 | 2026-12-21 | app Home Assistant | casa finta: 800 entità, 200 dispositivi, 20 cambi/s (`house-test` + `tools/fakehouse.py`) | tutto letto **0,9–1,0 s** dal collegamento; 337 KB di stati **65 ms**; un cambio 0,15 ms; comando e conferma 3–43 ms; schermata intera **7,1–7,4 ms**; memoria 1,3 MB su 10 | ESP32-P4 v3.2, Wi-Fi, sistema dalla microSD |
 | 2026-12-21 | dopo 6501de4 | decodifica AAC-LC stereo, a blocco da 23,2 ms, prima / dopo | **1293 / 380 µs** (dopo: min 343, max 533) | banco sulla scheda, 200 blocchi veri, il più breve di 12 giri |
 | 2026-12-21 | dopo 6501de4 | le fasi, prima / dopo, µs | trasformata, finestre e uscita 903 / 240; spettro 213 / 77; TNS 101 / 22; testa 49 / 24; coppia 32 / 22 | stesso banco |

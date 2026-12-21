@@ -62,8 +62,9 @@ const RETRY: u64 = 8_000_000;
 /// Miniature tenute in memoria (73 KB l'una).
 const THUMBS_KEPT: usize = 36;
 
-/// Le righe del video più alto che si sceglie (vedi docs/bench/bench.md).
-const MOST_LINES: u32 = 240;
+/// Le righe del video più alto che si sceglie: 360p va a 25 quadri al secondo, e nelle scene più pesanti ne salta qualcuno
+/// (vedi docs/bench/bench.md).
+const MOST_LINES: u32 = 360;
 /// Video per canale nella playlist mista.
 const PER_CHANNEL: usize = 2;
 
@@ -352,6 +353,7 @@ impl Tube {
     fn stop(&mut self) {
         if let Some(p) = self.play.take() {
             log!("player: chiuso, {}", p.report());
+            log!("player: {}", p.load_report());
             log!("player: suono, {}", p.sound_report());
             self.fast = Some(p.video.close());
         }
@@ -732,18 +734,20 @@ impl Tube {
         if let Some(r) = poll(&mut self.preparing) {
             let it = self.face.lang == Lang::It;
             match (r, self.picked.take(), self.fast.take()) {
-                (Ok(ready), Some(s), Some((here, there))) => match rusty_play::Video::new(&ready.track, here, there) {
+                (Ok(ready), Some(s), Some((here, there))) => {
+                    // Le miniature (fino a 2,6 MB) lasciano la memoria ai quadri: tornano dopo, riscaricate.
+                    self.face.thumbs = Vec::new();
+                    self.thumbs.clear();
+                    match rusty_play::Video::new(&ready.track, ready.rooms(), here, there) {
                     Ok(v) => {
-                        // Le miniature (fino a 2,6 MB) lasciano la memoria ai quadri: tornano dopo, riscaricate.
-                        self.face.thumbs = Vec::new();
-                        self.thumbs.clear();
                         self.play = Some(player::Play::new(s, ready, v));
                     }
                     Err(back) => {
                         self.fast = Some(back);
                         self.note(if it { "Il flusso non è H.264." } else { "The stream is not H.264." });
                     }
-                },
+                    }
+                }
                 (r, _, fast) => {
                     self.fast = fast;
                     log!("youtube: preparazione del video non riuscita: {:?}", r.err());
@@ -940,10 +944,8 @@ pub fn main(mut app: App) {
                 p.black -= 1;
                 app.screen.draw(&Black, 0..app.screen.bands());
                 app.screen.show();
-            } else if p.video.show(p.clock(), app.screen.size()) {
-                app.screen.show();
-            } else {
-                wait_until(due.min(now() + 20_000));
+            } else if !p.video.show(p.clock(), app.screen.size()) {
+                wait_until(due.min(now() + 20_000).min(p.video.wake().unwrap_or(u64::MAX)));
             }
             continue;
         }

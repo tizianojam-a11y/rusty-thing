@@ -55,7 +55,7 @@ use core::{
     cell::UnsafeCell,
     fmt::{self, Write},
     marker::PhantomData,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 pub use rusty_abi as abi;
 #[cfg(target_os = "none")]
@@ -301,9 +301,16 @@ pub struct Screen {
     frames: [*mut u16; FRAMES],
     width: usize,
     height: usize,
-    back: usize,
     room: &'static mut Room,
     only_here: PhantomData<*mut u16>,
+}
+
+/// In quale framebuffer si disegna: lo dice il sistema ogni volta che se ne manda uno a schermo.
+static BACK: AtomicUsize = AtomicUsize::new(0);
+
+/// [`Screen::show`], anche per chi manda a schermo i quadri di un video ([`video::present`]) mentre altri tengono lo schermo.
+fn present() {
+    BACK.store(sys::show() as usize % FRAMES, Ordering::Relaxed);
 }
 
 impl Screen {
@@ -313,7 +320,8 @@ impl Screen {
         const { assert!(size_of::<Room>() == abi::ROOM) };
         // SAFETY: il secondo filo non esiste ancora.
         unsafe { *SECOND.0.get() = Some(second) };
-        Self { frames, width: size.0, height: size.1, back, room, only_here: PhantomData }
+        BACK.store(back, Ordering::Relaxed);
+        Self { frames, width: size.0, height: size.1, room, only_here: PhantomData }
     }
 
     /// Larghezza e altezza in pixel.
@@ -328,7 +336,7 @@ impl Screen {
 
     /// In quale dei tre framebuffer si disegna adesso: ognuno ricorda ciò che ci si era disegnato l'ultima volta.
     pub fn back_index(&self) -> usize {
-        self.back
+        BACK.load(Ordering::Relaxed)
     }
 
     /// Compone le fasce `bands`, in ordine crescente e senza ripetizioni: si ridisegna solo ciò che è cambiato.
@@ -340,7 +348,7 @@ impl Screen {
         let len = self.width * self.height;
         // SAFETY: framebuffer dell'app, in RGB565; `self` è in prestito esclusivo, e il sistema non manda a schermo quello in
         // cui si disegna.
-        let fb = unsafe { core::slice::from_raw_parts_mut(self.frames[self.back], len) };
+        let fb = unsafe { core::slice::from_raw_parts_mut(self.frames[self.back_index()], len) };
         let (width, room) = (self.width, &mut *self.room);
         let compose = |helper| CREW.compose(picture, fb, width, bands, room, &mut Copies, helper);
         #[cfg(feature = "alloc")]
@@ -352,6 +360,6 @@ impl Screen {
     /// Manda a schermo ciò che si è disegnato, al prossimo quadro del pannello. Aspetta solo se quello prima non è ancora
     /// arrivato: così il ciclo va al passo del pannello.
     pub fn show(&mut self) {
-        self.back = sys::show() as usize % FRAMES;
+        present();
     }
 }

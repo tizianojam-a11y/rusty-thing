@@ -27,13 +27,15 @@ pub struct Mb {
     pub mvd: [[[u8; 2]; 16]; 2],
     /// Per blocco 8x8, se la lista è usata con indice e vettore scritti (non diretto).
     pub explicit: [u8; 2],
+    /// Un moto solo per tutto il macroblocco. Lo scrive il filtro dei bordi quando ci passa.
+    pub one: bool,
 }
 
 impl Mb {
     /// Come `Mb { slice, ..Mb::default() }`, ma sul posto: senza costruirlo sulla pila e copiarlo (le copie erano il 10%
     /// del tempo sulla scheda). Il pattern elenca tutti i campi: uno nuovo non si dimentica.
     pub fn reset(&mut self, slice: u32) {
-        let Mb { slice: s, intra, skip, direct16, cbp, qp, qpc, chroma_mode, modes, cbf, mv, refi, refid, mvd, explicit } = self;
+        let Mb { slice: s, intra, skip, direct16, cbp, qp, qpc, chroma_mode, modes, cbf, mv, refi, refid, mvd, explicit, one } = self;
         *s = slice;
         *intra = 0;
         *skip = false;
@@ -49,6 +51,7 @@ impl Mb {
         *refid = [[u32::MAX; 4]; 2];
         *mvd = [[[0; 2]; 16]; 2];
         *explicit = [0; 2];
+        *one = false;
     }
 }
 
@@ -70,6 +73,7 @@ impl Default for Mb {
             refid: [[u32::MAX; 4]; 2],
             mvd: [[[0; 2]; 16]; 2],
             explicit: [0; 2],
+            one: false,
         }
     }
 }

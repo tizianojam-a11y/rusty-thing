@@ -38,6 +38,13 @@ pub fn size(e: u32) -> usize {
     (e >> 25) as usize
 }
 
+/// `v^(4/3)`. Con la radice cubica: `pow` a doppia precisione, che la scheda fa a mano, costava un secondo intero di tabelle
+/// all'inizio di ogni video.
+pub(crate) fn pow43(v: u32) -> f32 {
+    let x = v as f32;
+    x * libm::cbrtf(x)
+}
+
 impl Book {
     /// Il libro dei fattori di scala: solo simboli.
     fn plain(codes: &[u32], lens: &[u8]) -> Self {
@@ -60,7 +67,7 @@ impl Book {
                 if base == 17 && q.contains(&16) { e | ESCAPE } else { e }
             })
             .collect();
-        let value = |v: i32| (libm::pow(v.abs() as f64, 4.0 / 3.0) * v.signum() as f64) as f32;
+        let value = |v: i32| pow43(v.unsigned_abs()) * v.signum() as f32;
         let rows = (0..codes.len()).map(|s| digits(s).into_iter().map(value).collect::<Vec<_>>());
         let mut book = Self::build(codes, lens, entries);
         if n == 4 {

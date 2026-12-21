@@ -17,7 +17,7 @@
 //! (T ≤ 510, x ≤ 1023). Poi `>> 5` (5136 = 160·32 + 16: l'arrotondamento è il `+ 16` del filtro), `− 160`, e il taglio
 //! fra 0 e 255.
 
-#![cfg(feature = "pie")]
+#![cfg(any(feature = "pie", test))]
 #![cfg_attr(not(target_arch = "riscv32"), allow(dead_code))]
 
 /// Registri ammessi come operandi: qui solo x8-x15 (a0-a5 e s0-s1), nei tre bit del campo.
@@ -31,70 +31,70 @@ const fn gpr2(x: u32) -> u32 {
     (x & 7) << 20
 }
 
-const A0: u32 = 10;
-const A1: u32 = 11;
-const A2: u32 = 12;
-const A3: u32 = 13;
-const A4: u32 = 14;
-const A5: u32 = 15;
+pub(crate) const A0: u32 = 10;
+pub(crate) const A1: u32 = 11;
+pub(crate) const A2: u32 = 12;
+pub(crate) const A3: u32 = 13;
+pub(crate) const A4: u32 = 14;
+pub(crate) const A5: u32 = 15;
 
 /// `esp.ld.128.usar.xp q, rs1, rs2`: i 16 byte allineati che contengono `rs1`, `SAR_BYTE = rs1 & 15`, `rs1 += rs2`.
-const fn usar_xp(q: u32, rs1: u32, rs2: u32) -> u32 {
+pub(crate) const fn usar_xp(q: u32, rs1: u32, rs2: u32) -> u32 {
     0x4000_601B | q << 10 | gpr(rs1) | gpr2(rs2)
 }
 /// `esp.vst.128.ip q, rs1, 0`, come `rusty_ppu::pie::vst`.
-const fn vst0(q: u32, rs1: u32) -> u32 {
+pub(crate) const fn vst0(q: u32, rs1: u32) -> u32 {
     0x8310_001F | q << 10 | gpr(rs1)
 }
 /// `esp.src.q z, w, y`: `z = {y:w} >> (SAR_BYTE · 8)`, come `src.q.qup` senza aggiornare `w`.
-const fn src_q(z: u32, w: u32, y: u32) -> u32 {
+pub(crate) const fn src_q(z: u32, w: u32, y: u32) -> u32 {
     0x8000_401B | z << 7 | y << 26 | (w >> 2) << 19 | (w & 3) << 24
 }
 /// `esp.zero.q q`
-const fn zero_q(q: u32) -> u32 {
+pub(crate) const fn zero_q(q: u32) -> u32 {
     0x0000_101B | q << 7
 }
 /// `esp.vzip.8 x, y`, sul posto: i byte di x e y alternati, la prima metà in x e la seconda in y.
-const fn zip8(x: u32, y: u32) -> u32 {
+pub(crate) const fn zip8(x: u32, y: u32) -> u32 {
     0x0280_201B | x << 29 | y << 26
 }
 /// `esp.vunzip.8 x, y`, sul posto: i byte pari di x e y in x, i dispari in y.
-const fn unzip8(x: u32, y: u32) -> u32 {
+pub(crate) const fn unzip8(x: u32, y: u32) -> u32 {
     0x0284_201B | x << 29 | y << 26
 }
 /// `esp.vadd.u16 v, x, y, 0`: somma in 16 bit, senza saturare (`rusty_ppu::pie::add16`).
-const fn add16(v: u32, x: u32, y: u32) -> u32 {
+pub(crate) const fn add16(v: u32, x: u32, y: u32) -> u32 {
     0x0284_231B | v << 20 | x << 29 | y << 26
 }
-const fn zxy(base: u32, z: u32, x: u32, y: u32) -> u32 {
+pub(crate) const fn zxy(base: u32, z: u32, x: u32, y: u32) -> u32 {
     base | z << 7 | x << 29 | y << 26
 }
-const fn andq(z: u32, x: u32, y: u32) -> u32 {
+pub(crate) const fn andq(z: u32, x: u32, y: u32) -> u32 {
     zxy(0x0180_001F, z, x, y)
 }
-const fn xorq(z: u32, x: u32, y: u32) -> u32 {
+pub(crate) const fn xorq(z: u32, x: u32, y: u32) -> u32 {
     zxy(0x0104_001F, z, x, y)
 }
 /// `esp.vmax.s16 z, x, y` e `esp.vmin.s16 z, x, y`.
-const fn vmax16(z: u32, x: u32, y: u32) -> u32 {
+pub(crate) const fn vmax16(z: u32, x: u32, y: u32) -> u32 {
     zxy(0x0346_181F, z, x, y)
 }
-const fn vmin16(z: u32, x: u32, y: u32) -> u32 {
+pub(crate) const fn vmin16(z: u32, x: u32, y: u32) -> u32 {
     zxy(0x0346_981F, z, x, y)
 }
 /// `esp.vsl.u32 u, y, 0` e `esp.vsr.u32 u, y, 0`: di SAR bit, senza saturare e senza arrotondare.
-const fn shl32(u: u32, y: u32) -> u32 {
+pub(crate) const fn shl32(u: u32, y: u32) -> u32 {
     0x8004_201B | u << 10 | y << 26
 }
-const fn shr32(u: u32, y: u32) -> u32 {
+pub(crate) const fn shr32(u: u32, y: u32) -> u32 {
     0x8014_201B | u << 10 | y << 26
 }
 /// `esp.movx.w.sar rs1`
-const fn set_sar(rs1: u32) -> u32 {
+pub(crate) const fn set_sar(rs1: u32) -> u32 {
     0x90C0_201B | gpr(rs1)
 }
 /// `esp.vst.128.ip q, rs1, 16`, come `rusty_ppu::pie::vst`.
-const fn vst16(q: u32, rs1: u32) -> u32 {
+pub(crate) const fn vst16(q: u32, rs1: u32) -> u32 {
     0x8310_001F | q << 10 | gpr(rs1) | 1 << 7
 }
 /// `esp.vmul.s16 z, x, y, 0, 2`: il prodotto in 16 bit spostato a destra di SAR. Con SAR = 0 e prodotti sotto 32768
@@ -102,7 +102,7 @@ const fn vst16(q: u32, rs1: u32) -> u32 {
 const fn mul16(z: u32, x: u32, y: u32) -> u32 {
     0x03C6_101F | z << 7 | x << 29 | y << 26
 }
-const fn orq(z: u32, x: u32, y: u32) -> u32 {
+pub(crate) const fn orq(z: u32, x: u32, y: u32) -> u32 {
     zxy(0x0100_001F, z, x, y)
 }
 /// `esp.movx.w.sar.bytes rs1`
@@ -111,7 +111,7 @@ const fn set_sar_bytes(rs1: u32) -> u32 {
 }
 
 /// `esp.vldbc.16.ip q, rs1, 0`: lo stesso valore da 16 bit in tutte le otto corsie.
-const fn vldbc16(q: u32, rs1: u32) -> u32 {
+pub(crate) const fn vldbc16(q: u32, rs1: u32) -> u32 {
     0x0390_001F | q << 10 | gpr(rs1)
 }
 
@@ -202,22 +202,18 @@ pub unsafe fn six(p: *const u8, step: usize, out: &mut Line) {
     }
 }
 
-/// Le righe del croma, una per [`Line`] (i primi 8 byte).
-#[repr(C, align(16))]
-pub struct Lines(pub [[u8; 16]; 8]);
-
 /// Il croma bilineare (8-266) di `h` righe da 8 campioni: la riga `r` da `p + r * step`, coi pesi `fx` e `fy` in
 /// ottavi. Prima l'orizzontale `H = (8 - fx)·A + fx·B` (fino a 2040), poi il verticale `(8 - fy)·H₀ + fy·H₁ + 32`
 /// (fino a 16352) e `>> 6`: lo stesso numero della formula a quattro pesi, in 16 bit senza traboccare.
 ///
 /// # Safety
 /// Per `r` da 0 a `h`, i blocchi da 16 byte allineati attorno a `p + r * step .. p + r * step + 16` si leggono; `h` da
-/// 1 a 8. Come [`six`] per la scheda.
+/// 1 a 8. Le `h` righe di `out`, a distanza `os`, tengono 8 byte allineati a 8. Come [`six`] per la scheda.
 #[cfg(target_arch = "riscv32")]
 #[inline(always)]
-pub unsafe fn bilinear(p: *const u8, step: usize, fx: u16, fy: u16, h: usize, out: &mut Lines) {
+pub unsafe fn bilinear(p: *const u8, step: usize, fx: u16, fy: u16, h: usize, out: *mut u8, os: usize) {
     let k: [u16; 6] = [8 - fx, fx, 8 - fy, fy, 32, h as u16];
-    // SAFETY: come [`six`]; `out` tiene 8 righe da 16 byte, allineate.
+    // SAFETY: come promesso da chi chiama, e i sei pesi.
     unsafe {
         core::arch::asm!(
             // q2..q5 i pesi, q7 = 32, q6 la riga orizzontale di prima.
@@ -245,9 +241,12 @@ pub unsafe fn bilinear(p: *const u8, step: usize, fx: u16, fy: u16, h: usize, ou
             "li a5, 6",
             ".4byte {sar}, {shr}",
             "li a5, 0",
-            ".4byte {sar}, {unzip}, {st}",
+            ".4byte {sar}, {unzip}",
+            "mv a5, {os}",
+            ".4byte {st}",
             "addi a3, a3, -1",
             "bnez a3, 2b",
+            os = in(reg) os,
             w2 = const vldbc16(2, A3), w3 = const vldbc16(3, A3), w4 = const vldbc16(4, A3), w5 = const vldbc16(5, A3),
             w7 = const vldbc16(7, A3),
             sar = const set_sar(A5),
@@ -257,12 +256,12 @@ pub unsafe fn bilinear(p: *const u8, step: usize, fx: u16, fy: u16, h: usize, ou
             m0 = const mul16(0, 0, 2), m1 = const mul16(1, 1, 3), ad = const add16(0, 0, 1),
             keep = const orq(6, 0, 0),
             up = const mul16(1, 6, 4), down = const mul16(0, 0, 5), r32 = const add16(0, 0, 7),
-            shr = const shr32(0, 0), unzip = const unzip8(0, 1), st = const vst16(0, A4),
+            shr = const shr32(0, 0), unzip = const unzip8(0, 1), st = const crate::blocks::stl(0, A4, A5),
             inout("a0") p => _,
             in("a1") step.wrapping_sub(16),
             in("a2") 16usize,
             inout("a3") k.as_ptr() => _,
-            inout("a4") out.0.as_mut_ptr() => _,
+            inout("a4") out => _,
             out("a5") _,
             options(nostack),
         );
@@ -292,13 +291,14 @@ pub fn weights(wa: i32, wb: i32, r: i32, s: i32, o: i32) -> Option<[u16; 7]> {
     Some([wa as u16, wb as u16, c as u16, s as u16, (0xFFFF >> s) as u16, k as u16, 255])
 }
 
-/// Una riga da 16 campioni: `clip(((a[i]·wa + b[i]·wb + r) >> s) + o)` con le costanti di [`weights`].
+/// Una riga da `W` campioni, 8 o 16: `clip(((a[i]·wa + b[i]·wb + r) >> s) + o)` con le costanti di [`weights`].
 ///
 /// # Safety
-/// I blocchi da 16 byte allineati attorno a `a .. a + 16` e `b .. b + 16` si leggono. Per la scheda come [`six`].
+/// I blocchi da 16 byte allineati attorno a `a .. a + 16` e `b .. b + 16` si leggono; `out` tiene `W` byte, allineati a `W`.
+/// Per la scheda come [`six`].
 #[cfg(target_arch = "riscv32")]
 #[inline(always)]
-pub unsafe fn weigh(a: *const u8, b: *const u8, k: &[u16; 7], out: &mut Line) {
+pub unsafe fn weigh<const W: usize>(a: *const u8, b: *const u8, k: &[u16; 7], out: *mut u8) {
     // SAFETY: come [`six`].
     unsafe {
         core::arch::asm!(
@@ -331,12 +331,12 @@ pub unsafe fn weigh(a: *const u8, b: *const u8, k: &[u16; 7], out: &mut Line) {
             and0 = const andq(0, 0, 4), and1 = const andq(1, 1, 4),
             z4 = const zero_q(4), max0 = const vmax16(0, 0, 4), max1 = const vmax16(1, 1, 4),
             min0 = const vmin16(0, 0, 4), min1 = const vmin16(1, 1, 4),
-            unzip = const unzip8(0, 1), st = const vst0(0, A4),
+            unzip = const unzip8(0, 1), st = const if W == 16 { vst0(0, A4) } else { crate::blocks::stl(0, A4, A5) },
             inout("a0") a => _,
             inout("a1") b => _,
             in("a2") 16usize,
             inout("a3") k.as_ptr() => _,
-            in("a4") out.0.as_mut_ptr(),
+            inout("a4") out => _,
             out("a5") _,
             options(nostack),
         );
@@ -376,13 +376,16 @@ pub unsafe fn check_weigh(rounds: usize) -> (usize, usize, Option<([i32; 5], [u8
         let Some(k) = weights(p[0], p[1], p[2], p[3], p[4]) else { continue };
         tried += 1;
         let (ax, bx) = ((r >> 27) as usize % 16, 40 + (r >> 23) as usize % 16);
-        let mut got = Line([0; 16]);
-        // SAFETY: `bx + 31 < buf.len()`.
-        unsafe { weigh(buf.as_ptr().add(ax), buf.as_ptr().add(bx), &k, &mut got) };
+        let (mut got, mut half) = (Line([0; 16]), Line([0; 16]));
+        // SAFETY: `bx + 31 < buf.len()`; le due uscite sono allineate a 16.
+        unsafe {
+            weigh::<16>(buf.as_ptr().add(ax), buf.as_ptr().add(bx), &k, got.0.as_mut_ptr());
+            weigh::<8>(buf.as_ptr().add(ax), buf.as_ptr().add(bx), &k, half.0.as_mut_ptr().add(8));
+        }
         let want: [u8; 16] = core::array::from_fn(|i| {
             (((buf[ax + i] as i32 * p[0] + buf[bx + i] as i32 * p[1] + p[2]) >> p[3]) + p[4]).clamp(0, 255) as u8
         });
-        if got.0 != want {
+        if got.0 != want || half.0[8..] != want[..8] || half.0[..8] != [0; 8] {
             bad += 1;
             first.get_or_insert((p, want, got.0));
         }
@@ -469,15 +472,15 @@ pub unsafe fn check_bilinear(rounds: usize) -> (usize, Option<(u16, u16, usize, 
         }
         let r = next() as usize;
         let (at, fx, fy, h) = (r % 16, (r >> 4) as u16 & 7, (r >> 7) as u16 & 7, (r >> 10) % 8 + 1);
-        let mut got = Lines([[0; 16]; 8]);
+        let mut got = [Line([0; 16]), Line([0; 16]), Line([0; 16]), Line([0; 16]), Line([0; 16]), Line([0; 16]), Line([0; 16]), Line([0; 16])];
         // SAFETY: `at + 8 · W + 31 < buf.len()`.
-        unsafe { bilinear(buf.as_ptr().add(at), W, fx, fy, h, &mut got) };
+        unsafe { bilinear(buf.as_ptr().add(at), W, fx, fy, h, got.as_mut_ptr().cast(), 16) };
         for row in 0..h {
             let want = slow_bilinear(&buf, at, W, fx, fy, row);
-            if got.0[row][..8] != want {
+            if got[row].0[..8] != want {
                 bad += 1;
                 let mut g = [0; 8];
-                g.copy_from_slice(&got.0[row][..8]);
+                g.copy_from_slice(&got[row].0[..8]);
                 first.get_or_insert((fx, fy, row, want, g));
             }
         }

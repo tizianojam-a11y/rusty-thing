@@ -179,3 +179,66 @@ fn spedire_un_corpo() {
     // 303: si continua con GET, senza corpo.
     assert!(f.asked[2].starts_with("GET /done ") && !f.asked[2].contains("Content-Length"));
 }
+
+/// Un server che tiene aperti i collegamenti: ognuno dà le risposte in fila, poi si chiude.
+struct Keeper {
+    wires: Vec<Vec<&'static [u8]>>,
+    kept: Vec<KeptWire>,
+    opened: usize,
+}
+
+struct KeptWire {
+    answers: Vec<&'static [u8]>,
+    now: Vec<u8>,
+}
+
+impl Wire for KeptWire {
+    async fn read(&mut self, to: &mut [u8]) -> Result<usize, Error> {
+        let n = to.len().min(9).min(self.now.len());
+        to[..n].copy_from_slice(&self.now[..n]);
+        self.now.drain(..n);
+        Ok(n)
+    }
+    async fn write(&mut self, from: &[u8]) -> Result<(), Error> {
+        assert!(!String::from_utf8_lossy(from).contains("Connection: close"));
+        if !self.answers.is_empty() {
+            self.now = self.answers.remove(0).to_vec();
+        }
+        Ok(())
+    }
+}
+
+impl Connect for Keeper {
+    type Wire = KeptWire;
+    const KEEPS: bool = true;
+    async fn open(&mut self, _: &Url) -> Result<KeptWire, Error> {
+        self.opened += 1;
+        Ok(KeptWire { answers: self.wires.remove(0), now: Vec::new() })
+    }
+    fn idle(&mut self, _: &Url) -> Option<KeptWire> {
+        self.kept.pop()
+    }
+    fn keep(&mut self, _: &Url, wire: KeptWire) {
+        self.kept.push(wire);
+    }
+    fn now(&self) -> u64 {
+        0
+    }
+}
+
+#[test]
+fn collegamenti_tenuti() {
+    const ONE: &[u8] = b"HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\n\r\nuno";
+    const LAST: &[u8] = b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 3\r\n\r\ndue";
+    const CUT: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\ntre";
+    let mut k = Keeper { wires: vec![vec![ONE, ONE], vec![LAST], vec![ONE, CUT]], kept: Vec::new(), opened: 0 };
+    let o = Options::default();
+    // Due domande sullo stesso collegamento; la terza lo trova chiuso e ne apre un altro senza che chi chiede lo sappia.
+    for (want, opened, kept) in [("uno", 1, 1), ("uno", 1, 1), ("due", 2, 0), ("uno", 3, 1)] {
+        let r = run(get(&mut k, "https://a.b/x", &o)).unwrap();
+        assert_eq!((r.body.as_slice(), k.opened, k.kept.len()), (want.as_bytes(), opened, kept));
+    }
+    // Tagliata a metà: qualcosa era arrivato, quindi non si ripete da sé.
+    assert_eq!(run(get(&mut k, "https://a.b/x", &o)).unwrap_err(), Error::Cut);
+    assert_eq!((k.opened, k.kept.len()), (3, 0));
+}

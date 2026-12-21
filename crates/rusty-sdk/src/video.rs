@@ -74,6 +74,12 @@ pub fn show(bytes: &[u8], size: (usize, usize), crop: [u16; 4], at: [u16; 2], sc
     sys::video(&plan, bytes)
 }
 
+/// Aspetta che il PPA abbia finito il quadro di [`show`] e lo manda al pannello: come
+/// [`Screen::show`](crate::Screen::show), per chi non ha lo schermo in mano. Solo dal primo filo dell'app.
+pub fn present() {
+    crate::present();
+}
+
 /// Una riga: per ogni coppia di punti il colore e poi le due luminosità.
 ///
 /// Otto punti alla volta diventano tre parole da 32 bit, `C0 Y0 Y1 C1 | Y2 Y3 C2 Y4 | Y5 C3 Y6 Y7`: in memoria PSRAM

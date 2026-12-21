@@ -1,28 +1,10 @@
 //! Ricostruzione: scala e trasformate inverse (8.5.10–8.5.12) e predizione intra (8.3.1–8.3.4).
 
-use crate::tables::{NORM, ZIGZAG};
+use crate::tables::NORM;
 
 #[inline]
 pub fn clip(v: i32) -> u8 {
     v.clamp(0, 255) as u8
-}
-
-/// Rimette in ordine di riga una lista di livelli (8.5.6), a partire dalla posizione `from` della lista.
-pub fn unzig(list: &[i32], from: usize, out: &mut [i32; 16]) {
-    for (k, &v) in list.iter().enumerate() {
-        out[ZIGZAG[from + k]] = v;
-    }
-}
-
-/// Scala i coefficienti di un blocco 4x4 con le matrici piatte (8.5.12.1): `c * 16 * v << qP / 6 >> 4`, che è esatto.
-/// Con `dc` il primo coefficiente è già scalato (Intra_16x16 e croma).
-pub fn scale(c: &mut [i32; 16], qp: i32, dc: bool) {
-    let (m, s) = ((qp % 6) as usize, qp / 6);
-    for (k, v) in c.iter_mut().enumerate().skip(dc as usize) {
-        if *v != 0 {
-            *v = (*v * NORM[m][k]) << s;
-        }
-    }
 }
 
 /// Trasformata inversa 4x4 (8.5.12.2) sommata alla predizione già in `dst`.

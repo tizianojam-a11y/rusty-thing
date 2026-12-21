@@ -121,6 +121,84 @@ fn packed_only(data: &[u8], slim: bool) -> (usize, u64, usize) {
     (frames, h, thin)
 }
 
+/// La staffetta: due fili prendono le immagini nell'ordine in cui escono, riferimenti compresi, e chi predice aspetta le
+/// righe che legge. Gli stessi quadri, a ogni giro.
+#[test]
+fn staffetta() {
+    use std::sync::{Mutex, atomic::{AtomicBool, AtomicUsize, Ordering}};
+    static WAITS: AtomicUsize = AtomicUsize::new(0);
+    fn wait() {
+        WAITS.fetch_add(1, Ordering::Relaxed);
+        std::thread::yield_now();
+    }
+    for data in [&include_bytes!("data/prova-b-piramide.264")[..], &include_bytes!("data/prova-360.264")[..]] {
+        let (frames, h, _) = packed_only(data, true);
+        for _ in 0..4 {
+            let (todo, done, stop) = (Mutex::new(std::collections::VecDeque::<rusty_h264::Job>::new()), Mutex::new(Vec::new()), AtomicBool::new(false));
+            let run = |own: &mut rusty_h264::packed::Mover| {
+                let Some(mut job) = todo.lock().unwrap().pop_front() else { return false };
+                job.idle = wait;
+                let d = job.run_with(Some(own));
+                done.lock().unwrap().push(d);
+                true
+            };
+            let got = std::thread::scope(|s| {
+                for _ in 0..2 {
+                    s.spawn(|| {
+                        let mut own = mover();
+                        while !stop.load(Ordering::Relaxed) {
+                            if !run(&mut own) {
+                                std::thread::yield_now();
+                            }
+                        }
+                    });
+                }
+                let mut d = rusty_h264::Decoder::new();
+                (d.parallel, d.packed, d.slim, d.relay) = (true, true, true, true);
+                let (mut print, mut count, mut out) = (0xcbf29ce484222325u64, 0, 0usize);
+                let starts: Vec<usize> = (0..data.len() - 3).filter(|&k| data[k..k + 3] == [0, 0, 1]).collect();
+                for n in 0..=starts.len() {
+                    if let Some(&s) = starts.get(n) {
+                        let end = starts.get(n + 1).map_or(data.len(), |&e| if data[e - 1] == 0 { e - 1 } else { e });
+                        d.nal(&data[s + 3..end]).unwrap();
+                    } else {
+                        d.flush();
+                    }
+                    while let Some(j) = d.job() {
+                        out += 1;
+                        todo.lock().unwrap().push_back(j);
+                    }
+                    // Al più quattro immagini in giro, come sulla scheda.
+                    while out > if n < starts.len() { 4 } else { 0 } {
+                        for x in core::mem::take(&mut *done.lock().unwrap()) {
+                            d.done(x);
+                            out -= 1;
+                        }
+                        std::thread::yield_now();
+                    }
+                    while let Some(f) = d.take() {
+                        fnv(&mut print, f.packed.as_ref().expect("formato del PPA").bytes());
+                        count += 1;
+                        d.recycle(f);
+                    }
+                }
+                stop.store(true, Ordering::Relaxed);
+                (count, print)
+            });
+            assert_eq!(got, (frames, h));
+        }
+    }
+    assert!(WAITS.load(Ordering::Relaxed) > 0, "qualche volta si è aspettato davvero");
+}
+
+/// L'impronta del formato del PPA che `cinema` controlla sulla scheda: vale perché [`decode`] prova che è fatto dei piani di
+/// ffmpeg.
+#[test]
+fn impronta_di_cinema() {
+    let (frames, h, _) = packed_only(include_bytes!("data/prova-360.264"), true);
+    assert_eq!((frames, h), (90, 0x43b611443dde359f));
+}
+
 #[test]
 fn quadri_magri_uguali() {
     for data in [&include_bytes!("data/prova-b-piramide.264")[..], &include_bytes!("data/prova-360.264")[..]] {

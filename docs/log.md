@@ -6,6 +6,27 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-21: YouTube a 360p
+
+- **Il lettore sceglie 360p** (prima 240p). A parità di video si passa da 16,0 a 20,6 quadri al secondo con uno pesante e da 18,4 a
+  23,7 con uno medio. Le scene normali vanno a 25 pieni; in quelle pesanti i due core sono tutti e due pieni e se ne salta qualcuno.
+  Per i 25 fissi ovunque manca ancora circa un quarto di velocità.
+- **Staffetta** (`rusty-h264/src/relay.rs`): ogni core decodifica un'immagine intera, anche quando una serve a predire l'altra. Chi
+  predice aspetta solo le righe che legge. Prima le immagini di riferimento stavano tutte su un core, ed erano il limite. Un primo
+  tentativo (il secondo core che filtra i bordi delle immagini del primo) rendeva meno ed è stato tolto.
+- **Quadri a orologio** (`rusty-play/src/stage.rs`): il lettore guardava l'ora solo fra una decodifica e l'altra. Con immagini da
+  50-100 ms scadevano due quadri alla volta, si credeva in ritardo e buttava lavoro buono. Adesso guarda a ogni fila di
+  macroblocchi. Un'immagine si salta prima di cominciarla, e solo se non può finire in tempo.
+- **Il suono prima del video**: si decodificava solo se il video lasciava tempo, e il nastro si vuotava. Da 34 vuoti a 1.
+- **Istruzioni vettoriali** per bordi, copie, medie, mezzi campioni, pesi e formato del PPA (tre registri intrecciati con
+  un'istruzione sola). Ogni pezzo si prova contro la formula, sulla scheda, in `cinema`.
+- **Memoria**: a 360p col suono il lettore finiva la memoria al primo quadro. Le miniature si liberano prima di cominciare, i
+  quadri di riferimento lasciano subito la copia per lo schermo, e i pezzi scaricati sono contati.
+- **Rete** (`rusty-web`): i collegamenti restano aperti fra una richiesta e l'altra, al più due per app; se il server ne chiude uno
+  si riprova da capo. Lo usano tutte le app che vanno in rete.
+- **Profilatore**: i nomi delle funzioni erano di un altro programma. Con `samples` la scheda usa proprio quello coi simboli.
+- Da fare: le scene pesanti; provare video a 30 quadri al secondo; il lettore anche per i video della microSD.
+
 ## 2026-12-21: Home Assistant, la prima versione dell'app
 
 - **Una sola app** (`apps/src/house`) al posto delle tre finte Luci, Clima e Sensori. Si entra con indirizzo, nome utente e

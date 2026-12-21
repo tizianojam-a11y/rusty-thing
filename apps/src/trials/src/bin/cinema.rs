@@ -38,7 +38,7 @@ struct Talk {
 static TALK: Shared<Talk> = Shared::new(Talk { todo: VecDeque::new(), done: VecDeque::new() });
 
 /// Quante immagini al più si danno al secondo core prima di farne qui: ognuna tiene circa 600 KB.
-const QUEUE: usize = 4;
+const QUEUE: usize = 3;
 
 /// Quanto costa leggere una parola da 32 bit da un indirizzo non multiplo di 4, rispetto a uno allineato.
 fn unaligned() {
@@ -74,6 +74,10 @@ fn main(mut app: App) {
     // SAFETY: come sopra.
     let (bad, tried, first) = unsafe { rusty_h264::pie::check_weigh(30_000) };
     log!("cinema: miscela vettoriale contro la formula: {bad} sbagliate su {tried}, prima {first:?}");
+    log!("cinema: filtro dei bordi vettoriale contro la formula, casi sbagliati (luma, croma, croma forte, copie girate): {:?} su 30000", rusty_h264::edges::check(30_000));
+    log!("cinema: centro vettoriale contro la formula: {} quadrati sbagliati su 5000", rusty_h264::center::check(5000));
+    log!("cinema: blocchi vettoriali contro le formule, sbagliati (copia, media, mezzo da 8, da 16): {:?} su 20000", rusty_h264::blocks::check(20_000));
+    log!("cinema: righe per il PPA intrecciate contro quelle a parole: {} sbagliate su 5000", rusty_h264::blocks::check_weave(5000));
     let (here, there) = fast.split_at_mut(fast.len() / 2);
     let mut mover = Some(Mover::new(here, video::copy, video::sync));
     let mut other = Mover::new(there, video::copy, video::sync);
@@ -92,12 +96,14 @@ fn main(mut app: App) {
             }
         }
     });
-    // L'ultimo giro controlla: l'impronta FNV-1a dei quadri visibili dev'essere quella del file `.yuv` di ffmpeg
-    // (`tests/ffmpeg.rs`, `come_youtube_360p`). I suoi tempi contano anche l'impronta.
+    // L'ultimo giro controlla: l'impronta FNV-1a dei quadri nel formato del PPA dev'essere quella calcolata sul PC, dove è
+    // provata contro ffmpeg (`tests/ffmpeg.rs`, `impronta_di_cinema`). I suoi tempi contano anche l'impronta.
     for (round, (check, two)) in [(false, false), (false, true), (true, true)].into_iter().enumerate() {
         let mut print = 0xcbf29ce484222325u64;
         let mut d = Decoder::new();
         d.parallel = two;
+        // Con due core la staffetta: anche le immagini di riferimento sono lavori, presi in ordine dai due.
+        (d.relay, d.slim) = (two, two);
         // I quadri escono anche nel formato del PPA: li copia il filtro dei bordi, a righe ancora in cache.
         d.packed = true;
         d.mover = mover.take();
@@ -138,7 +144,7 @@ fn main(mut app: App) {
                 if out <= QUEUE && !(last && out > 0) {
                     break;
                 }
-                if let Some(job) = TALK.with(|talk| if last { None } else { talk.todo.pop_back() }) {
+                if let Some(job) = TALK.with(|talk| talk.todo.pop_front()) {
                     let done = job.run_with(d.mover.as_mut());
                     d.done(done);
                     out -= 1;
@@ -153,16 +159,8 @@ fn main(mut app: App) {
             while let Some(frame) = d.take() {
                 frames += 1;
                 let crop = d.crop.map(|c| c as usize);
-                if check {
-                    let [l, r, t, b] = crop;
-                    for (i, p) in frame.planes.iter().enumerate() {
-                        let k = if i == 0 { 1 } else { 2 };
-                        for row in p.data.chunks_exact(p.width).take(p.height - b / k).skip(t / k) {
-                            for &v in &row[l / k..p.width - r / k] {
-                                print = (print ^ v as u64).wrapping_mul(0x100000001b3);
-                            }
-                        }
-                    }
+                if check && let Some(k) = &frame.packed {
+                    k.bytes().iter().for_each(|&v| print = (print ^ v as u64).wrapping_mul(0x100000001b3));
                 }
                 let t = now();
                 // Il quadro di prima va a schermo adesso: il PPA ha lavorato mentre si decodificava questo. Poi la sua
@@ -204,7 +202,7 @@ fn main(mut app: App) {
         mover = d.mover.take();
         let per = |x: u64| x / frames.max(1) as u64;
         if check {
-            log!("cinema: impronta {print:#x}, {}", if print == 0xc9921efe96426b76 { "uguale a ffmpeg" } else { "DIVERSA da ffmpeg" });
+            log!("cinema: impronta {print:#x}, {}", if print == 0x43b611443dde359f { "uguale a ffmpeg" } else { "DIVERSA da ffmpeg" });
         }
         log!("cinema: col PPA, a quadro: sfondo {} us, chiamata {} us, attesa dello schermo {} us", per(pack), per(call), per(show));
         log!(

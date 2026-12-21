@@ -103,7 +103,8 @@ def main():
     for line in open(log, encoding="utf-8", errors="replace"):
         m = re.search(r"chiamata (%s) (0x[0-9a-f]+) da (0x[0-9a-f]+) (\d+)" % app, line)
         if m:
-            key = (fn(int(m.group(2), 16)), fn(int(m.group(3), 16)))
+            # A gruppi di 64 byte: il punto di mezzo.
+            key = (fn(int(m.group(2), 16) + 32), fn(int(m.group(3), 16) + 32))
             edges[key] = edges.get(key, 0) + int(m.group(4))
     if len(sys.argv) > 4:
         inside(log, elf, app, syms, starts, sys.argv[4])

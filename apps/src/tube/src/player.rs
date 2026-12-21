@@ -13,13 +13,13 @@ use rusty_web::{Error, Options, net::Net};
 
 /// Quadri pronti prima di partire. Poi se ne tengono pronti quanti la memoria riservata ne permette
 /// ([`rusty_play::Video::room`]).
-const START_AHEAD: usize = 2;
+const START_AHEAD: usize = 4;
 /// Il posto più grande che si prende per un pezzo: oltre, il pezzo se ne fa uno da sé.
 const ROOM_MOST: usize = 1 << 20;
 /// Il pezzo dopo si comincia a scaricare quando quello in corso ha meno di tanto da decodificare.
 const FETCH_BEFORE_US: u64 = 3_600_000;
 /// Il suono pronto che si tiene (in attesa e sul nastro, che ne tiene al più un secondo), e quello per partire.
-const SOUND_AHEAD_US: u64 = 400_000;
+const SOUND_AHEAD_US: u64 = 700_000;
 const SOUND_START_US: u64 = 200_000;
 
 /// La memoria dell'app in uso e in tutto, in KB, per il registro.
@@ -65,6 +65,18 @@ pub struct Ready {
     pub track: Track,
     pub index: Index,
     pub sound: Option<(Stream, Track, Index)>,
+}
+
+/// Il posto per i pezzi di un flusso: il più lungo, fino a [`ROOM_MOST`].
+fn longest(index: &Index) -> usize {
+    index.pieces.iter().map(|p| p.len as usize).max().unwrap_or(0).min(ROOM_MOST)
+}
+
+impl Ready {
+    /// La memoria per i pezzi del video e del suono: due per flusso ([`Flow::new`]).
+    pub fn rooms(&self) -> usize {
+        2 * (longest(&self.index) + self.sound.as_ref().map_or(0, |s| longest(&s.2)))
+    }
 }
 
 /// Le teste e gli indici del video e del suono. Senza suono si guarda lo stesso.
@@ -119,7 +131,7 @@ struct Flow {
 impl Flow {
     fn new(stream: Stream, track: Track, index: Index) -> Self {
         // Due pezzi: quello che si decodifica e quello che arriva.
-        let most = index.pieces.iter().map(|p| p.len as usize).max().unwrap_or(0).min(ROOM_MOST);
+        let most = longest(&index);
         let rooms = (0..2).map(|_| Vec::with_capacity(most)).collect();
         Self { stream, track, index, want: 0, rooms, now: None, queued: None, blocked: false }
     }
@@ -215,7 +227,9 @@ pub struct Play {
 impl Play {
     pub fn new(stream: Stream, ready: Ready, video: Video) -> Self {
         let sound = ready.sound.and_then(|(s, track, index)| {
+            let t = now();
             let audio = Audio::new(&track);
+            log!("player: suono pronto in {} ms", (now() - t) / 1000);
             if audio.is_none() {
                 log!("player: il suono non è AAC-LC che si sappia leggere: si guarda senza");
             }
@@ -325,6 +339,15 @@ impl Play {
         let t = now();
         self.arrived(t);
         self.fetch(t);
+        // Prima il suono, che costa poco ed è l'orologio: se il nastro si vuota si ferma tutto. Pronto un po' prima, e sul
+        // nastro da quando parte il video.
+        if let Some(s) = self.sound.as_mut() {
+            while s.audio.ahead_us() < SOUND_AHEAD_US && now() - t < 30_000 {
+                let Some(x) = s.flow.next() else { break };
+                s.audio.sample(s.flow.bytes(), &x);
+            }
+            s.audio.feed();
+        }
         // Si decodifica finché ci sono abbastanza quadri pronti, ma senza tenere ferma l'app più di 40 ms.
         let most = self.video.room();
         let enough = if self.start.is_some() { most } else { START_AHEAD };
@@ -338,12 +361,7 @@ impl Play {
             self.ended = true;
             self.video.end();
         }
-        // Il suono: pronto un po' prima, sul nastro da quando parte il video.
         if let Some(s) = self.sound.as_mut() {
-            while s.audio.ahead_us() < SOUND_AHEAD_US && now() - t < 45_000 {
-                let Some(x) = s.flow.next() else { break };
-                s.audio.sample(s.flow.bytes(), &x);
-            }
             s.audio.feed();
             let sound_fetching = self.fetching.is_some() && self.fetching_which == Which::Sound;
             if s.flow.empty() && !sound_fetching && !s.flow.more() && s.audio.ahead_us() == 0 {
@@ -396,10 +414,11 @@ impl Play {
     /// Una riga per il registro: quadri mostrati e saltati, tempo.
     pub fn report(&self) -> String {
         let (v, s) = (&self.video, &self.video.stats);
+        let (drawn, skipped) = v.counts();
         alloc::format!(
             "{} quadri mostrati, {} saltati e {} non decodificati in {} s, {} ms senza dati{}; video a {:.2} quadri al secondo; decodifica qui {} ms, {} immagini al secondo core, {} riprese qui in {} ms",
-            v.drawn,
-            v.skipped,
+            drawn,
+            skipped,
             v.dropped,
             self.clock() / 1_000_000,
             self.starved_us / 1000,
@@ -410,6 +429,13 @@ impl Play {
             s.helped,
             s.helped_us / 1000
         )
+    }
+
+    /// Una riga per il registro: come si sono divisi il lavoro i due core, e quando si sono persi i quadri.
+    pub fn load_report(&self) -> String {
+        let (s, side) = (&self.video.stats, rusty_play::video::side_us());
+        let lost = &s.lost[..(self.clock() as usize / 2_000_000 + 1).min(s.lost.len())];
+        alloc::format!("secondo core al lavoro {} ms, atteso {} ms; persi ogni 2 s {lost:?}", side / 1000, s.wait_us / 1000)
     }
 
     /// Una riga per il registro sul suono (il registro taglia le righe lunghe).

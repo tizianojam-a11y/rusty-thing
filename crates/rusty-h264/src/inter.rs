@@ -1,50 +1,92 @@
 //! Predizione inter: campioni frazionari (8.4.2.2) e predizione pesata (8.4.2.3).
 
-use crate::recon::clip;
+use crate::{
+    center::{Mid, Square},
+    recon::clip,
+};
 
 /// Byte in più in fondo ai piani e alla finestra: il filtro vettoriale legge blocchi interi da 16 byte, anche oltre
 /// l'ultimo campione che usa.
 pub(crate) const MARGIN: usize = 32;
 
-/// Le predizioni da mescolare: 16 righe da 16 byte e il margine.
-pub const BUF: usize = 256 + MARGIN;
+/// Una predizione da mescolare: 16 righe da 16 byte e il margine.
+#[repr(C, align(16))]
+pub struct Buf(pub [u8; 256 + MARGIN]);
+
+/// Byte che cominciano a un multiplo di 16, come li vogliono le istruzioni vettoriali. Si usa come `[u8]`.
+#[derive(Clone, Default)]
+pub struct Bytes(alloc::vec::Vec<crate::edges::Row>);
+
+impl Bytes {
+    /// Almeno `len` zeri, fino al multiplo di 16.
+    fn zeros(len: usize) -> Self {
+        Self(alloc::vec![crate::edges::Row([0; 16]); len.div_ceil(16)])
+    }
+}
+
+impl core::ops::Deref for Bytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        // SAFETY: `Row` sono 16 byte senza buchi.
+        unsafe { core::slice::from_raw_parts(self.0.as_ptr().cast(), self.0.len() * 16) }
+    }
+}
+
+impl core::ops::DerefMut for Bytes {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        // SAFETY: come sopra, e il prestito è esclusivo.
+        unsafe { core::slice::from_raw_parts_mut(self.0.as_mut_ptr().cast(), self.0.len() * 16) }
+    }
+}
 
 /// Un piano di un'immagine: righe di `width` byte, e [`MARGIN`] byte in fondo.
 #[derive(Clone)]
 pub struct Plane {
-    pub data: alloc::vec::Vec<u8>,
+    pub data: Bytes,
     pub width: usize,
     pub height: usize,
 }
 
 impl Plane {
     pub fn new(width: usize, height: usize) -> Self {
-        Self { data: alloc::vec![0; width * height + MARGIN], width, height }
+        Self { data: Bytes::zeros(width * height + MARGIN), width, height }
     }
 
+    /// Le misure di questo piano, senza i campioni.
+    pub(crate) fn hollow(&self) -> Self {
+        Self { data: Bytes::default(), width: self.width, height: self.height }
+    }
 }
 
 /// Memoria di lavoro della compensazione del moto. Ogni parte si scrive per intero prima di leggerla: non si azzera
 /// mai (azzerarla a ogni blocco costava l'11% del tempo sulla scheda, misurato col profilatore).
 pub struct Scratch {
     win: [u8; 21 * 21 + MARGIN],
-    tmp: [u8; 256],
-    mid: [i32; 21 * 16],
+    tmp: Square,
+    mid: Mid,
+    cen: Square,
 }
 
 impl Default for Scratch {
     fn default() -> Self {
-        Self { win: [0; 21 * 21 + MARGIN], tmp: [0; 256], mid: [0; 21 * 16] }
+        Self { win: [0; 21 * 21 + MARGIN], tmp: Square([0; 256]), mid: Mid([0; 21 * 16]), cen: Square([0; 256]) }
     }
 }
 
 /// Copia la finestra `w`x`h` da (x, y) in `win` (righe di `w`), coi bordi ripetuti se esce dall'immagine.
 fn window(r: &Plane, x: i32, y: i32, w: usize, h: usize, win: &mut [u8]) {
     for row in 0..h {
-        let yy = (y + row as i32).clamp(0, r.height as i32 - 1) as usize * r.width;
-        for col in 0..w {
-            win[row * w + col] = r.data[yy + (x + col as i32).clamp(0, r.width as i32 - 1) as usize];
+        let from = &r.data[(y + row as i32).clamp(0, r.height as i32 - 1) as usize * r.width..][..r.width];
+        let to = &mut win[row * w..][..w];
+        // A sinistra il primo campione, in mezzo la riga, a destra l'ultimo.
+        let left = (-x).clamp(0, w as i32) as usize;
+        let inside = (r.width as i32 - x).clamp(left as i32, w as i32) as usize;
+        to[..left].fill(from[0]);
+        if inside > left {
+            let at = (x + left as i32) as usize;
+            to[left..inside].copy_from_slice(&from[at..at + inside - left]);
         }
+        to[inside..].fill(from[r.width - 1]);
     }
 }
 
@@ -131,30 +173,113 @@ fn copy_row(out: &mut [u8], src: &[u8]) {
     }
 }
 
-/// I `out.len()` (8 o 16) campioni del filtro da `d[p + j * step]` per `j` da 0 a 5, con le istruzioni vettoriali.
+/// I blocchi larghi 8 e 16 con le istruzioni vettoriali: vedi [`crate::blocks`]. Qui si controlla che le letture restino nei
+/// piani, che hanno un margine in fondo; per la scheda vale ciò che dice `fw/rt/src/switch.rs`: è un P4 dalla revisione 3.0,
+/// con l'unità vettoriale accesa per ogni task.
 #[cfg(all(feature = "pie", target_arch = "riscv32"))]
-#[inline(always)]
-fn six(d: &[u8], p: usize, step: usize, out: &mut [u8]) {
-    let mut line = crate::pie::Line([0; 16]);
-    // Il blocco da 16 byte allineato più lontano che si legge finisce entro `p + 5 * step + 30`.
-    assert!(p + 5 * step + 31 <= d.len() && out.len() <= 16);
-    // SAFETY: l'asserzione tiene le letture dentro `d`; la scheda è un P4 dalla revisione 3.0 e il sistema accende
-    // l'unità vettoriale per ogni task (`fw/rt/src/switch.rs`).
-    unsafe { crate::pie::six(d.as_ptr().add(p), step, &mut line) };
-    for (o, s) in out.chunks_exact_mut(4).zip(line.0.chunks_exact(4)) {
-        put(o, ld(s));
+mod fast {
+    use super::{MARGIN, Mid, Square, Src};
+    use crate::{blocks, center};
+
+    /// Chiama `$f::<8>` o `$f::<16>`.
+    macro_rules! wide {
+        ($w:expr, $f:path, $($a:expr),*) => {{
+            use $f as f;
+            if $w == 16 { f::<16>($($a),*) } else { f::<8>($($a),*) }
+        }};
+    }
+
+    /// Il campione `(dx, dy)`; `last` è l'ultima riga che si legge, da `dy`, e `more` quanto oltre i primi 16 byte.
+    #[inline(always)]
+    fn from(s: &Src, dx: isize, dy: isize, last: usize, more: usize) -> *const u8 {
+        let at = (s.at as isize + dy * s.stride as isize + dx) as usize;
+        assert!(at + last * s.stride + more + MARGIN - 1 <= s.data.len());
+        // SAFETY: dentro `s.data`, per l'asserzione.
+        unsafe { s.data.as_ptr().add(at) }
+    }
+
+    #[inline(always)]
+    fn room(w: usize, h: usize, out: &[u8], os: usize) {
+        assert!(h >= 2 && h % 2 == 0 && h <= 16 && (h - 1) * os + w <= out.len());
+    }
+
+    #[inline(always)]
+    pub fn copy(s: &Src, w: usize, h: usize, out: &mut [u8], os: usize) {
+        room(w, h, out, os);
+        // SAFETY: controllato qui e in `from`; chi chiama ha controllato `blocks::fits`.
+        unsafe { wide!(w, blocks::copy, from(s, 0, 0, h - 1, 0), s.stride, out.as_mut_ptr(), os, h) }
+    }
+
+    #[inline(always)]
+    fn across(s: &Src, dy: usize, w: usize, h: usize, out: &mut [u8], os: usize) {
+        room(w, h, out, os);
+        // SAFETY: come in `copy`.
+        unsafe { wide!(w, blocks::half, from(s, -2, dy as isize, h - 1, 5), 1, s.stride, out.as_mut_ptr(), os, h) }
+    }
+
+    #[inline(always)]
+    fn down(s: &Src, dx: usize, w: usize, h: usize, out: &mut [u8], os: usize) {
+        room(w, h, out, os);
+        // SAFETY: come in `copy`.
+        unsafe { wide!(w, blocks::half, from(s, dx as isize, -2, h + 4, 0), s.stride, s.stride, out.as_mut_ptr(), os, h) }
+    }
+
+    #[inline(always)]
+    fn middle(s: &Src, w: usize, h: usize, out: &mut [u8], os: usize, mid: &mut Mid) {
+        room(w, h, out, os);
+        // SAFETY: come in `copy`.
+        unsafe { center::center(from(s, -2, -2, h + 4, 5), s.stride, w, h, mid, out.as_mut_ptr(), os) }
+    }
+
+    /// La luma ai quarti `(fx, fy)`, non tutti e due zero.
+    pub fn luma(s: &Src, (fx, fy): (usize, usize), w: usize, h: usize, out: &mut [u8], os: usize, (tmp, cen, mid): (&mut Square, &mut Square, &mut Mid)) {
+        // La media della prima predizione col campione pieno, o con la seconda.
+        let full = |a: &Square, dx: usize, dy: usize, out: &mut [u8]| {
+            room(w, h, out, os);
+            // SAFETY: come in `copy`; `a` è allineato e tiene 16 righe.
+            unsafe { wide!(w, blocks::avg, a.0.as_ptr(), from(s, dx as isize, dy as isize, h - 1, 0), s.stride, out.as_mut_ptr(), os, h) }
+        };
+        match (fx, fy) {
+            (2, 0) => return across(s, 0, w, h, out, os),
+            (0, 2) => return down(s, 0, w, h, out, os),
+            (2, 2) => return middle(s, w, h, out, os, mid),
+            (_, 0) => {
+                across(s, 0, w, h, &mut tmp.0, 16);
+                return full(tmp, fx / 2, 0, out);
+            }
+            (0, _) => {
+                down(s, 0, w, h, &mut tmp.0, 16);
+                return full(tmp, 0, fy / 2, out);
+            }
+            (2, _) => {
+                middle(s, w, h, &mut cen.0, 16, mid);
+                across(s, fy / 2, w, h, &mut tmp.0, 16);
+            }
+            (_, 2) => {
+                middle(s, w, h, &mut cen.0, 16, mid);
+                down(s, fx / 2, w, h, &mut tmp.0, 16);
+            }
+            _ => {
+                across(s, fy / 2, w, h, &mut cen.0, 16);
+                down(s, fx / 2, w, h, &mut tmp.0, 16);
+            }
+        }
+        average(&cen.0, &tmp.0, w, h, out, os);
+    }
+
+    /// La media di due predizioni, a righe di 16 byte allineate.
+    #[inline(always)]
+    pub fn average(a: &[u8], b: &[u8], w: usize, h: usize, out: &mut [u8], os: usize) {
+        room(w, h, out, os);
+        assert!(a.len().min(b.len()) >= 16 * h && a.as_ptr() as usize % 16 == 0 && b.as_ptr() as usize % 16 == 0);
+        // SAFETY: `b` è allineato: per ogni riga la seconda lettura del blocco è quella della riga dopo, e dell'ultima al più
+        // 16 byte oltre la fine, che restano in memoria dell'app (dopo i buffer c'è il resto di `Slice`).
+        unsafe { wide!(w, blocks::avg, a.as_ptr(), b.as_ptr(), 16, out.as_mut_ptr(), os, h) }
     }
 }
 
 /// Mezzo campione orizzontale `b` (riga spostata di `dy`), in `out` a righe di `os`.
 fn half_h(s: &Src, dy: usize, w: usize, h: usize, out: &mut [u8], os: usize) {
-    #[cfg(all(feature = "pie", target_arch = "riscv32"))]
-    if w >= 8 {
-        for rr in 0..h {
-            six(s.data, s.at + (rr + dy) * s.stride - 2, 1, &mut out[rr * os..rr * os + w]);
-        }
-        return;
-    }
     for rr in 0..h {
         let base = s.at + (rr + dy) * s.stride - 2;
         let row = &s.data[base..base + w + 5];
@@ -166,13 +291,6 @@ fn half_h(s: &Src, dy: usize, w: usize, h: usize, out: &mut [u8], os: usize) {
 
 /// Mezzo campione verticale `h` (colonna spostata di `dx`).
 fn half_v(s: &Src, dx: usize, w: usize, h: usize, out: &mut [u8], os: usize) {
-    #[cfg(all(feature = "pie", target_arch = "riscv32"))]
-    if w >= 8 {
-        for rr in 0..h {
-            six(s.data, s.at + dx + rr * s.stride - 2 * s.stride, s.stride, &mut out[rr * os..rr * os + w]);
-        }
-        return;
-    }
     for rr in 0..h {
         let base = s.at + dx + rr * s.stride - 2 * s.stride;
         let row = |k: usize| &s.data[base + k * s.stride..base + k * s.stride + w];
@@ -185,18 +303,19 @@ fn half_v(s: &Src, dx: usize, w: usize, h: usize, out: &mut [u8], os: usize) {
 }
 
 /// Il centro `j` (8-245): il filtro verticale sulle somme orizzontali non arrotondate.
-fn center(s: &Src, w: usize, h: usize, out: &mut [u8], os: usize, mid: &mut [i32; 21 * 16]) {
+fn center(s: &Src, w: usize, h: usize, out: &mut [u8], os: usize, mid: &mut Mid) {
+    let mid = &mut mid.0;
     for rr in 0..h + 5 {
         let base = s.at + rr * s.stride - 2 * s.stride - 2;
         let row = &s.data[base..base + w + 5];
         for (o, v) in mid[rr * 16..rr * 16 + w].iter_mut().zip(row.windows(6)) {
-            *o = tap(v[0] as i32, v[1] as i32, v[2] as i32, v[3] as i32, v[4] as i32, v[5] as i32);
+            *o = tap(v[0] as i32, v[1] as i32, v[2] as i32, v[3] as i32, v[4] as i32, v[5] as i32) as i16;
         }
     }
     for rr in 0..h {
         let m = &mid[rr * 16..rr * 16 + 6 * 16];
         for (c, o) in out[rr * os..rr * os + w].iter_mut().enumerate() {
-            *o = clip((tap(m[c], m[16 + c], m[32 + c], m[48 + c], m[64 + c], m[80 + c]) + 512) >> 10);
+            *o = clip((tap(m[c] as i32, m[16 + c] as i32, m[32 + c] as i32, m[48 + c] as i32, m[64 + c] as i32, m[80 + c] as i32) + 512) >> 10);
         }
     }
 }
@@ -221,13 +340,17 @@ fn avg_tmp(tmp: &[u8; 256], w: usize, h: usize, out: &mut [u8], os: usize) {
 /// `out` a righe di `os` byte. Ogni posizione della Tabella 8-12 ha il suo percorso: si calcola solo ciò che serve.
 #[allow(clippy::too_many_arguments)]
 pub fn luma(r: &Plane, x: i32, y: i32, mv: [i16; 2], w: usize, h: usize, out: &mut [u8], os: usize, sc: &mut Scratch) {
-    let Scratch { win, tmp, mid } = sc;
+    let Scratch { win, tmp, mid, cen } = sc;
     let (xi, yi) = (x + (mv[0] as i32 >> 2), y + (mv[1] as i32 >> 2));
     #[cfg(feature = "profile")]
     let (xi, yi) = if crate::profile::off(128) { (16, 16) } else { (xi, yi) };
     let (fx, fy) = ((mv[0] & 3) as usize, (mv[1] & 3) as usize);
     if fx == 0 && fy == 0 {
         let s = source(r, xi, yi, w, h, 0, 0, win);
+        #[cfg(all(feature = "pie", target_arch = "riscv32"))]
+        if crate::blocks::fits(w, out, os) {
+            return fast::copy(&s, w, h, out, os);
+        }
         for rr in 0..h {
             let base = s.at + rr * s.stride;
             copy_row(&mut out[rr * os..rr * os + w], &s.data[base..base + w]);
@@ -235,6 +358,12 @@ pub fn luma(r: &Plane, x: i32, y: i32, mv: [i16; 2], w: usize, h: usize, out: &m
         return;
     }
     let s = source(r, xi, yi, w, h, 2, 3, win);
+    #[cfg(all(feature = "pie", target_arch = "riscv32"))]
+    if crate::blocks::fits(w, out, os) {
+        return fast::luma(&s, (fx, fy), w, h, out, os, (tmp, cen, mid));
+    }
+    let _ = cen;
+    let tmp = &mut tmp.0;
     match (fx, fy) {
         (2, 0) => half_h(&s, 0, w, h, out, os),
         (1 | 3, 0) => {
@@ -276,15 +405,22 @@ pub fn chroma(r: &Plane, x: i32, y: i32, mv: [i16; 2], w: usize, h: usize, out: 
     let s = source(r, xi, yi, w, h, 0, 1, &mut sc.win);
     let (d, st) = (s.data, s.stride);
     #[cfg(all(feature = "pie", target_arch = "riscv32"))]
+    if crate::blocks::fits(w, out, os) && (fx, fy) == (0, 0) {
+        return fast::copy(&s, w, h, out, os);
+    }
+    #[cfg(all(feature = "pie", target_arch = "riscv32"))]
     if w % 4 == 0 && (fx, fy) != (0, 0) {
-        let mut lines = crate::pie::Lines([[0; 16]; 8]);
         // Il blocco allineato più lontano che si legge finisce entro `at + h * st + 30`.
         assert!(s.at + h * st + 31 <= d.len() && h <= 8 && w <= 8);
-        // SAFETY: l'asserzione tiene le letture dentro `d`; per la scheda come in [`six`].
-        unsafe { crate::pie::bilinear(d.as_ptr().add(s.at), st, fx, fy, h, &mut lines) };
-        for (rr, line) in lines.0[..h].iter().enumerate() {
-            for (o, v) in out[rr * os..rr * os + w].chunks_exact_mut(4).zip(line.chunks_exact(4)) {
-                put(o, ld(v));
+        let straight = crate::blocks::fits(w, out, os);
+        let (to, step) = if straight { (out.as_mut_ptr(), os) } else { (sc.tmp.0.as_mut_ptr(), 16) };
+        assert!(!straight || (h - 1) * os + 8 <= out.len());
+        // SAFETY: le asserzioni tengono le letture dentro `d` e le scritture dentro `out`; `tmp` tiene 16 righe; per la scheda
+        // come in [`fast`].
+        unsafe { crate::pie::bilinear(d.as_ptr().add(s.at), st, fx, fy, h, to, step) };
+        if !straight {
+            for (rr, line) in sc.tmp.0.chunks_exact(16).take(h).enumerate() {
+                put(&mut out[rr * os..rr * os + 4], ld(line));
             }
         }
         return;
@@ -360,6 +496,12 @@ pub enum Mix {
 /// Mette in `dst` la predizione da una lista (`b` vuoto) o da due.
 pub fn mix(m: Mix, a: Option<&[u8]>, b: Option<&[u8]>, w: usize, h: usize, dst: &mut [u8], at: usize, stride: usize) {
     #[cfg(all(feature = "pie", target_arch = "riscv32"))]
+    if let (Mix::Plain, Some(a), Some(b)) = (m, a, b)
+        && crate::blocks::fits(w, &dst[at..], stride)
+    {
+        return fast::average(a, b, w, h, &mut dst[at..], stride);
+    }
+    #[cfg(all(feature = "pie", target_arch = "riscv32"))]
     if w % 4 == 0 {
         // Solo coi pesi (la media semplice a parole costa meno): `(x·wa + y·wb + r) >> s` più `o`, tagliato, come sotto.
         let job = match (m, a, b) {
@@ -379,10 +521,21 @@ pub fn mix(m: Mix, a: Option<&[u8]>, b: Option<&[u8]>, w: usize, h: usize, dst: 
         {
             // L'ultima riga legge blocchi da 16 byte fino a 31 byte dopo il suo inizio.
             assert!((h - 1) * 16 + 32 <= a.len().min(b.len()) && w <= 16);
+            if crate::blocks::fits(w, &dst[at..], stride) {
+                assert!(at + (h - 1) * stride + w <= dst.len());
+                for row in 0..h {
+                    // SAFETY: le asserzioni tengono le letture dentro `a` e `b` e la riga dentro `dst`, allineata a `w`.
+                    unsafe {
+                        let (a, b, o) = (a.as_ptr().add(row * 16), b.as_ptr().add(row * 16), dst.as_mut_ptr().add(at + row * stride));
+                        if w == 16 { crate::pie::weigh::<16>(a, b, &k, o) } else { crate::pie::weigh::<8>(a, b, &k, o) }
+                    }
+                }
+                return;
+            }
             let mut line = crate::pie::Line([0; 16]);
             for row in 0..h {
-                // SAFETY: l'asserzione tiene le letture dentro `a` e `b`; per la scheda come in [`six`].
-                unsafe { crate::pie::weigh(a.as_ptr().add(row * 16), b.as_ptr().add(row * 16), &k, &mut line) };
+                // SAFETY: l'asserzione tiene le letture dentro `a` e `b`; per la scheda come in [`fast`].
+                unsafe { crate::pie::weigh::<16>(a.as_ptr().add(row * 16), b.as_ptr().add(row * 16), &k, line.0.as_mut_ptr()) };
                 let d = &mut dst[at + row * stride..at + row * stride + w];
                 for (o, v) in d.chunks_exact_mut(4).zip(line.0.chunks_exact(4)) {
                     put(o, ld(v));

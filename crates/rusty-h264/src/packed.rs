@@ -120,6 +120,14 @@ fn fill(out: &mut [u8], planes: &[Plane; 3], width: usize, pair: usize) {
 /// Una riga. Otto punti alla volta diventano tre parole da 32 bit, `C0 Y0 Y1 C1 | Y2 Y3 C2 Y4 | Y5 C3 Y6 Y7`: in PSRAM
 /// conta scrivere a parole intere. Se le righe non sono allineate a 4 byte si va un punto alla volta.
 pub fn pack_row(out: &mut [u8], luma: &[u8], chroma: &[u8]) {
+    #[cfg(all(feature = "pie", target_arch = "riscv32"))]
+    if crate::blocks::weaves(out, luma, chroma) {
+        return crate::blocks::weave(out, luma, chroma);
+    }
+    pack_words(out, luma, chroma);
+}
+
+pub(crate) fn pack_words(out: &mut [u8], luma: &[u8], chroma: &[u8]) {
     let groups = luma.len() / 8;
     // SAFETY: `u32` accetta qualunque gruppo di 4 byte.
     let (op, ow, _) = unsafe { out[..groups * 12].align_to_mut::<u32>() };

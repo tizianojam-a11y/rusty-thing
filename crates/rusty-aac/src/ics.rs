@@ -126,7 +126,7 @@ pub struct Quant {
 
 impl Quant {
     pub fn new() -> Self {
-        let pow43: alloc::vec::Vec<f32> = (0..8192).map(|i| libm::pow(i as f64, 4.0 / 3.0) as f32).collect();
+        let pow43: alloc::vec::Vec<f32> = (0..8192).map(crate::huffman::pow43).collect();
         let reflection = core::array::from_fn(|res| {
             core::array::from_fn(|c| {
                 let (c, half) = (c as f64 - 8.0, (4 << res) as f64);

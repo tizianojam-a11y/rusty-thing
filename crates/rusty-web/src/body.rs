@@ -126,8 +126,8 @@ impl Body {
         self.state == Chunk::Done
     }
 
-    /// Byte arrivati. Quelli dopo la fine del corpo si ignorano (la richiesta chiude il collegamento).
-    pub fn feed(&mut self, mut bytes: &[u8]) -> Result<(), Error> {
+    /// Byte arrivati. Dice quanti erano oltre la fine del corpo.
+    pub fn feed(&mut self, mut bytes: &[u8]) -> Result<usize, Error> {
         while !bytes.is_empty() && !self.done() {
             match self.framing {
                 Framing::Length(len) => {
@@ -145,7 +145,7 @@ impl Body {
                 Framing::Chunked => bytes = self.chunk(bytes)?,
             }
         }
-        Ok(())
+        Ok(bytes.len())
     }
 
     fn chunk<'a>(&mut self, bytes: &'a [u8]) -> Result<&'a [u8], Error> {

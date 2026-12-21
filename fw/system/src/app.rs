@@ -1250,44 +1250,36 @@ impl Hall {
     }
 }
 
-/// La classifica dei campioni dell'app appena chiusa: per gruppi di 16 byte di codice, contati dall'inizio del
-/// programma come per `addr2line`, e per core; poi le coppie più frequenti di istruzione e chiamante (`ra`), che dicono
-/// chi chiama le funzioni di libreria come `memcpy`. I nomi li trova `tools/campioni.py` nel file con i simboli.
+/// I campioni dell'app appena chiusa: per gruppi di 16 byte di codice, contati dall'inizio del programma come per
+/// `addr2line`, e per core; poi le coppie di istruzione e chiamante (`ra`), a gruppi di 64 byte, che dicono chi chiama le
+/// funzioni di libreria come `memcpy`. Si stampano tutti i gruppi con almeno [`SEEN`] campioni: con una classifica corta
+/// restavano fuori le funzioni lunghe, che non hanno un punto caldo. I nomi li trova `tools/campioni.py`.
 #[cfg(feature = "samples")]
 fn samples_report(name: &str, start: u32, size: u32) {
+    const SEEN: usize = 5;
     let (ring, taken) = rt::samples::stop();
-    // Due chiavi per campione: istruzione e core (bit 31 spento), istruzione e chiamante (bit 31 acceso).
+    // Due chiavi per campione: istruzione e core (bit 31 spento), istruzione e chiamante (bit 31 acceso; 15 bit l'uno:
+    // programmi fino a 2 MB).
     let mut called = 0;
     for p in ring.chunks_exact_mut(2) {
         let (pc, ra) = ((p[0] & !1).wrapping_sub(start), p[1].wrapping_sub(start));
         called += (ra < size) as usize;
-        let (k_pc, k_ra) = ((pc / 16) << 1 | (p[0] & 1), 1 << 31 | (pc / 16) << 15 | (ra / 16) & 0x7FFF);
+        let (k_pc, k_ra) = ((pc / 16) << 1 | (p[0] & 1), 1 << 31 | (pc / 64 & 0x7FFF) << 15 | (ra / 64) & 0x7FFF);
         p[0] = if pc < size { k_pc } else { u32::MAX };
         p[1] = if pc < size && ra < size { k_ra } else { u32::MAX };
     }
     ring.sort_unstable();
-    let mut top = [(0u32, 0u32); 80];
-    let mut pairs = [(0u32, 0u32); 80];
-    let mut i = 0;
-    while i < ring.len() && ring[i] != u32::MAX {
-        let j = i + ring[i..].iter().take_while(|&&k| k == ring[i]).count();
-        let n = (j - i) as u32;
-        let table: &mut [(u32, u32)] = if ring[i] >> 31 == 0 { &mut top } else { &mut pairs };
-        if let Some(low) = table.iter_mut().min_by_key(|t| t.1).filter(|t| t.1 < n) {
-            *low = (ring[i], n);
-        }
-        i = j;
-    }
-    top.sort_unstable_by_key(|t| core::cmp::Reverse(t.1));
-    pairs.sort_unstable_by_key(|t| core::cmp::Reverse(t.1));
     info!("campioni {name}: {taken} presi, {} tenuti, {called} col chiamante nel programma", ring.len() / 2);
-    // Piano: il registro via USB, a righe tutte insieme, ne perde.
-    for (k, n) in top.iter().filter(|t| t.1 > 0) {
-        info!("campione {name} {:#x} core {} {n}", (k >> 1) * 16, k & 1);
-        rt::sleep(3_000);
-    }
-    for (k, n) in pairs.iter().filter(|t| t.1 > 0) {
-        info!("chiamata {name} {:#x} da {:#x} {n}", (k >> 15 & 0xFFFF) * 16, (k & 0x7FFF) * 16);
-        rt::sleep(3_000);
+    for group in ring.chunk_by(|a, b| a == b).filter(|g| g.len() >= SEEN && g[0] != u32::MAX) {
+        let (k, n) = (group[0], group.len());
+        if k >> 31 == 0 {
+            info!("campione {name} {:#x} core {} {n}", (k >> 1) * 16, k & 1);
+        } else if n >= 4 * SEEN {
+            info!("chiamata {name} {:#x} da {:#x} {n}", (k >> 15 & 0x7FFF) * 64, (k & 0x7FFF) * 64);
+        } else {
+            continue;
+        }
+        // Piano: il registro via USB, a righe tutte insieme, ne perde.
+        rt::sleep(2_000);
     }
 }
