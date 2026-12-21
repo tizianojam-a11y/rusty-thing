@@ -1,6 +1,10 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | dopo 9636fc6 | AAC-LC `rusty-aac` contro ffmpeg 9.0.2 | 8 file (7 sintetici + 5318 blocchi di YouTube): scarto massimo 1, SNR 97–108 dB; sul PC 23–40 µs a blocco | `examples/confronta.rs`, PC |
+| 2026-12-21 | dopo 9636fc6 | suono di YouTube sul tablet, a blocco da 23,2 ms: decodifica / cambio di frequenza 44,1 → 48 kHz | il più breve **1123 / 1181 µs**, in media 1745 / 1362 µs (con le interruzioni); 13 cicli a presa nel ricampionatore | robot `tube-test`, 240p, 2444 blocchi |
+| 2026-12-21 | dopo 9636fc6 | ricampionatore float / interi 16-32 bit / una parola per coppia | profilatore 23 / 19 / 18–26% del core 0 (instabile); qualità 86,5 / 83,0 / 83,0 dB su un seno a 1 kHz | robot `tube-test`, `samples` |
+| 2026-12-21 | dopo 9636fc6 | lettore di YouTube col suono, 240p | primo quadro col suono in 1,0–1,5 s; 1214–1353 quadri mostrati, 42–101 saltati in 55 s; nastro vuoto 3 volte; memoria 4,4–4,7 MB su 9,3 | robot `tube-test`, 5 giri |
 | 2026-12-20 | dopo 1b90516 | PC -> tablet in TCP con la radio a 20 dBm (alimentatore in più) | 5,1 e 1,6 / 4,0 e 3,4 Mbit/s, pause 300–800 ms: come a 11 dBm | 2 avvii, `speed-test,tube-test` |
 | 2026-12-20 | dopo b214d87 | Wi-Fi, 10 avvii: tablet -> PC / PC -> tablet in TCP / PC -> tablet in UDP a 20 Mbit/s | 13–21 / **1,7–6 Mbit/s, pause 300–410 ms** / 17,7–18,5 Mbit/s, 7–10% persi | `speed-test,tube-test`, `tools/netspeed.py ... 3`, segnale -38 dBm, canale 11, radio a 11 dBm (USB del PC) |
 | 2026-12-20 | dopo b214d87 | pacchetti TCP dal PC come arrivano dal chip radio | 0 buchi, 0 ripetuti; conferme entro 4 ms; finestra mai sotto 11,7 KB; il PC manda 800–900 pacchetti in un secondo e poi 120–170 | contatori provvisori in `fw/net/src/ip.rs`, tolti |

@@ -170,7 +170,7 @@ struct Tube {
     big: Job<Picture>,
     /// I flussi del video aperto, la loro preparazione, e il video in corso con la memoria interna dei due core.
     streams: Vec<Stream>,
-    preparing: Job<(rusty_mp4::Track, rusty_mp4::Index)>,
+    preparing: Job<player::Ready>,
     picked: Option<Stream>,
     play: Option<player::Play>,
     fast: Option<(&'static mut [u8], &'static mut [u8])>,
@@ -352,6 +352,7 @@ impl Tube {
     fn stop(&mut self) {
         if let Some(p) = self.play.take() {
             log!("player: chiuso, {}", p.report());
+            log!("player: suono, {}", p.sound_report());
             self.fast = Some(p.video.close());
         }
         self.dirty = true;
@@ -390,7 +391,9 @@ impl Tube {
                 match pick {
                     Some(s) if self.preparing.is_none() && self.play.is_none() => {
                         self.picked = Some(s.clone());
-                        self.preparing = Some(Box::pin(player::prepare(s.clone())));
+                        // Il suono AAC-LC più ricco, con testa e indice per scaricarlo a pezzi.
+                        let sound = self.streams.iter().filter(|a| a.is_aac_lc() && a.init.is_some() && a.index.is_some()).max_by_key(|a| a.bitrate).cloned();
+                        self.preparing = Some(Box::pin(player::prepare(s.clone(), sound)));
                         o.note = Some(String::from(if it { "Si prepara il video…" } else { "Getting the video ready…" }));
                     }
                     Some(_) => {}
@@ -729,12 +732,12 @@ impl Tube {
         if let Some(r) = poll(&mut self.preparing) {
             let it = self.face.lang == Lang::It;
             match (r, self.picked.take(), self.fast.take()) {
-                (Ok((track, index)), Some(s), Some((here, there))) => match rusty_play::Video::new(&track, here, there) {
+                (Ok(ready), Some(s), Some((here, there))) => match rusty_play::Video::new(&ready.track, here, there) {
                     Ok(v) => {
                         // Le miniature (fino a 2,6 MB) lasciano la memoria ai quadri: tornano dopo, riscaricate.
                         self.face.thumbs = Vec::new();
                         self.thumbs.clear();
-                        self.play = Some(player::Play::new(s, track, index, v));
+                        self.play = Some(player::Play::new(s, ready, v));
                     }
                     Err(back) => {
                         self.fast = Some(back);

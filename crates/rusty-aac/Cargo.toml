@@ -1,0 +1,12 @@
+[package]
+name = "rusty-aac"
+version = "0.0.1"
+edition = "2024"
+# Il codice è MIT o Apache-2.0; le tabelle in `src/tables.rs` vengono da symphonia-codec-aac e restano MPL-2.0.
+license = "(MIT OR Apache-2.0) AND MPL-2.0"
+repository = "https://github.com/tizianojam-a11y/rusty-thing"
+publish = false
+description = "Decodificatore AAC-LC senza std: il suono dei video di YouTube e dei file MP4."
+
+[dependencies]
+libm = "0.2"

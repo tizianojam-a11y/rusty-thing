@@ -6,6 +6,33 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-21: il suono dei video di YouTube, decodificatore AAC nostro
+
+- **Nuovo crate `rusty-aac`**: decodificatore AAC-LC senza std, scritto da zero con tutti gli strumenti del profilo (sezioni,
+  fattori di scala, impulsi, TNS, PNS, M/S, intensità, finestre lunghe e corte a seno e KBD, IMDCT con una FFT complessa da N/4).
+  Solo le tabelle dello standard (Huffman e bande) vengono da symphonia-codec-aac 0.6.1, in `tables.rs` con la sua licenza
+  MPL-2.0 e l'attribuzione.
+- **Uguale a ffmpeg entro 1 su ogni campione** (solo l'arrotondamento): 7 suoni sintetici fatti con ffmpeg (seno, glissando
+  stereo, colpi a 48 kHz, rumore rosa, PNS, intensità, 22 kHz a 32 kbit/s) e 5318 blocchi veri di un video di YouTube
+  (itag 140, solo sul PC, mai nel progetto), SNR 97–108 dB. Il rumore del PNS è uguale bit per bit perché il generatore è lo
+  stesso di ffmpeg. Dove lo standard parla di rumore "correlato" fra i canali con M/S, ffmpeg e symphonia fanno rumore
+  indipendente: si fa come loro (59 bande su 5318 blocchi, all'orecchio nessuna differenza). Gli impulsi non sono provati: né
+  ffmpeg né YouTube li usano. Prova permanente `tests/ffmpeg.rs`: un suono sintetico di 2 s e le impronte di ffmpeg per blocco.
+- **Nastro di sistema stereo** (chiamata nuova `TAPE_STEREO`): il suono dei video arriva stereo anche alla trasmissione verso il
+  PC; la chiamata mono resta com'era (registratore, foto).
+- **`rusty-play::Audio`**: decodifica, porta a 48 kHz con un filtro polifase (32 prese, Kaiser, taglio a 20 kHz, conti interi a
+  16/32 bit, SNR 83 dB su un seno) e suona sul nastro; il suo tempo è l'orologio del video. Senza dati il suono si ferma e il
+  video aspetta con lui; se il suono manca o finisce, l'orologio torna alla scheda da dove era.
+- **YouTube col suono**: il lettore scarica a turno pezzi del video e del suono (un collegamento alla volta: due insieme finivano
+  la memoria), dà la precedenza a chi ha meno secondi pronti e parte quando ci sono due quadri e 200 ms di suono. Sul tablet
+  (robot, 240p): primo quadro col suono in 1,0–1,5 s, pezzi alternati senza fame, 0 blocchi rotti, nastro vuoto 3 volte in 55 s.
+- Costo misurato a blocco (23,2 ms di suono) col tempo più breve, quello senza interruzioni: **decodifica 1,12 ms, cambio di
+  frequenza 1,18 ms**. Il profilatore metteva il ricampionatore al 18–25% del core 0 e dava valori molto diversi fra due giri
+  uguali per le funzioni piccole: per queste vale la misura diretta. Il ricampionatore costa 13 cicli a presa, quanto le sue
+  istruzioni: la strada è il vettoriale (PIE, `vmulas.s16`), da fare con le codifiche ufficiali. Passare da float a interi e
+  scrivere una parola per coppia non ha cambiato il costo: l'ipotesi "scritture in PSRAM" era sbagliata.
+- Da provare: il suono sul PC con la trasmissione; il confronto dei quadri saltati con e senza suono.
+
 ## 2026-12-20: Wi-Fi in ingresso lento, misure a strati
 
 - **Sul tablet i pezzi 9 e 10 arrivano** col cliente `IOS_PRODUCER`: il blocco del primo minuto è superato anche sul dispositivo.

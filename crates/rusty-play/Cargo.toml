@@ -11,6 +11,8 @@ description = "Il lettore dei video: MP4 a frammenti, H.264 su due core, quadri 
 rusty-sdk = { path = "../rusty-sdk", features = ["alloc"] }
 rusty-h264 = { path = "../rusty-h264" }
 rusty-mp4 = { path = "../rusty-mp4" }
+rusty-aac = { path = "../rusty-aac" }
+libm = "0.2"
 
 [features]
 # Sulla scheda: letture non allineate e istruzioni vettoriali del decodificatore.

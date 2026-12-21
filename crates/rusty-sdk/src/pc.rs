@@ -220,6 +220,12 @@ pub fn sound_samples(operation: u32, at: *const i16, len: usize) -> Result<u32, 
             TAPE.lock().unwrap().extend_from_slice(unsafe { core::slice::from_raw_parts(at, len) });
             Ok(len as u32)
         }
+        op::TAPE_STEREO => {
+            // SAFETY: come sopra (lo fa `sound::tape_stereo`). Sul PC il nastro è mono: la media dei due canali.
+            let values = unsafe { core::slice::from_raw_parts(at, len) };
+            TAPE.lock().unwrap().extend(values.chunks_exact(2).map(|p| ((p[0] as i32 + p[1] as i32) / 2) as i16));
+            Ok(len as u32)
+        }
         _ => Err(rusty_abi::Error::Value),
     }
 }

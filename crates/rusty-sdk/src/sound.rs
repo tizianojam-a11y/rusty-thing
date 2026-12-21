@@ -150,7 +150,13 @@ pub fn tape(samples: &[i16]) -> usize {
     sys::sound_samples(op::TAPE, samples.as_ptr(), samples.len()).unwrap_or(0) as usize
 }
 
-/// Quanti campioni del nastro sono ancora da suonare: dice anche dove si è arrivati davvero.
+/// Come [`tape`], ma stereo: sinistro e destro alternati (`values` pari). Ne prende quante coppie ci stanno, e dice
+/// quanti valori.
+pub fn tape_stereo(values: &[i16]) -> usize {
+    sys::sound_samples(op::TAPE_STEREO, values.as_ptr(), values.len() & !1).unwrap_or(0) as usize
+}
+
+/// Quanti campioni (o coppie) del nastro sono ancora da suonare: dice anche dove si è arrivati davvero.
 pub fn tape_left() -> u32 {
     sys::sound(op::TAPE_LEFT, 0, 0).unwrap_or(0)
 }

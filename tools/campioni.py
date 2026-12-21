@@ -10,6 +10,7 @@ Con `funzione` (un pezzo del nome) mostra anche i gruppi di codice più caldi de
 del sorgente: l'ELF va compilato anche con `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`.
 """
 
+import os
 import re
 import struct
 import sys
@@ -90,7 +91,8 @@ def main():
         cores[core] += n
         total += n
     print(f"{total} campioni nella classifica (core 0: {cores[0]}, core 1: {cores[1]})")
-    for (name, core), n in sorted(per_fn.items(), key=lambda t: -t[1])[:40]:
+    # `CAMPIONI_RIGHE`: quante funzioni mostrare (40).
+    for (name, core), n in sorted(per_fn.items(), key=lambda t: -t[1])[: int(os.environ.get("CAMPIONI_RIGHE", 40))]:
         print(f"{100 * n / max(1, cores[core]):5.1f}%  core {core}  {n:6}  {name}")
 
     def fn(off):

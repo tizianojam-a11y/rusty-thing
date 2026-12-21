@@ -140,6 +140,9 @@ pub mod sound {
     pub const TAPE_LEFT: u32 = 10;
     /// `()`. Il nastro si ferma: ciò che resta in coda si butta.
     pub const TAPE_STOP: u32 = 11;
+    /// `(dove, valori) -> presi`. Come [`TAPE`], ma stereo: sinistro e destro alternati. `valori` è pari, e così quanti
+    /// ne prende; [`TAPE_LEFT`] conta le coppie.
+    pub const TAPE_STEREO: u32 = 12;
     /// Nessun brano.
     pub const NONE: u32 = u32::MAX;
     /// La banca più grande.

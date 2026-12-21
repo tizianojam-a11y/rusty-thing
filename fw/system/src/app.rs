@@ -522,6 +522,20 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
                 }
                 Ok(crate::tape::put(samples) as u32)
             }
+            op::TAPE_STEREO => {
+                let bytes = b.checked_mul(2).ok_or(Error::Pointer)?;
+                if b > 0 && !self.memory.holds(a, bytes, false) {
+                    return Err(Error::Pointer);
+                }
+                // SAFETY: memoria dell'app, controllata qui sopra.
+                let values = if b == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(a as *const u8, bytes as usize) } };
+                // SAFETY: quattro byte qualunque sono una coppia di campioni valida.
+                let (head, pairs, _) = unsafe { values.align_to::<[i16; 2]>() };
+                if !head.is_empty() {
+                    return Err(Error::Pointer);
+                }
+                Ok(crate::tape::put_stereo(pairs) as u32 * 2)
+            }
             op::TAPE_LEFT => Ok(crate::tape::left()),
             op::TAPE_STOP => {
                 crate::tape::stop();
