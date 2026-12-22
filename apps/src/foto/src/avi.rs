@@ -63,6 +63,37 @@ pub fn head(width: u32, height: u32, ix: &Index) -> [u8; HEAD] {
     h.try_into().expect("512 byte")
 }
 
+/// I blocchi della microSD. Ogni pezzo del film finisce a un multiplo: la scheda li prende interi, col DMA dritto dalla
+/// memoria dell'app, e scrive i quadri da 200 KB al 20-35% più in fretta (misurato, docs/bench/bench.md).
+pub const BLOCK: usize = 512;
+
+/// Quanto riempitivo va dopo `used` byte perché il prossimo pezzo cominci a un blocco: zero, o almeno gli 8 byte della
+/// testata `JUNK`, che i lettori saltano.
+pub fn junk(used: usize) -> usize {
+    let r = used.next_multiple_of(BLOCK) - used;
+    if r == 0 || r >= 8 { r } else { r + BLOCK }
+}
+
+/// Fa di `room`, lunga almeno 8 byte, un pezzo `JUNK` che la occupa tutta.
+pub fn fill_junk(room: &mut [u8]) {
+    let len = room.len() as u32 - 8;
+    room[..4].copy_from_slice(b"JUNK");
+    room[4..8].copy_from_slice(&len.to_le_bytes());
+    room[8..].fill(0);
+}
+
+/// Quanto occupa nel file un quadro di `len` byte: testata, zero per il pari, riempitivo.
+pub fn stored(len: u32) -> usize {
+    let body = 8 + len as usize + len as usize % 2;
+    body + junk(body)
+}
+
+/// Quanto occupa nel file un pezzo di suono di `len` byte.
+pub fn stored_sound(len: u32) -> usize {
+    let body = 8 + len as usize;
+    body + junk(body)
+}
+
 /// La testata di un quadro lungo `len` byte, e quanti zeri vanno dopo perché il prossimo cominci pari.
 pub fn chunk(len: u32) -> ([u8; 8], usize) {
     let mut c = [0; 8];
@@ -97,13 +128,13 @@ pub struct Index {
 }
 
 impl Index {
-    /// Un quadro di `len` byte, arrivato all'istante `at`, scritto subito dopo i precedenti. Dice quante volte conta: più di
+    /// Un quadro di `len` byte, arrivato all'istante `at`, scritto subito dopo i precedenti col suo riempitivo. Dice quante volte conta: più di
     /// una se ne sono saltati, zero se è arrivato prima del suo turno.
     pub fn add(&mut self, len: u32, at: u64) -> usize {
         let start = *self.start.get_or_insert(at);
         let slot = ((at - start + FRAME_US / 2) / FRAME_US) as usize;
         let place = (false, HEAD as u32 - MOVI + self.movi, len);
-        self.movi += 8 + len + len % 2;
+        self.movi += stored(len) as u32;
         self.biggest = self.biggest.max(len);
         let times = (slot + 1).saturating_sub(self.video).max(usize::from(self.video == 0));
         for _ in 0..times {
@@ -116,7 +147,7 @@ impl Index {
     /// Un pezzo di suono di `len` byte, scritto subito dopo ciò che c'è già.
     pub fn add_sound(&mut self, len: u32) {
         self.entries.push((true, HEAD as u32 - MOVI + self.movi, len));
-        self.movi += 8 + len;
+        self.movi += stored_sound(len) as u32;
         self.sound += len;
     }
 
@@ -209,6 +240,27 @@ mod tests {
         u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
     }
 
+    /// Come fa l'app: dopo ogni pezzo il riempitivo, contando da dove comincia il primo quadro.
+    fn pad_to_block(movi: &mut Vec<u8>) {
+        let mut z = alloc::vec![0; junk(movi.len())];
+        if !z.is_empty() {
+            fill_junk(&mut z);
+        }
+        movi.extend(z);
+    }
+
+    #[test]
+    fn il_riempitivo_porta_al_blocco() {
+        assert_eq!([junk(0), junk(512), junk(504), junk(505), junk(511), junk(1)], [0, 0, 8, 519, 513, 511]);
+        for len in [0u32, 1, 7, 495, 496, 497, 503, 504, 1000, 204_799] {
+            assert_eq!(stored(len) % BLOCK, 0);
+            assert_eq!(stored_sound(len * 2) % BLOCK, 0);
+        }
+        let mut j = [9u8; 20];
+        fill_junk(&mut j);
+        assert_eq!((&j[..4], u32_at(&j, 4), &j[8..]), (&b"JUNK"[..], 12, &[0u8; 12][..]));
+    }
+
     /// Un file intero, come lo scrive l'app, si regge: ogni lista ha la lunghezza giusta e l'indice punta ai quadri.
     #[test]
     fn un_video_si_regge() {
@@ -222,6 +274,7 @@ mod tests {
             movi.extend(c);
             movi.extend(j);
             movi.extend(core::iter::repeat_n(0, pad));
+            pad_to_block(&mut movi);
         }
         let head = head(1288, 728, &ix);
         let mut file = head.to_vec();
@@ -248,6 +301,7 @@ mod tests {
             let (at, len) = (u32_at(&file, idx + 8 + e * 16 + 8) as usize, u32_at(&file, idx + 8 + e * 16 + 12) as usize);
             let chunk = MOVI as usize + at;
             assert_eq!(&file[chunk..chunk + 4], b"00dc");
+            assert_eq!(chunk % BLOCK, 0, "ogni quadro comincia a un blocco");
             assert_eq!(u32_at(&file, chunk + 4) as usize, len);
             assert_eq!(file[chunk + 8], 0);
         }
@@ -265,10 +319,12 @@ mod tests {
             movi.extend(c);
             movi.extend(&j);
             movi.extend(core::iter::repeat_n(0, pad));
+            pad_to_block(&mut movi);
             let pcm = [7u8; 3200];
             ix.add_sound(pcm.len() as u32);
             movi.extend(sound_chunk(pcm.len() as u32));
             movi.extend(pcm);
+            pad_to_block(&mut movi);
         }
         let mut file = head(1288, 728, &ix).to_vec();
         file.extend(&movi);
@@ -295,6 +351,7 @@ mod tests {
             let entry = &file[idx + 8 + e * 16..];
             let at = MOVI as usize + u32_at(entry, 8) as usize;
             assert_eq!(&file[at..at + 4], &entry[..4]);
+            assert_eq!(at % BLOCK, 0);
             assert_eq!(&entry[..4], if e % 2 == 1 { b"01wb" } else { b"00dc" });
         }
     }

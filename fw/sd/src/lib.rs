@@ -72,6 +72,8 @@ pub struct Sd {
 pub struct Tally {
     pub straight: (u32, u64, u64),
     pub through: (u32, u64, u64),
+    /// Microsecondi passati a lasciare il motore alla radio, dentro quelli di sopra.
+    pub radio: u64,
 }
 
 // SAFETY: `Slot` in modo `Async` non passa da un core all'altro perché la sua interruzione resta legata al
@@ -169,7 +171,9 @@ impl Sd {
             // Torna quando la scheda ha finito di scrivere, non quando ha ricevuto.
             What::Write(from) => patient(self.card.write(at as u32, from)),
         };
-        self.slice = if (self.give_way)(rt::now() - t) { LONG_SLICE } else { SLICE };
+        let done = rt::now();
+        self.slice = if (self.give_way)(done - t) { LONG_SLICE } else { SLICE };
+        self.tally.radio += rt::now() - done;
         r
     }
 }

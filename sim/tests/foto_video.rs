@@ -27,6 +27,15 @@ fn frame(i: u32) -> Vec<u8> {
 const TONE: i16 = 1234;
 
 /// Un AVI come lo scrive l'app, col suono del microfono.
+/// Il riempitivo che l'app mette dopo ogni pezzo, perché il prossimo cominci a un blocco della microSD.
+fn pad_to_block(movi: &mut Vec<u8>) {
+    let mut z = vec![0; foto::avi::junk(movi.len())];
+    if !z.is_empty() {
+        foto::avi::fill_junk(&mut z);
+    }
+    movi.extend(z);
+}
+
 fn movie(frames: u32) -> Vec<u8> {
     let mut ix = foto::avi::Index::default();
     let mut movi = Vec::new();
@@ -37,11 +46,13 @@ fn movie(frames: u32) -> Vec<u8> {
         movi.extend(c);
         movi.extend(&j);
         movi.extend(std::iter::repeat_n(0, pad));
+        pad_to_block(&mut movi);
         // Il suono di un quadro, come lo scrive la camera: 1600 campioni, qui tutti uguali per riconoscerli.
         let pcm: Vec<u8> = std::iter::repeat_n(TONE.to_le_bytes(), 1600).flatten().collect();
         ix.add_sound(pcm.len() as u32);
         movi.extend(foto::avi::sound_chunk(pcm.len() as u32));
         movi.extend(pcm);
+        pad_to_block(&mut movi);
     }
     let mut file = foto::avi::head(644, 364, &ix).to_vec();
     file.extend(movi);

@@ -1,6 +1,9 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-22 | dopo 3489acb | microSD da sola, file da 8 MB scritti a pezzi come la camera: quadri da 200 KB a misura di blocco / con 2 byte in più / più 8 KB di suono dopo ognuno | **7147 / 5795 / 5209 KB/s**; un quadro al più in 45 / 61 / 57 ms | sul tablet, app `carico` con `BANCO`, Wi-Fi collegato, a scheda già avviata (dopo i primi ~20 MB) |
+| 2026-12-22 | dopo 3489acb | microSD da sola, i primi ~20 MB scritti dopo l'avvio | **2760-3734 KB/s**, una scrittura ferma fino a 545 ms; gli stessi pezzi da 256 KB dopo: 8024 KB/s, al più 36 ms | sul tablet, stesso banco con l'ordine dei modi cambiato: lento è chi viene prima, qualunque forma abbia |
+| 2026-12-22 | dopo 3489acb | microSD: tempo lasciato alla radio Wi-Fi durante 49 MB di scritture | **2 ms** in tutto | sul tablet, `rusty-sd::Tally::radio`, Wi-Fi collegato e senza traffico |
 | 2026-12-22 | dopo b2e3613 | registrazione della camera 1288x728: scrivere un quadro sulla microSD, prima / dopo | **248 / 93 ms** per 206 / 198 KB; quadri veri 4 / **10,6** al secondo (154 su 435 in 14,5 s) | sul tablet, poca luce (la camera dà un quadro ogni 59 ms); prima: passaggio di 4 KB per i dati non allineati, dopo: 64 KB in PSRAM |
 | 2026-12-22 | dopo b2e3613 | microSD, scritture di un'app durante le registrazioni | 16 MB dritti in 555 richieste, 8,4 s (1,9 MB/s); 17 MB dal passaggio in 401 richieste, 7,4 s (2,3 MB/s) | sul tablet, `rusty-sd::Tally`; richieste da 29 e 43 KB in media |
 | 2026-12-22 | dopo b2e3613 | Foto, una foto del telefono 4032x3024 ingrandita | **1576x1182 in 1,25 s**, prima l'app si chiudeva | sul tablet; misura scelta dalla memoria libera (4 byte a punto, più il file e 1 MB) |

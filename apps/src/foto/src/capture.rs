@@ -44,7 +44,30 @@ const STATUS_Y: i32 = VIEW.y + VIEW.h + 46;
 const PHOTO_Q: u8 = 92;
 const VIDEO_Q: u8 = 72;
 /// Le memorie dei quadri in fila: con sei la scheda può fermarsi più di 200 ms senza perderne.
-const QUEUE: usize = 6;
+/// Memorie per i quadri in attesa, da 256 KB: almeno 6, fino a 16 se c'è posto. La scheda a volte si ferma per mezzo
+/// secondo a fare pulizia (misurato, docs/bench/bench.md): 16 quadri coprono quasi un secondo a 17 al secondo.
+const QUEUE: (usize, usize) = (6, 16);
+/// Memoria lasciata all'app oltre le code.
+const SPARE: usize = 2 << 20;
+/// Sotto questa qualità il passo della scheda non scende.
+const LOWEST_Q: u8 = 40;
+
+fn queue() -> usize {
+    let (used, total) = rusty_sdk::memory();
+    (total.saturating_sub(used).saturating_sub(SPARE) / Buffer::MOST).clamp(QUEUE.0, QUEUE.1)
+}
+
+/// La qualità del prossimo quadro, dato quanti aspettano di essere scritti su `room` memorie: se la scheda resta indietro
+/// i quadri si fanno più leggeri, invece di perderli; quando li riprende la qualità torna su, un passo alla volta.
+fn pace(quality: u8, waiting: usize, room: usize) -> u8 {
+    if waiting * 2 > room {
+        quality.saturating_sub(4).max(LOWEST_Q)
+    } else if waiting <= 1 {
+        (quality + 1).min(VIDEO_Q)
+    } else {
+        quality
+    }
+}
 /// Quadri del lampo e del volo della miniatura verso la galleria.
 const FLASH: u32 = 10;
 const FLY: u32 = 16;
@@ -64,7 +87,8 @@ pub enum Event {
     Back,
 }
 
-/// Un quadro di video pronto: la memoria, quanti byte scrivere (testata e zero finale compresi), quanto è il JPEG, quando.
+/// Un quadro di video pronto: la memoria, quanti byte scrivere (testata, zero finale e riempitivo compresi), quanto è il
+/// JPEG, quando.
 struct Ready {
     buffer: Buffer,
     len: usize,
@@ -84,6 +108,9 @@ struct Rec {
     starved: bool,
     failed: Option<Error>,
     quality: u8,
+    /// La qualità più bassa usata, e quante memorie ci sono.
+    lowest: u8,
+    room: usize,
     /// Byte scritti finora e quadri: per la riga sotto il mirino.
     bytes: u64,
     shots: u32,
@@ -123,12 +150,18 @@ fn filmer(side: &mut aside::Side) {
             let Some(r) = r.as_mut() else { return };
             r.busy = false;
             match done {
-                Ok(n) if 128 + n + 1 <= buffer.len() => {
+                Ok(n) if 128 + n + 1 <= buffer.len() && avi::stored(n as u32) <= buffer.len() => {
                     let (head, pad) = avi::chunk(n as u32);
                     buffer[120..128].copy_from_slice(&head);
                     buffer[128 + n..128 + n + pad].fill(0);
                     buffer.copy_within(120..128 + n + pad, 0);
-                    r.ready.push_back(Ready { buffer, len: 8 + n + pad, jpeg: n as u32, at });
+                    let (body, len) = (8 + n + pad, avi::stored(n as u32));
+                    if len > body {
+                        avi::fill_junk(&mut buffer[body..len]);
+                    }
+                    r.ready.push_back(Ready { buffer, len, jpeg: n as u32, at });
+                    r.quality = pace(r.quality, r.ready.len(), r.room);
+                    r.lowest = r.lowest.min(r.quality);
                 }
                 Ok(_) | Err(Error::Full) => {
                     // Troppo grande: la prossima volta un po' meno qualità.
@@ -238,7 +271,7 @@ struct Ear {
 impl Ear {
     fn new() -> Self {
         let on = sound::listen(true).is_ok();
-        Self { on, room: on.then(|| Buffer::new(8 + EAR)), filled: 0, dc: Default::default() }
+        Self { on, room: on.then(|| Buffer::new(8 + EAR + avi::BLOCK + 8)), filled: 0, dc: Default::default() }
     }
 
     /// Butta ciò che si è sentito finora: il suono comincia col primo quadro.
@@ -278,10 +311,14 @@ impl Ear {
         }
         let mut room = self.room.take().expect("c'è");
         room[..8].copy_from_slice(&avi::sound_chunk(len as u32));
+        let stored = avi::stored_sound(len as u32);
+        if stored > 8 + len {
+            avi::fill_junk(&mut room[8 + len..stored]);
+        }
         index.add_sound(len as u32);
-        self.room = Some(draft.write(room, 8 + len).await?);
+        self.room = Some(draft.write(room, stored).await?);
         self.filled = 0;
-        Ok(8 + len as u64)
+        Ok(stored as u64)
     }
 }
 
@@ -299,6 +336,9 @@ struct Take {
     shots: u32,
     bytes: u64,
     writing: u64,
+    /// Il quadro scritto più lentamente, suono compreso, e la qualità più bassa usata.
+    slowest: u64,
+    lowest: u8,
     starved: u32,
 }
 
@@ -310,7 +350,7 @@ async fn record() -> Result<Take, Error> {
     draft.write(Buffer::new(avi::HEAD), avi::HEAD).await?;
     let mut index = avi::Index::default();
     let mut ear = Ear::new();
-    let (mut shots, mut bytes, mut writing) = (0u32, 0u64, 0u64);
+    let (mut shots, mut bytes, mut writing, mut slowest) = (0u32, 0u64, 0u64, 0u64);
     loop {
         let next = poll_fn(|_| {
             REC.with(|r| {
@@ -332,7 +372,8 @@ async fn record() -> Result<Take, Error> {
         let len = f.len;
         let buffer = draft.write(f.buffer, len).await?;
         let heard = ear.write(&mut draft, &mut index, false).await?;
-        (shots, bytes, writing) = (shots + 1, bytes + len as u64 + heard, writing + now() - begun);
+        let spent = now() - begun;
+        (shots, bytes, writing, slowest) = (shots + 1, bytes + len as u64 + heard, writing + spent, slowest.max(spent));
         REC.with(|r| {
             let r = r.as_mut().expect("si sta girando");
             r.free.push(buffer);
@@ -354,9 +395,9 @@ async fn record() -> Result<Take, Error> {
     head[..avi::HEAD].copy_from_slice(&avi::head(camera::WIDTH, camera::HEIGHT, &index));
     draft.patch(head, avi::HEAD, 0).await?;
     let name = name(&mut draft, store::VIDEOS, &stamp(), "avi").await?;
-    let starved = REC.with(|r| r.as_ref().map_or(0, |r| r.dropped));
+    let (starved, lowest) = REC.with(|r| r.as_ref().map_or((0, VIDEO_Q), |r| (r.dropped, r.lowest)));
     let size = avi::HEAD as u64 + bytes + tail.len() as u64;
-    Ok(Take { shot: Shot { name, size }, millis: index.millis(), shots, bytes, writing, starved })
+    Ok(Take { shot: Shot { name, size }, millis: index.millis(), shots, bytes, writing, slowest, lowest, starved })
 }
 
 /// Il pulsante grande: un anello bianco e dentro il disco, bianco per le foto, rosso per i video, un quadrato rosso mentre
@@ -556,8 +597,11 @@ impl Capture {
     }
 
     fn start_filming(&mut self, t: u64, writer: &mut Writer) {
-        let free = (0..QUEUE).map(|_| Buffer::new(Buffer::MOST)).collect();
-        REC.with(|r| *r = Some(Rec { on: true, busy: false, free, ready: VecDeque::new(), dropped: 0, starved: false, failed: None, quality: VIDEO_Q, bytes: 0, shots: 0 }));
+        let room = queue();
+        let free = (0..room).map(|_| Buffer::new(Buffer::MOST)).collect();
+        REC.with(|r| {
+            *r = Some(Rec { on: true, busy: false, free, ready: VecDeque::new(), dropped: 0, starved: false, failed: None, quality: VIDEO_Q, lowest: VIDEO_Q, room, bytes: 0, shots: 0 })
+        });
         if !core::mem::replace(&mut self.filmer, true) {
             aside::start(filmer);
         }
@@ -684,13 +728,15 @@ impl Capture {
                             Ok(take) => {
                                 let shots = take.shots.max(1) as u64;
                                 log!(
-                                    "video: {}, {} s, {} scatti ({} al secondo), {} KB l'uno, scritti in {} ms l'uno; memorie piene {} volte, camera {failed:?}",
+                                    "video: {}, {} s, {} scatti ({} al secondo), {} KB l'uno, scritti in {} ms l'uno e al più in {} ms; qualità fino a {}; memorie piene {} volte, camera {failed:?}",
                                     take.shot.name,
                                     take.millis / 1000,
                                     take.shots,
                                     take.shots as u64 * 1000 / take.millis.max(1),
                                     take.bytes / shots / 1024,
                                     take.writing / shots / 1000,
+                                    take.slowest / 1000,
+                                    take.lowest,
                                     take.starved
                                 );
                                 self.say(writer, self.kind.words().saved);
@@ -835,5 +881,20 @@ impl Capture {
             }
         }
         let _ = H;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Se la scheda resta indietro i quadri si alleggeriscono, mai sotto il minimo; quando recupera, la qualità risale piano.
+    #[test]
+    fn il_passo_segue_la_scheda() {
+        assert_eq!(pace(VIDEO_Q, 9, 16), VIDEO_Q - 4);
+        assert_eq!(pace(42, 12, 16), LOWEST_Q);
+        assert_eq!(pace(60, 4, 16), 60);
+        assert_eq!(pace(60, 1, 16), 61);
+        assert_eq!(pace(VIDEO_Q, 0, 16), VIDEO_Q);
     }
 }

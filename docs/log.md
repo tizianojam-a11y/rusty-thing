@@ -6,6 +6,24 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-22: i video della camera scritti a blocchi interi, con la coda più lunga e la qualità che segue la scheda
+
+- **Misurato prima di correggere** (app `carico` con `BANCO`: file da 8 MB a pezzi come quelli della camera, poi tolti). La
+  microSD da sola scrive quadri da 200 KB a 7,1 MB/s se sono a misura di blocco, 5,8 con 2 byte in più, 5,2 col suono in
+  mezzo: alla camera ne servono 3,4 a 17 quadri al secondo. La radio Wi-Fi, che divide il controller con la microSD, si è presa
+  2 ms su 49 MB (`Tally::radio`, nuovo): non è lei. Rallentano invece i primi ~20 MB dopo l'avvio, qualunque forma abbiano:
+  2,7-3,7 MB/s e una scrittura ferma fino a mezzo secondo, mentre la scheda fa pulizia; cambiando l'ordine delle prove lo
+  stesso pezzo da 256 KB va a 3,7 o a 8 MB/s.
+- **Blocchi interi** (`foto::avi`): dopo ogni quadro e ogni pezzo di suono un pezzo `JUNK`, che il formato prevede e i lettori
+  saltano, porta il prossimo a un multiplo di 512 byte. Ogni scrittura va dritta dalla memoria dell'app alla scheda, senza
+  passaggio e senza l'ultimo blocco a metà. Costa meno di 512 byte a quadro.
+- **Coda più lunga**: da 6 a 16 memorie da 256 KB, se la memoria libera lo consente: quasi un secondo a 17 quadri al secondo.
+- **La qualità segue la scheda** (`capture::pace`): se aspetta più di metà della coda il JPEG scende di 4, mai sotto 40; con
+  la coda vuota risale di 1 fino a 72. Il log del video dice ora la scrittura più lenta e la qualità più bassa usata.
+- Provato sul PC (test di `foto` e il simulatore `foto_video`, che legge il video col riempitivo, suono compreso).
+- **Da fare**: provarlo sul tablet con una registrazione vera, guardando i quadri ripetuti nell'indice; poi il tasto di
+  registrazione che risponde poco mentre si gira, e capire se il "gracchiare" è nel suono o nell'immagine.
+
 ## 2026-12-22: il PDF non si chiude più ingrandendo, le cadute restano sulla microSD, i video si scrivono più in fretta
 
 - **PDF**: ingrandendo si chiudeva per memoria finita, in due punti, visti nel log del tablet. Le tessere (i pezzi di pagina
