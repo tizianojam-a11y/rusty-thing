@@ -99,6 +99,29 @@ fn remembered() -> Option<(String, String)> {
     Some((base.into(), refresh.into()))
 }
 
+/// Il riquadro dell'area dentro un dispositivo, e nella scelta dell'area "come il dispositivo". "Senza area" è la chiave vuota.
+const AREA: &str = "\u{1}area";
+const FOLLOW: &str = "\u{1}segue";
+
+/// Che cosa si sposta fra le aree.
+#[derive(Clone, Debug, PartialEq)]
+enum Target {
+    Device(String),
+    Entity(String),
+}
+
+/// La scelta dell'area, e com'era la pagina prima.
+struct Moving {
+    target: Target,
+    name: String,
+    /// La chiave dell'area di adesso.
+    now: String,
+    /// Il dispositivo dell'entità, se ne ha uno: si può seguirlo.
+    device: Option<usize>,
+    open: Option<Open>,
+    scroll: i32,
+}
+
 /// Uno stato mostrato prima che il server lo confermi.
 struct Hope {
     call: u32,
@@ -129,6 +152,9 @@ struct Home {
     asked: bool,
     began: u64,
     hopes: Vec<Hope>,
+    /// La scelta dell'area aperta, e gli spostamenti che aspettano il sì del server.
+    moving: Option<Moving>,
+    moves: Vec<(u32, Target, Option<String>)>,
     /// Il regolatore da mandare, e quando; dopo, quando smettere di mostrarlo se il server tace.
     send_at: Option<u64>,
     forget_at: u64,
@@ -163,6 +189,8 @@ impl Home {
             asked: false,
             began: now(),
             hopes: Vec::new(),
+            moving: None,
+            moves: Vec::new(),
             send_at: None,
             forget_at: u64::MAX,
             toast_until: 0,
@@ -335,6 +363,9 @@ impl Home {
 
     /// Rifà i riquadri della pagina scelta.
     fn fill(&mut self) {
+        if self.moving.is_some() {
+            return self.fill_areas();
+        }
         let mut cells: Vec<(usize, Cell)> = Vec::new();
         let grouped = matches!(self.face.page, Page::Areas | Page::Devices | Page::Types);
         if grouped && self.group.is_none() {
@@ -377,6 +408,14 @@ impl Home {
         }
         cells.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| alphabetical(&a.1.title, &b.1.title)));
         self.face.cells = cells.into_iter().map(|c| c.1).collect();
+        // Dentro un dispositivo, per prima la sua area: toccandola si cambia.
+        if self.face.page == Page::Devices
+            && let Some(d) = self.group.as_ref().and_then(|g| self.house.devices.iter().find(|d| &d.id == g))
+        {
+            let area = d.area.as_ref().and_then(|a| self.house.areas.iter().find(|x| &x.id == a)).map_or(self.face.words.no_area, |a| a.name.as_str());
+            let cell = Cell { key: AREA.into(), title: area.into(), detail: self.face.words.area_hint.into(), sign: face::FOLDER, on: false, lost: false, taps: false };
+            self.face.cells.insert(0, cell);
+        }
         self.face.inside = self.group.as_ref().map(|g| self.title_of(g));
         self.face.scroll = self.face.scroll.min(self.face.most_scroll());
         self.face.status = match (self.house.ready, self.face.cells.is_empty()) {
@@ -390,8 +429,86 @@ impl Home {
         self.redraw();
     }
 
+    /// La scelta dell'area: le aree, e poi "senza area"; per un'entità con un dispositivo, "come il dispositivo" al posto di
+    /// "senza area", perché per Home Assistant sono la stessa cosa. Quella di adesso è accesa.
+    fn fill_areas(&mut self) {
+        let Some(m) = &self.moving else { return };
+        let (h, w) = (&self.house, self.face.words);
+        let name_of = |id: &Option<String>| id.as_ref().and_then(|a| h.areas.iter().find(|x| &x.id == a)).map_or(w.no_area, |a| a.name.as_str());
+        let cell = |key: &str, title: &str, detail: &str, sign| Cell { key: key.into(), title: title.into(), detail: detail.into(), sign, on: m.now == key, lost: false, taps: false };
+        let mut cells = Vec::new();
+        if let Some(d) = m.device {
+            cells.push(cell(FOLLOW, w.follow, name_of(&h.devices[d].area), face::DEVICE));
+        }
+        for a in &h.areas {
+            cells.push(cell(&a.id, &a.name, if m.now == a.id { w.here } else { "" }, face::FOLDER));
+        }
+        if m.device.is_none() {
+            cells.push(cell("", w.no_area, if m.now.is_empty() { w.here } else { "" }, face::FOLDER));
+        }
+        self.face.cells = cells;
+        self.face.inside = Some(format!("{} {}", w.move_to, m.name));
+        self.face.status = None;
+        self.face.scroll = self.face.scroll.min(self.face.most_scroll());
+        self.redraw();
+    }
+
+    /// Apre la scelta dell'area per `target`.
+    fn want_move(&mut self, target: Target) {
+        let h = &self.house;
+        let (name, now, device) = match &target {
+            Target::Device(id) => {
+                let Some(d) = h.devices.iter().find(|d| &d.id == id) else { return };
+                (d.name.clone(), d.area.clone().unwrap_or_default(), None)
+            }
+            Target::Entity(id) => {
+                let (Some(i), Some(own)) = (h.find(id), h.own_area(id)) else { return };
+                let device = h.entities[i].device;
+                let now = match own {
+                    Some(a) => a.into(),
+                    None if device.is_some() => FOLLOW.into(),
+                    None => String::new(),
+                };
+                (h.entities[i].name.clone(), now, device)
+            }
+        };
+        self.settle();
+        let (open, scroll) = (self.face.open.take(), core::mem::take(&mut self.face.scroll));
+        self.moving = Some(Moving { target, name, now, device, open, scroll });
+        self.face.focus = None;
+        self.fill();
+    }
+
+    /// Torna dove si era prima della scelta.
+    fn end_move(&mut self) {
+        let Some(m) = self.moving.take() else { return };
+        (self.face.open, self.face.scroll, self.face.focus) = (m.open, m.scroll, None);
+        self.fill();
+        self.refresh_open();
+    }
+
+    /// L'area del riquadro `i` della scelta.
+    fn choose_area(&mut self, i: usize) {
+        let (Some(m), Some(key)) = (&self.moving, self.face.cells.get(i).map(|c| c.key.clone())) else { return };
+        if key == m.now {
+            return self.end_move();
+        }
+        if !self.face.live {
+            return self.toast(self.face.words.again.into());
+        }
+        let area = (!key.is_empty() && key != FOLLOW).then_some(key);
+        let target = m.target.clone();
+        let n = match &target {
+            Target::Device(id) => self.house.move_device(&self.line, id, area.as_deref()),
+            Target::Entity(id) => self.house.move_entity(&self.line, id, area.as_deref()),
+        };
+        self.moves.push((n, target, area));
+        self.end_move();
+    }
+
     fn go(&mut self, page: Page) {
         self.settle();
+        self.moving = None;
         (self.group, self.face.open, self.face.page, self.face.sure) = (None, None, page, false);
         self.face.scroll = 0;
         self.fill();
@@ -399,7 +516,9 @@ impl Home {
 
     /// Un passo indietro: dalla scheda ai riquadri, dai riquadri ai gruppi.
     fn back(&mut self) {
-        if self.face.open.is_some() {
+        if self.moving.is_some() {
+            self.end_move();
+        } else if self.face.open.is_some() {
             self.settle();
             self.face.open = None;
             self.fill();
@@ -413,6 +532,15 @@ impl Home {
     fn open(&mut self, i: usize) {
         let Some(c) = self.face.cells.get(i) else { return };
         let key = c.key.clone();
+        if self.moving.is_some() {
+            return self.choose_area(i);
+        }
+        if key == AREA {
+            if let Some(g) = self.group.clone() {
+                self.want_move(Target::Device(g));
+            }
+            return;
+        }
         if matches!(self.face.page, Page::Areas | Page::Devices | Page::Types) && self.group.is_none() {
             self.group = Some(key);
             self.above = core::mem::take(&mut self.face.scroll);
@@ -458,8 +586,10 @@ impl Home {
             facts.push((name.replace('_', " "), text.chars().take(120).collect()));
         }
         let (name, state, controls) = (e.name.clone(), words::state(e, english, self.now), control::controls(e));
+        // Le si può dare un'area se è nel registro.
+        let area = self.house.own_area(&id).map(|_| e.area.map_or_else(|| self.face.words.no_area.into(), |a| self.house.areas[a].name.clone()));
         let o = self.face.open.as_mut().unwrap();
-        (o.name, o.state, o.controls, o.facts) = (name, state, controls, facts);
+        (o.name, o.state, o.controls, o.facts, o.area) = (name, state, controls, facts, area);
         for side in 0..2 {
             o.scroll[side] = o.scroll[side].min(o.most_scroll(side, english));
         }
@@ -506,6 +636,7 @@ impl Home {
                     self.send(&id, call, None);
                 }
             }
+            What::Area => self.want_move(Target::Entity(id)),
             _ => {}
         }
     }
@@ -696,6 +827,7 @@ impl Home {
                 match what {
                     What::Dial(i) if face::minus(r).contains(x, y) => self.turn(i, Turn::By(-1)),
                     What::Dial(i) if face::plus(r).contains(x, y) => self.turn(i, Turn::By(1)),
+                    What::Area if !face::area_button(r, o.area.as_deref().unwrap_or_default()).contains(x, y) => {}
                     _ => self.press(what),
                 }
             }
@@ -731,7 +863,7 @@ impl Home {
         let rail = Focus::Rail(self.face.page as usize);
         let parts = self.face.open.as_ref().map(|o| o.lay(self.face.english).0).unwrap_or_default();
         // Ciò che si può scegliere nella scheda, in ordine.
-        let stops: Vec<usize> = parts.iter().enumerate().filter(|p| matches!(p.1.1, What::Switch(_) | What::Dial(_) | What::Press(..))).map(|p| p.0).collect();
+        let stops: Vec<usize> = parts.iter().enumerate().filter(|p| matches!(p.1.1, What::Switch(_) | What::Dial(_) | What::Press(..) | What::Area)).map(|p| p.0).collect();
         let first = match stops.first() {
             Some(&n) => Focus::Part(n),
             None if self.face.open.is_some() => rail,
@@ -942,8 +1074,26 @@ impl Home {
                 }
                 self.show(i);
             }
-            News::Answer(_, Ok(())) => {}
+            News::Answer(id, Ok(())) => {
+                if let Some(k) = self.moves.iter().position(|m| m.0 == id) {
+                    let (_, target, area) = self.moves.remove(k);
+                    match target {
+                        Target::Device(d) => self.house.device_moved(&d, area),
+                        Target::Entity(e) => self.house.entity_moved(&e, area),
+                    }
+                    log!("casa: spostato");
+                    self.fill();
+                    self.refresh_open();
+                }
+            }
             News::Answer(id, Err(why)) => {
+                // Cambiare la casa è degli amministratori: lo si dice in chiaro.
+                if let Some(k) = self.moves.iter().position(|m| m.0 == id) {
+                    self.moves.remove(k);
+                    if why.contains("nauthorized") {
+                        return self.toast(self.face.words.admin.into());
+                    }
+                }
                 if let Some(k) = self.hopes.iter().position(|h| h.call == id) {
                     self.give_up(k);
                 }

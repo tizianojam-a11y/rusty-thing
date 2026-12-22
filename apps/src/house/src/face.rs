@@ -88,6 +88,14 @@ pub struct Words {
     pub changed: &'static str,
     pub refused: &'static str,
     pub server: [&'static str; 5],
+    /// Spostare fra le aree: la parola, il riquadro del dispositivo, la scelta di seguirlo, dov'è adesso, il titolo, e il
+    /// no di chi non è amministratore.
+    pub area: &'static str,
+    pub area_hint: &'static str,
+    pub follow: &'static str,
+    pub here: &'static str,
+    pub move_to: &'static str,
+    pub admin: &'static str,
 }
 
 pub const WORDS: [Words; 2] = [
@@ -120,6 +128,12 @@ pub const WORDS: [Words; 2] = [
         changed: "Cambiato",
         refused: "Il server ha detto di no",
         server: ["Indirizzo", "Versione di Home Assistant", "Aree", "Dispositivi", "Entità"],
+        area: "Area",
+        area_hint: "Cambia area",
+        follow: "Come il dispositivo",
+        here: "Adesso qui",
+        move_to: "Sposta",
+        admin: "Serve un utente amministratore di Home Assistant",
     },
     Words {
         pages: ["Areas", "Devices", "Types", "Automations", "Scenes", "Server"],
@@ -150,6 +164,12 @@ pub const WORDS: [Words; 2] = [
         changed: "Changed",
         refused: "The server said no",
         server: ["Address", "Home Assistant version", "Areas", "Devices", "Entities"],
+        area: "Area",
+        area_hint: "Change area",
+        follow: "Same as the device",
+        here: "Here now",
+        move_to: "Move",
+        admin: "This needs a Home Assistant administrator",
     },
 ];
 
@@ -237,6 +257,8 @@ pub struct Open {
     pub scroll: [i32; 2],
     /// Un regolatore sotto il dito, o appena lasciato: quale e a quanto, finché il server non conferma.
     pub wanted: Option<(Dial, f32)>,
+    /// Il nome della sua area, se le se ne può dare una: è nel registro.
+    pub area: Option<String>,
 }
 
 /// Un pezzo della colonna dei comandi.
@@ -247,6 +269,13 @@ pub enum What {
     Switch(bool),
     Dial(usize),
     Press(usize, usize),
+    /// L'area, che si cambia.
+    Area,
+}
+
+/// Il bottone dell'area, dentro il suo posto: largo quanto il nome.
+pub fn area_button(r: Rect, name: &str) -> Rect {
+    Rect::new(r.x, r.y + 34, (BODY.width(name.chars()) + 88).clamp(160, r.w), 52)
 }
 
 /// Dove sta il binario di un regolatore, dentro il suo posto.
@@ -294,6 +323,10 @@ impl Open {
                     y += 66;
                 }
             }
+        }
+        if self.area.is_some() {
+            out.push((Rect::new(x, y, w, 88), What::Area));
+            y += 102;
         }
         (out, y + self.scroll[0] - LEFT.y)
     }
@@ -543,6 +576,14 @@ impl Face {
                     q.round(Rect::new(if on { rail.right() - 34 } else { rail.x + 4 }, rail.y + 4, 30, 28), R12, Color::Text, face);
                 }
                 What::Dial(i) => self.paint_dial(&mut q, r, o, i),
+                What::Area => {
+                    let name = o.area.as_deref().unwrap_or_default();
+                    q.label(&SMALL, Rect::new(r.x, r.y, r.w, 28), Align::Left, self.words.area.chars(), Color::Dim, Color::Screen);
+                    let b = area_button(r, name);
+                    q.round(b, R16, Color::Key, Color::Screen);
+                    q.icon(Icon::Folder, Rect::new(b.x + 8, b.y, 44, b.h), Color::Text, Color::Key);
+                    q.label(&BODY, Rect::new(b.x + 56, b.y, b.w - 72, b.h), Align::Left, name.chars(), Color::Text, Color::Key);
+                }
                 What::Press(i, k) => {
                     if let Control::Buttons { what, items } = &o.controls[i] {
                         let (face, ink) = if items[k].1 { (Color::Accent, Color::OnAccent) } else { (Color::Key, Color::Text) };

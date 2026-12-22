@@ -6,6 +6,25 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-22: Home Assistant sposta le cose fra le aree; Foto non si chiude più ingrandendo
+
+- **Home Assistant: le aree si cambiano dal tablet** (`rusty-house::model`, app `house`). Dentro un dispositivo il primo
+  riquadro è la sua area, "Cambia area": si apre la griglia delle aree, con quella di adesso accesa, e "Senza area". Nella
+  scheda di un'entità c'è la riga "Area": per un'entità con un dispositivo la prima scelta è "Come il dispositivo", al posto
+  di "Senza area", perché per Home Assistant sono la stessa cosa. Comandi `config/device_registry/update` e
+  `config/entity_registry/update` col campo `area_id`, letti nel codice del server; li accetta solo un amministratore, e
+  l'app lo dice in chiaro. La casa si aggiorna al sì del server. Aggiungere dispositivi nuovi: no, deciso così.
+- **Foto si chiudeva ingrandendo una foto grande.** Con lo zoom la foto si ricaricava fino a 4096 × 4096 punti: una da 12
+  megapixel di un telefono sono 24 MB, il doppio se va girata, e l'app ne ha 11. La memoria finiva e l'app con lei. Ora la
+  misura la sceglie la memoria che resta (`rusty_sdk::memory`): il file intero, 4 byte a punto e un MB di margine. Le foto
+  della camera si ingrandiscono ancora intere; mentre si è ingranditi le vicine si lasciano, e si riprendono dopo.
+- **Da capire sul tablet**: il PDF che si chiude ingrandendo (codice diverso, a riquadri con un tetto di memoria) e i video
+  della camera che si incastrano. Nuova riga del registro all'apertura di un video: quanti quadri l'indice ripete (la camera
+  ne ha persi) e quanto pesano. Il formato dei JPEG della camera è escluso: la loro intestazione, rifatta identica sul PC, il
+  controllo del chip la accetta.
+- Provato sul PC: il robot sposta un dispositivo e poi una sua entità, e il server finto riceve i due comandi giusti; prove
+  di `rusty-house`, `house`, `foto` e del simulatore. Non ancora sul tablet, che non era collegato.
+
 ## 2026-12-21: le registrazioni del tablet a 30 quadri al secondo
 
 - **Da 4 a 30 quadri al secondo.** Stesso file, 1288×728 in MJPEG con l'audio, 18 s: il lettore di prima mostrava 70 quadri su 540,

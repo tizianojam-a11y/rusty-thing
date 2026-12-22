@@ -36,6 +36,11 @@ mod heap;
 #[cfg(all(feature = "alloc", target_os = "none"))]
 /// Byte in uso e byte in tutto della memoria dell'app (PSRAM).
 pub use heap::usage as memory;
+/// Sul PC la memoria non ha un tetto: come un'app con 64 MB tutti liberi.
+#[cfg(all(feature = "alloc", not(target_os = "none")))]
+pub fn memory() -> (usize, usize) {
+    (0, 64 << 20)
+}
 #[cfg(feature = "jpeg")]
 pub mod jpeg;
 pub mod camera;

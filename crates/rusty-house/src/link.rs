@@ -29,6 +29,12 @@ impl Line {
         id
     }
 
+    /// Il prossimo comando in coda, come partirà: per le prove.
+    #[cfg(test)]
+    pub(crate) fn take_out(&self) -> Option<String> {
+        self.out.borrow_mut().pop_front()
+    }
+
     /// La prossima novità dal server.
     pub fn take(&self) -> Option<String> {
         self.inbox.borrow_mut().pop_front()

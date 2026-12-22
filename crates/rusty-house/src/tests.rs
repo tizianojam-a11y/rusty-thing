@@ -287,6 +287,37 @@ fn comandi() {
 }
 
 #[test]
+fn spostare_fra_le_aree() {
+    let (mut h, line) = (House::default(), Line::default());
+    h.ask(&line);
+    let result = |id: u32, r: &str| format!(r#"{{"id":{id},"type":"result","success":true,"result":{r}}}"#);
+    h.message(&result(2, r#"[{"area_id":"sala","name":"Salotto"},{"area_id":"cucina","name":"Cucina"}]"#));
+    h.message(&result(3, r#"[{"id":"d1","name":"Lampada","area_id":"cucina","disabled_by":null}]"#));
+    h.message(&result(4, r#"{"entities":[{"ei":"light.cucina","di":"d1"},{"ei":"sensor.salotto","ai":"sala"}]}"#));
+    h.message(&result(5, STATES));
+    let area = |h: &House, id: &str| h.entities[h.find(id).unwrap()].area.map(|a| h.areas[a].name.clone());
+    assert_eq!(area(&h, "light.cucina").as_deref(), Some("Cucina"));
+    // I comandi come li vuole il server: un'area, o nessuna.
+    while line.take_out().is_some() {}
+    let n = h.move_device(&line, "d1", Some("sala"));
+    assert_eq!(line.take_out().unwrap(), format!(r#"{{"id":{n},"type":"config/device_registry/update","device_id":"d1","area_id":"sala"}}"#));
+    h.move_entity(&line, "light.cucina", None);
+    assert!(line.take_out().unwrap().ends_with(r#""entity_id":"light.cucina","area_id":null}"#));
+    // Il dispositivo si sposta e l'entità lo segue; poi l'entità prende un'area sua.
+    h.device_moved("d1", Some("sala".into()));
+    assert_eq!(area(&h, "light.cucina").as_deref(), Some("Salotto"));
+    assert_eq!(h.own_area("light.cucina"), Some(None));
+    h.entity_moved("light.cucina", Some("cucina".into()));
+    assert_eq!((area(&h, "light.cucina").as_deref(), h.own_area("light.cucina")), (Some("Cucina"), Some(Some("cucina"))));
+    // Senza area: né sua né del dispositivo.
+    h.device_moved("d1", None);
+    h.entity_moved("light.cucina", None);
+    assert_eq!(area(&h, "light.cucina"), None);
+    // Chi non è nel registro non si sposta.
+    assert_eq!(h.own_area("climate.casa"), None);
+}
+
+#[test]
 fn messaggi_rotti() {
     let mut h = house();
     for m in ["", "{", "[]", r#"{"type":"event"}"#, r#"{"type":"event","event":{"data":{"entity_id":"light.x","new_state":null}}}"#, r#"{"type":"event","event":{"data":{"entity_id":3}}}"#] {

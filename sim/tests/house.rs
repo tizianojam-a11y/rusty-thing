@@ -73,11 +73,11 @@ fn serve(mut s: TcpStream, heard: Heard) {
             }
             let id = Json(&m).get("id").unwrap().0.to_string();
             let result = if m.contains("area_registry") {
-                r#"[{"area_id":"sala","name":"Salotto"}]"#
-            } else if m.contains("device_registry") {
-                "[]"
-            } else if m.contains("entity_registry") {
-                r#"{"entities":[{"ei":"light.sala","ai":"sala"}]}"#
+                r#"[{"area_id":"sala","name":"Salotto"},{"area_id":"cucina","name":"Cucina"}]"#
+            } else if m.contains("device_registry/list") {
+                r#"[{"id":"d1","name":"Faretto","area_id":"sala","disabled_by":null}]"#
+            } else if m.contains("entity_registry/list") {
+                r#"{"entities":[{"ei":"light.sala","di":"d1"}]}"#
             } else if m.contains("get_states") {
                 r#"[{"entity_id":"light.sala","state":"off","attributes":{"friendly_name":"Lampada"}},{"entity_id":"sun.sun","state":"above_horizon","attributes":{"friendly_name":"Sole"}}]"#
             } else {
@@ -220,14 +220,40 @@ fn dalla_password_alla_luce() {
     acts.push_back(middle(Face::knob(first)));
     acts.push_back(Act::Until("call_service"));
     acts.push_back(Act::Photo("vera-luce.ppm"));
+    // Il faretto in cucina: dal suo dispositivo, primo riquadro l'area; nella scelta, Cucina, Salotto.
+    let f = Face::new(rusty_ui::strings::Lang::It);
+    acts.push_back(middle(face::rail_item(1)));
+    acts.push_back(middle(f.cell(0)));
+    acts.push_back(Act::Photo("vera-dispositivo.ppm"));
+    acts.push_back(middle(f.cell(0)));
+    acts.push_back(Act::Photo("vera-scelta.ppm"));
+    acts.push_back(middle(f.cell(0)));
+    acts.push_back(Act::Until("device_registry/update"));
+    acts.push_back(Act::Photo("vera-spostato.ppm"));
+    // La lampada sola torna in salotto: dalla sua scheda. Nella scelta: come il dispositivo, Cucina, Salotto.
+    acts.push_back(middle(f.cell(1)));
+    let sheet = face::Open { controls: house_controls(), area: Some("Cucina".into()), ..face::Open::default() };
+    let (r, _) = sheet.lay(false).0.into_iter().find(|p| p.1 == face::What::Area).unwrap();
+    acts.push_back(middle(face::area_button(r, "Cucina")));
+    acts.push_back(Act::Photo("vera-scelta-luce.ppm"));
+    acts.push_back(middle(f.cell(2)));
+    acts.push_back(Act::Until("entity_registry/update"));
+    acts.push_back(Act::Photo("vera-luce-spostata.ppm"));
     acts.push_back(middle(face::EXIT));
     let board = Finger { acts, down: false, calm: 5, heard: heard.clone(), last: Vec::new(), turns: 0 };
     assert_eq!(pc::run(house::main, 0, Box::new(board)), 0);
     let heard = heard.lock().unwrap();
     assert!(heard.iter().any(|h| h.contains(r#""domain":"light","service":"turn_on""#) && h.contains(r#""entity_id":"light.sala""#)), "{heard:?}");
+    assert!(heard.iter().any(|h| h.ends_with(r#""type":"config/device_registry/update","device_id":"d1","area_id":"cucina"}"#)), "{heard:?}");
+    assert!(heard.iter().any(|h| h.ends_with(r#""type":"config/entity_registry/update","entity_id":"light.sala","area_id":"sala"}"#)), "{heard:?}");
     // Il sistema tiene l'indirizzo e il refresh token, mai la password.
     let mut room = [0; 200];
     let n = pc::kept(&mut room).unwrap();
     assert_eq!(std::str::from_utf8(&room[..n]).unwrap(), format!("http://127.0.0.1:{port}\nlungo"));
     assert_eq!(words::domain("light", false), "Luci");
+}
+
+/// I comandi della scheda della lampada, accesa: per sapere dove sta la riga dell'area.
+fn house_controls() -> Vec<rusty_house::control::Control> {
+    vec![rusty_house::control::Control::Switch(true)]
 }

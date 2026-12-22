@@ -196,6 +196,22 @@ async fn open_video(path: String) -> Option<(Rc<File>, Movie, Vec<(u32, u32)>, V
 }
 
 /// "2026-12-17 22.04.01" diventa "17/12/2026  22:04"; gli altri nomi restano come sono.
+/// Quanto si può sciogliere grande una foto di `full` punti, con `memory` byte (in uso, in tutto) e il file di `file` byte da
+/// leggere intero: al più l'originale. Ogni punto costa 4 byte, perché una foto da girare si copia; e un MB per il chip e le
+/// righe. Sciogliere la foto intera di un telefono (12 megapixel, 24 MB) chiudeva l'app, che ne ha 11 (2026-12-22).
+fn big(full: (u32, u32), file: u64, (used, total): (usize, usize)) -> (u32, u32) {
+    const MARGIN: u64 = 1 << 20;
+    let (w, h) = (full.0.clamp(1, 4096) as u64, full.1.clamp(1, 4096) as u64);
+    // Un file che non si sa quanto è, come un JPEG normale: mezzo byte a punto.
+    let file = if file > 0 { file } else { w * h / 2 };
+    let points = (total.saturating_sub(used) as u64).saturating_sub(file + MARGIN) / 4;
+    if points >= w * h {
+        return (w as u32, h as u32);
+    }
+    let k = rusty_math::sqrtf(points as f32 / (w * h) as f32);
+    ((w as f32 * k) as u32, (h as f32 * k) as u32)
+}
+
 fn pretty(title: &str) -> String {
     let b = title.as_bytes();
     let digits = |r: core::ops::Range<usize>| b.get(r.clone()).is_some_and(|s| s.iter().all(u8::is_ascii_digit));
@@ -492,7 +508,9 @@ impl Viewer {
         }
         // Prima questa, poi la prossima, poi la precedente.
         if self.task.0.is_none() && !self.busy() {
-            let want = [Some(self.index), self.index.checked_add(1), self.index.checked_sub(1)];
+            // Ingrandita, la memoria serve a lei: le vicine si riprendono dopo.
+            let near = !self.zoomed();
+            let want = [Some(self.index), self.index.checked_add(1).filter(|_| near), self.index.checked_sub(1).filter(|_| near)];
             if let Some(i) = want.into_iter().flatten().find(|&i| i < shots.len() && self.picture(i).is_none() && !self.broken.contains(&i)) {
                 self.cache.retain(|(j, _)| j.abs_diff(self.index) <= 1);
                 let path = shots[i].path(self.kind.folder());
@@ -506,9 +524,27 @@ impl Viewer {
                 }));
             }
         }
-        if self.zoomed() && self.kind == Kind::Photo && self.full.is_none() && self.full_task.0.is_none() {
-            let (i, path) = (self.index, shots[self.index].path(self.kind.folder()));
-            self.full_task.0 = Some(Box::pin(async move { (i, store::photo(path, 4096, 4096).await) }));
+        if self.zoomed()
+            && self.kind == Kind::Photo
+            && self.full.is_none()
+            && self.full_task.0.is_none()
+            && self.task.0.is_none()
+            && let Some(full) = self.picture(self.index).map(|p| p.full)
+        {
+            self.cache.retain(|(j, _)| *j == self.index);
+            let (i, path, file) = (self.index, shots[self.index].path(self.kind.folder()), shots[self.index].size);
+            let (w, h) = big(full, file, rusty_sdk::memory());
+            // Solo se c'è più di quella che si vede già.
+            if w > W as u32 || h > H as u32 {
+                let from = now();
+                self.full_task.0 = Some(Box::pin(async move {
+                    let pic = store::photo(path, w, h).await;
+                    rusty_sdk::log!("foto: ingrandita a {} x {} ({} x {} al massimo) in {} ms", pic.as_ref().map_or(0, |p| p.width), pic.as_ref().map_or(0, |p| p.height), w, h, (now() - from) / 1000);
+                    (i, pic)
+                }));
+            } else {
+                self.full_task.0 = Some(Box::pin(async move { (i, None) }));
+            }
         }
         // Lo scorrimento verso la vicina.
         if let Some(to) = self.sliding {
@@ -533,7 +569,10 @@ impl Viewer {
             match opened {
                 Some((file, movie, frames, sounds)) if !frames.is_empty() => {
                     let starts = sounds.iter().scan(0u64, |at, s| Some(core::mem::replace(at, *at + s.1 as u64 / 2))).collect();
-                    rusty_sdk::log!("video: {} quadri da {} us, {} x {}, {} pezzi di suono", frames.len(), movie.frame_us, movie.width, movie.height, sounds.len());
+                    // Quanti quadri ripete l'indice (la camera ne ha persi), e quanto pesano: per capire uno scatto senza guardare il video.
+                    let again = frames.windows(2).filter(|p| p[0].0 == p[1].0).count();
+                    let (most, all) = frames.iter().fold((0, 0u64), |(m, a), f| (m.max(f.1), a + f.1 as u64));
+                    rusty_sdk::log!("video: {} quadri da {} us ({} ripetuti, {} KB l'uno in media, {} al più), {} x {}, {} pezzi di suono", frames.len(), movie.frame_us, again, all / frames.len().max(1) as u64 / 1024, most / 1024, movie.width, movie.height, sounds.len());
                     let reel = ui::Only(Reel::new(file.clone(), movie.movi, frames, movie.frame_us));
                     self.player = Some(Player {
                         file: ui::Only(file),
@@ -864,5 +903,21 @@ fn blit(rows: &mut [u16], y0: usize, p: &Image, s: f32, focus: (f32, f32), dx: f
             *px = src[((u >> 16) as usize).min(p.width - 1)];
             u += step;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::big;
+
+    #[test]
+    fn la_foto_ingrandita_sta_nella_memoria() {
+        // La camera: intera.
+        assert_eq!(big((1288, 728), 300_000, (4 << 20, 11 << 20)), (1288, 728));
+        // Un telefono da 12 megapixel, file da 4 MB, 8 MB liberi: quanto ci sta, non l'originale.
+        let (w, h) = big((4000, 3000), 4 << 20, (3 << 20, 11 << 20));
+        assert!((w * h * 4) as u64 + (5 << 20) <= 8 << 20 && w * 3 / 4 == h && w >= 1024, "{w} x {h}");
+        // Senza memoria: niente, e niente sotto zero.
+        assert_eq!(big((4000, 3000), 0, (11 << 20, 11 << 20)), (0, 0));
     }
 }

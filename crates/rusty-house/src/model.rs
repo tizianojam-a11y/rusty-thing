@@ -1,7 +1,7 @@
 //! La casa: aree, dispositivi ed entità, tenute aggiornate dai messaggi del server.
 
-use crate::{Json, link::Line};
-use alloc::{string::String, vec::Vec};
+use crate::{Json, json::quote, link::Line};
+use alloc::{format, string::String, vec::Vec};
 use core::cmp::Ordering;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -160,6 +160,39 @@ impl House {
             entries: line.ask(r#""type":"config/entity_registry/list_for_display""#),
             states: line.ask(r#""type":"get_states""#),
         };
+    }
+
+    /// Mette il dispositivo `device` nell'area `area`, o in nessuna (`config/device_registry/update`, solo per gli
+    /// amministratori). Le sue entità con un'area loro restano dove sono, come nella pagina web. Torna il numero del comando.
+    pub fn move_device(&self, line: &Line, device: &str, area: Option<&str>) -> u32 {
+        line.ask(&format!(r#""type":"config/device_registry/update","device_id":{},"area_id":{}"#, quote(device), area.map_or_else(|| "null".into(), quote)))
+    }
+
+    /// Dà all'entità `entity` un'area sua, o nessuna: allora segue il suo dispositivo (`config/entity_registry/update`).
+    pub fn move_entity(&self, line: &Line, entity: &str, area: Option<&str>) -> u32 {
+        line.ask(&format!(r#""type":"config/entity_registry/update","entity_id":{},"area_id":{}"#, quote(entity), area.map_or_else(|| "null".into(), quote)))
+    }
+
+    /// Il server ha detto sì: il dispositivo `device` è nell'area `area`.
+    pub fn device_moved(&mut self, device: &str, area: Option<String>) {
+        if let Some(d) = self.devices.iter_mut().find(|d| d.id == device) {
+            d.area = area;
+            self.join();
+        }
+    }
+
+    /// Il server ha detto sì: l'entità `entity` ha l'area `area` tutta sua, o segue il dispositivo.
+    pub fn entity_moved(&mut self, entity: &str, area: Option<String>) {
+        if let Ok(k) = self.entries.binary_search_by(|r| r.id.as_str().cmp(entity)) {
+            self.entries[k].area = area;
+            self.join();
+        }
+    }
+
+    /// L'area tutta sua dell'entità `entity`. `None`: non è nel registro, e allora non le si può dare un'area.
+    pub fn own_area(&self, entity: &str) -> Option<Option<&str>> {
+        let k = self.entries.binary_search_by(|r| r.id.as_str().cmp(entity)).ok()?;
+        Some(self.entries[k].area.as_deref())
     }
 
     pub fn find(&self, id: &str) -> Option<usize> {
