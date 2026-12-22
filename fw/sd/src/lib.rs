@@ -12,7 +12,7 @@ use esp_hal::{Async, sdmmc::Slot};
 use rusty_fs::{BLOCK, Disk, DiskMut};
 use rusty_rt as rt;
 use sdio::{BlockDevice, MmcError, sd};
-use static_cell::ConstStaticCell;
+
 
 pub use sdio::MmcError as Fault;
 
@@ -25,9 +25,10 @@ const PATIENCE: u64 = 1_000_000;
 
 type Blocks = Aligned<A4, [u8; BLOCK]>;
 
-/// Di qui passano i dati che il DMA non può toccare da dove sono: non allineati, o in flash. 4 KB, e non
-/// sulla pila di chi chiama.
-type Passage = [Blocks; 8];
+/// Di qui passano i dati che il DMA non può toccare da dove sono: non allineati, o in flash. 64 KB in PSRAM, quanto una
+/// richiesta intera ([`SLICE`]). Con 4 KB ogni richiesta portava 8 blocchi, e un video della camera, i cui quadri non
+/// cominciano mai a 4 byte, si scriveva a 0,8 MB/s invece di 7 (2026-12-22).
+type Passage = [Blocks; SLICE];
 
 /// Se i dati stanno fra le costanti del programma. Quelle sono in flash, e il DMA della microSD non ci arriva:
 /// `sdio` rifiuterebbe la richiesta (TRM ESP32-P4, capitolo SDHOST: solo RAM interna e PSRAM).
@@ -63,6 +64,14 @@ pub struct Sd {
     /// `None` solo mentre lo si usa.
     passage: Option<&'static mut Passage>,
     give_way: fn(u64) -> bool,
+    tally: Tally,
+}
+
+/// Quanto si è scritto, dritto dalla memoria di chi chiama o passando dal passaggio: richieste, blocchi, microsecondi.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Tally {
+    pub straight: (u32, u64, u64),
+    pub through: (u32, u64, u64),
 }
 
 // SAFETY: `Slot` in modo `Async` non passa da un core all'altro perché la sua interruzione resta legata al
@@ -78,8 +87,15 @@ impl Sd {
     /// # Panics
     /// Alla seconda chiamata: lo slot è uno.
     pub fn new(slot: Slot<'static, 0, Async>, give_way: fn(u64) -> bool) -> Self {
-        static PASSAGE: ConstStaticCell<Passage> = ConstStaticCell::new([const { Aligned([0; BLOCK]) }; 8]);
-        Self { passage: Some(PASSAGE.take()), card: BlockDevice::new_uninit(slot, Pause), blocks: 0, slice: SLICE, recovered: 0, give_way }
+        // Il passaggio sta in PSRAM, che si azzera all'avvio: lì vanno solo tipi fatti di zeri, e `Aligned` non lo dice.
+        #[esp_hal::ram(unstable(psram, zeroed))]
+        static mut PASSAGE: [[u32; BLOCK / 4]; SLICE] = [[0; BLOCK / 4]; SLICE];
+        static TAKEN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+        assert!(!TAKEN.swap(true, core::sync::atomic::Ordering::AcqRel), "lo slot è uno");
+        // SAFETY: si prende una volta sola (`TAKEN`). `Blocks` è `[u8; BLOCK]` allineato a 4, come `[u32; BLOCK / 4]`:
+        // stessa misura e stesso allineamento, e ogni valore di byte va bene.
+        let passage = unsafe { &mut *(&raw mut PASSAGE).cast::<Passage>() };
+        Self { passage: Some(passage), card: BlockDevice::new_uninit(slot, Pause), blocks: 0, slice: SLICE, recovered: 0, give_way, tally: Tally::default() }
     }
 
     /// Riconosce la scheda inserita. Si può richiamare dopo averla cambiata.
@@ -109,6 +125,11 @@ impl Sd {
         }
         self.recovered += 1;
         self.ask(at, &mut what)
+    }
+
+    /// I conti delle scritture da [`Sd::tally`] di prima.
+    pub fn tally(&mut self) -> Tally {
+        core::mem::take(&mut self.tally)
     }
 
     /// Presta il passaggio a `f` insieme alla scheda.
@@ -205,14 +226,19 @@ impl DiskMut for Sd {
         let (head, whole, _) = unsafe { from.align_to::<Blocks>() };
         if head.is_empty() && !in_flash(from) {
             let (mut at, mut rest) = (at, whole);
+            let t = rt::now();
             while !rest.is_empty() {
                 let (piece, more) = rest.split_at(self.slice.min(rest.len()));
                 self.insist(at, What::Write(piece))?;
                 (at, rest) = (at + piece.len() as u64, more);
+                self.tally.straight.0 += 1;
             }
+            self.tally.straight.1 += whole.len() as u64;
+            self.tally.straight.2 += rt::now() - t;
             return Ok(());
         }
         let mut at = at;
+        let t = rt::now();
         for from in from.chunks(size_of::<Passage>()) {
             let count = from.len() / BLOCK;
             self.through(|sd, passage| {
@@ -220,7 +246,10 @@ impl DiskMut for Sd {
                 sd.insist(at, What::Write(&passage[..count]))
             })?;
             at += count as u64;
+            self.tally.through.0 += 1;
         }
+        self.tally.through.1 += (from.len() / BLOCK) as u64;
+        self.tally.through.2 += rt::now() - t;
         Ok(())
     }
 }

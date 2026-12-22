@@ -1,6 +1,11 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-22 | dopo b2e3613 | registrazione della camera 1288x728: scrivere un quadro sulla microSD, prima / dopo | **248 / 93 ms** per 206 / 198 KB; quadri veri 4 / **10,6** al secondo (154 su 435 in 14,5 s) | sul tablet, poca luce (la camera dà un quadro ogni 59 ms); prima: passaggio di 4 KB per i dati non allineati, dopo: 64 KB in PSRAM |
+| 2026-12-22 | dopo b2e3613 | microSD, scritture di un'app durante le registrazioni | 16 MB dritti in 555 richieste, 8,4 s (1,9 MB/s); 17 MB dal passaggio in 401 richieste, 7,4 s (2,3 MB/s) | sul tablet, `rusty-sd::Tally`; richieste da 29 e 43 KB in media |
+| 2026-12-22 | dopo b2e3613 | Foto, una foto del telefono 4032x3024 ingrandita | **1576x1182 in 1,25 s**, prima l'app si chiudeva | sul tablet; misura scelta dalla memoria libera (4 byte a punto, più il file e 1 MB) |
+| 2026-12-22 | dopo b2e3613 | Foto, una foto della camera 1288x728 ingrandita | intera in **169 ms** | sul tablet |
+| 2026-12-22 | dopo b2e3613 | PDF da 16 pagine aperto: memoria per le tessere | 5079 KB su 8151 liberi, prima 6 MB fissi e l'app si chiudeva ingrandendo | sul tablet |
 | 2026-12-21 | dopo 273a3a2 | registrazione AVI in MJPEG 4:2:0, 1288x728 a 30 quadri al secondo, 540 quadri con l'audio, prima / dopo | mostrati **70 / 540** su 540 (4 / 30 al secondo) | `film-test`, stesso file (43 KB a quadro); dopo: otto giri, tutti 540 |
 | 2026-12-21 | dopo 273a3a2 | lo stesso, con comandi, pausa e salto | 614-615 mostrati, 0 saltati in sette giri; in un altro 609 e 5, per un quadro da 205 ms | `film-test`; comandi a quadro 9,6 ms |
 | 2026-12-21 | dopo 273a3a2 | un JPEG 1288x728 sciolto intero dal chip (`jpeg::Sheet`) | **12,1 ms** in media, 21,5 al massimo | mentre il PPA e la microSD lavorano |

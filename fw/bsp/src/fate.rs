@@ -38,6 +38,13 @@ static TEXT: [AtomicU32; WORDS] = [const { AtomicU32::new(0) }; WORDS];
 
 /// Si sta cadendo: da qui si esce solo col riavvio.
 static FALLING: AtomicBool = AtomicBool::new(false);
+/// Questo avvio viene da una caduta: [`Reason`] dice quale.
+static FELL: AtomicBool = AtomicBool::new(false);
+
+/// Questo avvio viene da una caduta. Vale dopo [`begin`].
+pub fn fell() -> bool {
+    FELL.load(Ordering::Relaxed)
+}
 
 /// Che cosa era successo prima di questo avvio.
 #[derive(Clone, Copy, Debug)]
@@ -88,6 +95,7 @@ pub fn begin() -> Past {
         LENGTH.store(0, Ordering::Relaxed);
     }
     FALLS.store(falls, Ordering::Relaxed);
+    FELL.store(fell, Ordering::Relaxed);
     Past { boot: boot(falls), fell, falls }
 }
 

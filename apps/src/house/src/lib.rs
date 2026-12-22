@@ -454,8 +454,15 @@ impl Home {
     }
 
     /// Apre la scelta dell'area per `target`.
-    fn want_move(&mut self, target: Target) {
+    fn want_move(&mut self, mut target: Target) {
         let h = &self.house;
+        // L'entità principale del dispositivo sta dove sta lui: si sposta lui, come nella pagina web.
+        if let Target::Entity(id) = &target
+            && h.area_is_device(id)
+            && let Some(d) = h.find(id).and_then(|i| h.entities[i].device)
+        {
+            target = Target::Device(h.devices[d].id.clone());
+        }
         let (name, now, device) = match &target {
             Target::Device(id) => {
                 let Some(d) = h.devices.iter().find(|d| &d.id == id) else { return };
@@ -1089,7 +1096,9 @@ impl Home {
             News::Answer(id, Err(why)) => {
                 // Cambiare la casa è degli amministratori: lo si dice in chiaro.
                 if let Some(k) = self.moves.iter().position(|m| m.0 == id) {
-                    self.moves.remove(k);
+                    let (_, target, _) = self.moves.remove(k);
+                    // Ciò che risponde il server: il motivo, senza nomi della casa.
+                    log!("casa: spostamento {} rifiutato: {why}", if matches!(target, Target::Device(_)) { "di un dispositivo" } else { "di un'entità" });
                     if why.contains("nauthorized") {
                         return self.toast(self.face.words.admin.into());
                     }

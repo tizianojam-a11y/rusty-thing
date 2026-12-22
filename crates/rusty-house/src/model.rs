@@ -77,6 +77,8 @@ struct Entry {
     id: String,
     area: Option<String>,
     device: Option<String>,
+    /// Ha un nome suo (`en`). Senza, è l'entità principale del suo dispositivo.
+    named: bool,
     hidden: bool,
     decimals: Option<u8>,
 }
@@ -193,6 +195,13 @@ impl House {
     pub fn own_area(&self, entity: &str) -> Option<Option<&str>> {
         let k = self.entries.binary_search_by(|r| r.id.as_str().cmp(entity)).ok()?;
         Some(self.entries[k].area.as_deref())
+    }
+
+    /// L'area di `entity` è quella del suo dispositivo, e si cambia solo lì: un'entità senza nome suo è la principale del
+    /// dispositivo, e il server non le dà un'area sua ("An entity without a name of its own cannot have an area of its
+    /// own", `homeassistant/helpers/entity_registry.py`). La pagina web sposta il dispositivo.
+    pub fn area_is_device(&self, entity: &str) -> bool {
+        self.entries.binary_search_by(|r| r.id.as_str().cmp(entity)).is_ok_and(|k| self.entries[k].device.is_some() && !self.entries[k].named)
     }
 
     pub fn find(&self, id: &str) -> Option<usize> {
@@ -334,6 +343,7 @@ fn entries(l: Json) -> Vec<Entry> {
                 id: string(j, "ei")?,
                 area: string(j, "ai"),
                 device: string(j, "di"),
+                named: j.get("en").is_some(),
                 hidden: j.get("hb") == Some(Json("true")) || j.get("ec").is_some_and(|c| c.0 != "null"),
                 decimals: j.get("dp").and_then(|n| n.number()).map(|n| n as u8),
             })

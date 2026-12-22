@@ -13,6 +13,7 @@ mod abbina;
 mod app;
 mod camera;
 mod catalog;
+mod falls;
 mod files;
 mod fonts;
 #[cfg(feature = "usb-boot")]

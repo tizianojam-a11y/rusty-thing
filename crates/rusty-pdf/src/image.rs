@@ -108,11 +108,19 @@ impl Album {
                 room(full.0 as usize * full.1 as usize * 5 / 4)?;
                 let mut out = None;
                 image.with_stencil(|luma, _| out = Some(luma), Some((w as u32, h as u32)));
-                out.map(|luma| smaller(luma, w, h))
+                out.and_then(|luma| smaller(luma, w, h))
             })?;
             Some(Bitmap { width: plane.width, height: plane.height, dots: Dots::Gray(Vec::new()), alpha: Some(plane) })
         })
     }
+}
+
+/// `n` zeri, se c'è posto.
+fn zeros<T: Clone + Default>(n: usize) -> Option<Vec<T>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(n).ok()?;
+    v.resize(n, T::default());
+    Some(v)
 }
 
 /// C'è posto per `bytes`? Chi scioglie le immagini non lo chiede, e senza posto l'app finisce.
@@ -208,7 +216,7 @@ fn fax(stream: &Stream<'_>, w: usize, h: usize) -> Option<Plane> {
     }
     let swapped = dict.get::<Array<'_>>(DECODE).or_else(|| dict.get::<Array<'_>>(D)).and_then(|a| a.iter::<f32>().next()) == Some(1.0);
     let mut to = Rows {
-        small: Shrink::new(1, (columns as usize, rows as usize), (w, h)),
+        small: Shrink::new(1, (columns as usize, rows as usize), (w, h))?,
         row: vec![0; columns as usize],
         flip: flag(BLACK_IS_1, false) != swapped,
         left: rows,
@@ -239,22 +247,30 @@ fn any(image: &RasterImage<'_>, w: usize, h: usize) -> Option<Bitmap> {
     let dots = image.width() as usize * image.height() as usize;
     let dict = image.stream().dict();
     let bits = dict.get::<u8>(keys::BITS_PER_COMPONENT).or_else(|| dict.get::<u8>(keys::BPC)).unwrap_or(8);
-    room(if bits == 1 { dots * 5 / 4 } else { dots * 6 })?;
+    // Il decodificatore, e poi la copia piccola e i suoi colori: 5 byte a punto disegnato.
+    room(if bits == 1 { dots * 5 / 4 } else { dots * 6 } + w * h * 5)?;
     let mut out = None;
     image.with_rgba(|data, alpha| out = Some((data, alpha)), Some((w as u32, h as u32)));
     let (data, alpha) = out?;
-    let alpha = alpha.map(|a| smaller(a, w, h));
+    let alpha = match alpha {
+        Some(a) => Some(smaller(a, w, h)?),
+        None => None,
+    };
     let (width, height, dots) = match data {
         ImageData::Luma(l) => {
-            let p = smaller(l, w, h);
+            let p = smaller(l, w, h)?;
             (p.width, p.height, Dots::Gray(p.data))
         }
         ImageData::Rgb(rgb) => {
             let (from, to) = fit((rgb.width, rgb.height), w, h);
-            let mut small = Shrink::new(3, from, to);
+            let mut small = Shrink::new(3, from, to)?;
             rgb.data.chunks_exact(from.0 * 3).take(from.1).for_each(|row| small.push(row));
+            drop(rgb);
             let pack = |c: &[u8]| u16::from(c[0] >> 3) << 11 | u16::from(c[1] >> 2) << 5 | u16::from(c[2] >> 3);
-            (to.0, to.1, Dots::Color(small.out.chunks_exact(3).map(pack).collect()))
+            let mut dots = Vec::new();
+            dots.try_reserve_exact(to.0 * to.1).ok()?;
+            dots.extend(small.out.chunks_exact(3).map(pack));
+            (to.0, to.1, Dots::Color(dots))
         }
     };
     Some(Bitmap { width, height, dots, alpha })
@@ -377,14 +393,14 @@ fn fit((fw, fh): (u32, u32), w: usize, h: usize) -> ((usize, usize), (usize, usi
     ((fw, fh), (w.min(fw), h.min(fh)))
 }
 
-fn smaller(luma: LumaData, w: usize, h: usize) -> Plane {
+fn smaller(luma: LumaData, w: usize, h: usize) -> Option<Plane> {
     let (from, to) = fit((luma.width, luma.height), w, h);
     if from == to {
-        return Plane { width: to.0, height: to.1, data: luma.data };
+        return Some(Plane { width: to.0, height: to.1, data: luma.data });
     }
-    let mut small = Shrink::new(1, from, to);
+    let mut small = Shrink::new(1, from, to)?;
     luma.data.chunks_exact(from.0).take(from.1).for_each(|row| small.push(row));
-    Plane { width: to.0, height: to.1, data: small.out }
+    Some(Plane { width: to.0, height: to.1, data: small.out })
 }
 
 /// Rimpicciolisce una riga alla volta: ogni punto è la media dell'area che copre.
@@ -401,10 +417,11 @@ struct Shrink {
 }
 
 impl Shrink {
-    /// `to` non è mai più grande di `from`, e nessuno dei due è zero.
-    fn new(parts: usize, from: (usize, usize), to: (usize, usize)) -> Self {
+    /// `to` non è mai più grande di `from`, e nessuno dei due è zero. `None`: non c'è posto, e l'immagine non si disegna.
+    /// Prima si chiedeva senza rete, e un'immagine ingrandita in un PDF chiudeva l'app (2026-12-22).
+    fn new(parts: usize, from: (usize, usize), to: (usize, usize)) -> Option<Self> {
         let n = to.0 * parts;
-        Self { parts, from, to, thin: vec![0; n], sum: vec![0; n], need: from.1, out: Vec::with_capacity(n * to.1) }
+        Some(Self { parts, from, to, thin: zeros(n)?, sum: zeros(n)?, need: from.1, out: zeros(n * to.1).map(|mut v| { v.clear(); v })? })
     }
 
     fn push(&mut self, row: &[u8]) {
@@ -460,7 +477,7 @@ mod tests {
     fn shrinking_keeps_the_average() {
         for (from, to) in [((7, 5), (7, 5)), ((7, 5), (3, 2)), ((100, 80), (33, 79)), ((2480, 10), (1024, 4)), ((5, 5), (1, 1))] {
             for parts in [1, 3] {
-                let mut s = Shrink::new(parts, from, to);
+                let mut s = Shrink::new(parts, from, to).unwrap();
                 let mut seed = 7u32;
                 let mut total = 0u64;
                 for _ in 0..from.1 {
@@ -478,7 +495,7 @@ mod tests {
 
     #[test]
     fn white_stays_white() {
-        let mut s = Shrink::new(1, (2479, 3507), (1023, 1447));
+        let mut s = Shrink::new(1, (2479, 3507), (1023, 1447)).unwrap();
         (0..3507).for_each(|_| s.push(&[255; 2479]));
         assert!(s.out.len() == 1023 * 1447 && s.out.iter().all(|v| *v == 255));
     }

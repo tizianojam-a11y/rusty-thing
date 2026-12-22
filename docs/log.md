@@ -6,6 +6,30 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-22: il PDF non si chiude più ingrandendo, le cadute restano sulla microSD, i video si scrivono più in fretta
+
+- **PDF**: ingrandendo si chiudeva per memoria finita, in due punti, visti nel log del tablet. Le tessere (i pezzi di pagina
+  già disegnati) contavano su 14 MB, ma il programma letto dalla microSD ne prende 3,3 dei 12 delle app: ora prendono la memoria
+  libera col documento aperto meno 3 MB per disegnare, fino a 6 MB (sul tablet 5 MB su 8,1 liberi). Poi un'immagine dentro la
+  pagina chiedeva 1,1 MB senza guardare se c'erano (`rusty-pdf`, `Shrink::new`): ora se non ci sono quell'immagine non si
+  disegna e l'app resta aperta. Provato sul tablet dall'utente: non si chiude più.
+- **Le cadute sulla microSD** (`fw/system/src/falls.rs`): lontano dal PC il motivo di un riavvio si perdeva. Ora dopo una caduta,
+  o un riavvio che nessuno ha chiesto (calo di tensione, watchdog), si aggiunge una riga a `rusty-thing/cadute.txt`, e a ogni
+  avvio il log mostra le ultime tre. La prima versione, dentro `storage::run`, ha finito la pila del task (16 KB) e il tablet è
+  ripartito tre volte: ora è fuori riga, e la pila libera è quella di prima.
+- **Home Assistant**: lo spostamento di un'entità senza nome suo il server lo rifiuta ("An entity without a name of its own
+  cannot have an area of its own", `homeassistant/helpers/entity_registry.py`): è l'entità principale del suo dispositivo, e
+  sta dove sta lui. Ora "Cambia area" su di lei sposta il dispositivo, come la pagina web; si riconosce perché nel registro non
+  ha `en`. Provato sul tablet dall'utente: funziona. Il motivo di un rifiuto ora va nel log.
+- **Video della camera**: scattavano per colpa della registrazione, non del lettore. I file avevano 193 quadri ripetuti su 247:
+  scrivere un quadro (206 KB) sulla microSD costava 248 ms, e la camera intanto ne dava uno ogni 59 ms. I quadri cominciano
+  a indirizzi non multipli di 4, e il DMA della microSD non li legge da lì: passavano da un passaggio di 4 KB, 8 blocchi per
+  richiesta. Ora il passaggio è di 64 KB in PSRAM (`rusty-sd`): 93 ms a quadro, e in un video di 14 s 154 quadri veri invece
+  di circa 60 (da 4 a 10,6 al secondo). Le app hanno 63 KB di PSRAM in meno, la RAM interna 4 KB in più.
+- **Da fare**: la microSD scrive ancora a 2 MB/s (16 MB in 555 richieste dritte, 17 dal passaggio in 401), contro i 7,5 di
+  una scrittura lunga; servono richieste più grandi. Con questa luce la camera dà 17 quadri al secondo. Il tasto di
+  registrazione risponde poco mentre si gira.
+
 ## 2026-12-22: Home Assistant sposta le cose fra le aree; Foto non si chiude più ingrandendo
 
 - **Home Assistant: le aree si cambiano dal tablet** (`rusty-house::model`, app `house`). Dentro un dispositivo il primo

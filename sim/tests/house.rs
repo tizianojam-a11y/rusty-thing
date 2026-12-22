@@ -77,7 +77,7 @@ fn serve(mut s: TcpStream, heard: Heard) {
             } else if m.contains("device_registry/list") {
                 r#"[{"id":"d1","name":"Faretto","area_id":"sala","disabled_by":null}]"#
             } else if m.contains("entity_registry/list") {
-                r#"{"entities":[{"ei":"light.sala","di":"d1"}]}"#
+                r#"{"entities":[{"ei":"light.sala","di":"d1","en":"Lampada"}]}"#
             } else if m.contains("get_states") {
                 r#"[{"entity_id":"light.sala","state":"off","attributes":{"friendly_name":"Lampada"}},{"entity_id":"sun.sun","state":"above_horizon","attributes":{"friendly_name":"Sole"}}]"#
             } else {

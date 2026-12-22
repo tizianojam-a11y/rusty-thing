@@ -37,9 +37,19 @@ use rusty_ui::{
 };
 use words::{Word, card, explain};
 
-/// La memoria dell'app è 14 MB: il file, le tessere, e ciò che serve a chi legge il formato.
+/// Il file più grande che si apre. Le tessere stanno nella memoria che resta col documento aperto, fino a 6 MB, lasciando
+/// [`DRAWING`] a chi disegna. L'app chiede 14 MB, ma il suo programma, letto dalla microSD, ne prende 3,3 dei 12 delle app:
+/// contare su 14 la chiudeva ingrandendo, quando un disegno non trovava 1 MB (2026-12-22).
 const BIGGEST: usize = 6 << 20;
-const TILES: usize = 9 << 20;
+const TILES: usize = 6 << 20;
+const DRAWING: usize = 3 << 20;
+/// Le tessere di uno schermo: quelle che si vedono si tengono comunque.
+const LEAST: usize = 3 << 19;
+
+/// Quanta memoria per le tessere, con `memory` (in uso, in tutto) a documento aperto.
+fn tile_room((used, total): (usize, usize)) -> usize {
+    total.saturating_sub(used).saturating_sub(DRAWING).clamp(LEAST, TILES)
+}
 
 const fn button(y: i32) -> Rect {
     Rect::new(12, y, 72, 72)
@@ -71,9 +81,8 @@ enum View {
 struct Reader {
     desk: Desk,
     view: View,
-    /// Il documento aperto, e quanto è grande.
+    /// Il documento aperto.
     path: String,
-    size: usize,
     /// Aperta per un documento: indietro vuol dire fuori.
     direct: bool,
     recent: Vec<Recent>,
@@ -99,7 +108,6 @@ impl Reader {
             desk: Desk::new(app),
             view: View::Recent,
             path: String::new(),
-            size: 0,
             direct: app.document.is_some(),
             recent: recent::load(),
             names: Vec::new(),
@@ -177,7 +185,9 @@ impl Reader {
     fn opened(&mut self, how: Result<Vec<(f32, f32)>, Trouble>) {
         match how {
             Ok(sizes) => {
-                let room = (TILES - self.size).min(6 << 20);
+                let memory = rusty_sdk::memory();
+                let room = tile_room(memory);
+                rusty_sdk::log!("pdf: {} pagine, tessere fino a {} KB; memoria libera {} KB su {}", sizes.len(), room >> 10, memory.1.saturating_sub(memory.0) >> 10, memory.1 >> 10);
                 let mut p = Pages::new(sizes, room);
                 if let Some(r) = self.recent.iter().find(|r| r.path == self.path) {
                     p.set_zoom(r.zoom, (VIEW.x, 0), &mut self.desk.dirty);
@@ -330,7 +340,7 @@ impl Scene for Reader {
             }
             View::Opening(task, size) => match files::poll(task) {
                 Some(Ok(bytes)) => {
-                    (*size, self.size) = (bytes.len(), bytes.len());
+                    *size = bytes.len();
                     press::order(Order::Open(bytes));
                 }
                 Some(Err(e)) => self.wrong(card(e)),
@@ -498,4 +508,18 @@ pub fn main(app: App) {
     rusty_pdf::photos_by(rusty_sdk::jpeg::decode);
     let reader = Reader::new(&app);
     rusty_desk::run(app, reader);
+}
+
+#[cfg(test)]
+mod room {
+    use super::tile_room;
+
+    #[test]
+    fn le_tessere_lasciano_posto_a_chi_disegna() {
+        // Come sul tablet: 8,6 MB in tutto, 2 col documento aperto. Restano 3 MB a chi disegna.
+        assert_eq!(tile_room((2 << 20, 8806 << 10)), (8806 << 10) - (5 << 20));
+        // Con tanta memoria, al più 6 MB; con poca, almeno uno schermo.
+        assert_eq!(tile_room((0, 64 << 20)), 6 << 20);
+        assert_eq!(tile_room((8 << 20, 8 << 20)), 3 << 19);
+    }
 }

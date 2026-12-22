@@ -293,8 +293,11 @@ fn spostare_fra_le_aree() {
     let result = |id: u32, r: &str| format!(r#"{{"id":{id},"type":"result","success":true,"result":{r}}}"#);
     h.message(&result(2, r#"[{"area_id":"sala","name":"Salotto"},{"area_id":"cucina","name":"Cucina"}]"#));
     h.message(&result(3, r#"[{"id":"d1","name":"Lampada","area_id":"cucina","disabled_by":null}]"#));
-    h.message(&result(4, r#"{"entities":[{"ei":"light.cucina","di":"d1"},{"ei":"sensor.salotto","ai":"sala"}]}"#));
+    h.message(&result(4, r#"{"entities":[{"ei":"light.cucina","di":"d1","en":"Luce"},{"ei":"sensor.salotto","ai":"sala"},{"ei":"switch.presa","di":"d1"}]}"#));
     h.message(&result(5, STATES));
+    // Senza nome suo è l'entità principale del dispositivo: la sua area è quella del dispositivo.
+    assert!(h.area_is_device("switch.presa"));
+    assert!(!h.area_is_device("light.cucina") && !h.area_is_device("sensor.salotto") && !h.area_is_device("climate.casa"));
     let area = |h: &House, id: &str| h.entities[h.find(id).unwrap()].area.map(|a| h.areas[a].name.clone());
     assert_eq!(area(&h, "light.cucina").as_deref(), Some("Cucina"));
     // I comandi come li vuole il server: un'area, o nessuna.
