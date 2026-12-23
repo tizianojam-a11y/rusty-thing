@@ -1,4 +1,5 @@
-//! Configurazioni costruite a mano secondo i campi delle strutture di audio.h e audio-v2.h: non vengono da cuffie vere.
+//! Configurazioni costruite a mano secondo i campi delle strutture di audio.h e audio-v2.h. Le prime due sono inventate,
+//! quella Apple viene da un dispositivo vero.
 
 extern crate std;
 use super::*;
@@ -224,4 +225,103 @@ fn formati() {
     let mut small = [0xffu8; 6];
     assert_eq!(pack(&frames, 3, 2, &mut small), 6);
     assert_eq!(small, [0x34, 0x12, 0xfe, 0xff, 0, 0]);
+}
+
+/// L'adattatore Apple da USB-C a jack 3,5 mm (05ac:110a), configurazione 1, ricostruito campo per campo da un `lsusb -v`
+/// pubblico (linux-hardware.org, sonda 4d32ae8341): UAC2 a piena velocità, uscita dichiarata "cuffie col microfono"
+/// (0x0402), volume prima di un mixer, endpoint sincroni senza ritorno, due interfacce HID per i tasti.
+/// Le EarPods USB-C (05ac:110b, sonda adbbf86d12) hanno la configurazione 1 identica, campo per campo.
+fn apple_usb_c() -> Vec<u8> {
+    let le = |v: u32| v.to_le_bytes();
+    let fu = |id: u8, source: u8, controls: &[u32]| {
+        let mut d = std::vec![(6 + controls.len() * 4) as u8, CS_INTERFACE, FEATURE_UNIT, id, source];
+        for &c in controls {
+            d.extend(le(c));
+        }
+        d.push(0);
+        d
+    };
+    let it = |id: u8, kind: u16, assoc: u8, clock: u8, channels: u8, config: u32| {
+        let mut d = std::vec![17, CS_INTERFACE, INPUT_TERMINAL, id, kind as u8, (kind >> 8) as u8, assoc, clock, channels];
+        d.extend(le(config));
+        d.extend([0, 0, 0, 0]);
+        d
+    };
+    let ot = |id: u8, kind: u16, assoc: u8, source: u8, clock: u8| {
+        std::vec![12, CS_INTERFACE, OUTPUT_TERMINAL, id, kind as u8, (kind >> 8) as u8, assoc, source, clock, 0, 0, 0]
+    };
+    let general = |link: u8, channels: u8, config: u32| {
+        let mut g = std::vec![16, CS_INTERFACE, AS_GENERAL, link, 0x05, FORMAT_TYPE_I];
+        g.extend(le(1));
+        g.push(channels);
+        g.extend(le(config));
+        g.push(0);
+        g
+    };
+    let stream = |number: u8, alt: u8, link: u8, channels: u8, config: u32, subslot: u8, bits: u8, ep: u8, size: u16| {
+        std::vec![
+            interface(number, alt, 1, STREAMING, PROTOCOL_V2),
+            general(link, channels, config),
+            std::vec![6, CS_INTERFACE, FORMAT_TYPE, FORMAT_TYPE_I, subslot, bits],
+            // Isocrono, sincrono, dati (bmAttributes 13), ogni quadro.
+            std::vec![7, ENDPOINT, ep, 0x0d, size as u8, (size >> 8) as u8, 1],
+            std::vec![8, CS_ENDPOINT, EP_GENERAL, 0, 0, 1, 0x64, 0],
+        ]
+        .concat()
+    };
+    let hid = |number: u8, ep: u8| {
+        std::vec![
+            std::vec![9, INTERFACE, number, 0, 1, 3, 0, 0, 0],
+            std::vec![9, 0x21, 0x11, 0x01, 0, 1, 0x22, 0x40, 0],
+            std::vec![7, ENDPOINT, ep, 0x03, 0x40, 0, 1],
+        ]
+        .concat()
+    };
+    config(&[
+        std::vec![8, 0x0b, 0, 3, AUDIO, 0, PROTOCOL_V2, 0],
+        interface(0, 0, 1, CONTROL, PROTOCOL_V2),
+        std::vec![9, CS_INTERFACE, 0x01, 0x00, 0x02, 4, 0x91, 0x00, 0],
+        it(1, 0x0101, 0, 9, 2, 3),
+        fu(2, 8, &[0x3, 0xc, 0xc]),
+        ot(3, 0x0402, 4, 2, 9),
+        it(4, 0x0402, 3, 10, 1, 4),
+        fu(5, 4, &[0x3, 0xc]),
+        ot(6, 0x0101, 0, 5, 10),
+        fu(7, 4, &[0x3, 0xc]),
+        // Mixer 8: due ingressi (1 e 7), due canali; un byte di controlli del mixer.
+        std::vec![16, CS_INTERFACE, MIXER_UNIT, 8, 2, 1, 7, 2, 3, 0, 0, 0, 0, 0, 0, 0],
+        std::vec![8, CS_INTERFACE, CLOCK_SOURCE, 9, 7, 7, 0, 0],
+        std::vec![8, CS_INTERFACE, CLOCK_SOURCE, 10, 7, 7, 0, 0],
+        std::vec![7, ENDPOINT, 0x81, 0x03, 6, 0, 1],
+        interface(1, 0, 0, STREAMING, PROTOCOL_V2),
+        stream(1, 1, 1, 2, 3, 3, 24, 0x02, 0x120),
+        stream(1, 2, 1, 2, 3, 2, 16, 0x02, 0xc0),
+        interface(2, 0, 0, STREAMING, PROTOCOL_V2),
+        stream(2, 1, 6, 1, 4, 2, 16, 0x83, 0x60),
+        stream(2, 2, 6, 1, 4, 3, 24, 0x83, 0x90),
+        hid(3, 0x85),
+        hid(4, 0x86),
+    ])
+}
+
+#[test]
+fn adattatore_apple_usb_c() {
+    let dev = Device::parse(&[18, DEVICE, 0x01, 0x02, 0xef, 2, 1, 64, 0xac, 0x05, 0x0a, 0x11, 0x50, 0x26, 1, 2, 3, 3]).unwrap();
+    assert_eq!((dev.vendor, dev.product, dev.usb, dev.class, dev.max_packet0, dev.configurations), (0x05ac, 0x110a, 0x0201, 0xef, 64, 3));
+    let c = apple_usb_c();
+    assert_eq!(config_length(&c[..9]).unwrap().1, 1);
+    let s = speaker(&c).unwrap();
+    assert_eq!(s.version, Version::Two);
+    assert_eq!((s.control, s.interface, s.alt), (0, 1, 2));
+    assert_eq!((s.channels, s.bytes, s.bits), (2, 2, 16));
+    assert_eq!(s.data, Endpoint { address: 0x02, max_packet: 192, extra: 0, interval: 1 });
+    assert_eq!((s.sync, s.feedback), (Sync::Sync, None));
+    assert_eq!(s.clock, Some(9));
+    // Il volume sta prima del mixer: muto generale, volume per canale.
+    assert_eq!(s.volume, Some(Volume { unit: 2, mute: Some(0), level: Some(1) }));
+    assert_eq!(s.terminal, 0x0402);
+    assert_eq!(s.data.period_us(false), 1000);
+    // Sincrono a piena velocità: 48 quadri per pacchetto, sempre, e stanno nei 192 byte.
+    let mut pace = Pace::new(RATE, 1000, 192 / s.frame_bytes());
+    assert!((0..1000).all(|_| pace.frames() == 48));
 }

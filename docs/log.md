@@ -27,6 +27,11 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
   il log dice pacchetti e quadri al secondo, silenzi, quadri tolti o ripetuti e ritorni.
 - **Un dubbio del driver**: confronta il periodo in quadri con il contatore del controllore, che ad alta velocità conta
   i microquadri. Il periodo gli si dà già convertito; i pacchetti al secondo nel log diranno se è giusto.
+- **Cuffie Apple** (quelle della prima prova): EarPods USB-C 05ac:110b e adattatore 05ac:110a hanno la stessa
+  configurazione 1, letta da due `lsusb -v` pubblici su linux-hardware.org. UAC2 a piena velocità, tre configurazioni (la
+  2 e la 3 sono UAC3: si usa la 1), uscita "cuffie col microfono" (0x0402), volume prima di un mixer, orologio 9
+  programmabile, 16 bit stereo in pacchetti sincroni da 192 byte, nessun ritorno. Ricostruita come prova in `rusty-uac`:
+  la sceglie giusta (10 prove su 10). Il volume dell'hardware non si tocca: se all'inizio è al minimo, lo dirà il log.
 - Da provare: tutto sulla scheda. Un rischio solo: la corrente. Dal PC la scheda era già al limite (vedi
   [hardware.md](hardware.md#guasti)); le cuffie aggiungono qualche decina di mA. Nella prova: porta USB 3 del PC e luce bassa.
   Un hub in mezzo non va: il driver non parla con gli hub.
