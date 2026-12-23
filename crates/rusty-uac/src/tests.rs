@@ -272,6 +272,7 @@ fn apple_usb_c() -> Vec<u8> {
     let hid = |number: u8, ep: u8| {
         std::vec![
             std::vec![9, INTERFACE, number, 0, 1, 3, 0, 0, 0],
+            // La lunghezza del descrittore dei rapporti (0x40) è inventata: quel lsusb non lo leggeva.
             std::vec![9, 0x21, 0x11, 0x01, 0, 1, 0x22, 0x40, 0],
             std::vec![7, ENDPOINT, ep, 0x03, 0x40, 0, 1],
         ]
@@ -362,4 +363,51 @@ fn dal_microfono_al_mono() {
     assert_eq!(out[0], 0x1800);
     // Più campioni che spazio.
     assert_eq!(unpack(&[0u8; 20], 1, 2, &mut out), 4);
+}
+
+#[test]
+fn interfacce_dei_tasti() {
+    let (list, n) = hid::interfaces(&apple_usb_c());
+    assert_eq!(n, 2);
+    assert_eq!(list[0], hid::Interface { number: 3, endpoint: 0x85, max_packet: 64, interval: 1, report_length: 0x40 });
+    assert_eq!(list[1].number, 4);
+    assert_eq!(setup::report_descriptor(3, 0x40), [0x81, 6, 0, 0x22, 3, 0, 0x40, 0]);
+    assert_eq!(setup::set_idle(3), [0x21, 0x0a, 0, 0, 3, 0, 0, 0]);
+}
+
+#[test]
+fn tasti_a_bit() {
+    // Consumer Control: volume su, giù, muto, play in 4 bit, poi 4 bit di riempimento.
+    let d = [
+        0x05, 0x0c, 0x09, 0x01, 0xa1, 0x01, 0x15, 0x00, 0x25, 0x01, 0x09, 0xe9, 0x09, 0xea, 0x09, 0xe2, 0x09, 0xcd, 0x75, 0x01,
+        0x95, 0x04, 0x81, 0x02, 0x95, 0x04, 0x81, 0x01, 0xc0,
+    ];
+    let k = hid::Keys::parse(&d).unwrap();
+    assert_eq!(k.read(&[0b0001]), hid::Pressed { up: true, ..Default::default() });
+    assert_eq!(k.read(&[0b0010]), hid::Pressed { down: true, ..Default::default() });
+    assert_eq!(k.read(&[0b1100]), hid::Pressed { mute: true, play: true, ..Default::default() });
+    assert!(!k.read(&[0b1111_0000]).any());
+    assert!(!k.read(&[]).any());
+}
+
+#[test]
+fn tasti_a_elenco_con_numero() {
+    // Prima un rapporto 1 di un'altra pagina (tastiera, 8 bit), poi il 2: un posto da 16 bit col numero del tasto.
+    let d = [
+        0x05, 0x07, 0x85, 0x01, 0x75, 0x08, 0x95, 0x01, 0x81, 0x00, // pagina tastiera, rapporto 1
+        0x05, 0x0c, 0x09, 0x01, 0xa1, 0x01, 0x85, 0x02, 0x19, 0x00, 0x2a, 0x3c, 0x02, 0x15, 0x00, 0x26, 0x3c, 0x02, 0x95, 0x01,
+        0x75, 0x10, 0x81, 0x00, 0xc0,
+    ];
+    let k = hid::Keys::parse(&d).unwrap();
+    assert_eq!(k.read(&[2, 0xe9, 0x00]), hid::Pressed { up: true, ..Default::default() });
+    assert_eq!(k.read(&[2, 0xcd, 0x00]), hid::Pressed { play: true, ..Default::default() });
+    assert!(!k.read(&[2, 0, 0]).any());
+    // Lo stesso valore nel rapporto 1 non è un tasto Consumer.
+    assert!(!k.read(&[1, 0xe9]).any());
+    // Senza tasti Consumer, niente.
+    assert_eq!(hid::Keys::parse(&d[..10]), None);
+    // Descrittori rotti non fanno danni.
+    for cut in 0..d.len() {
+        let _ = hid::Keys::parse(&d[..cut]);
+    }
 }

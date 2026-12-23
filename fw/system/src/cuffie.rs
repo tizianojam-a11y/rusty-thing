@@ -24,7 +24,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
     task::{Context, Poll, Waker},
 };
-use embassy_futures::select::{Either3, select3};
+use embassy_futures::select::{Either, Either4, select, select4};
 use critical_section::Mutex;
 use embassy_usb_driver::{
     EndpointInfo, EndpointInterval, EndpointType, Speed,
@@ -121,6 +121,9 @@ pub fn give(block: &[i16]) {
 struct Clock;
 
 static NEXT: Mutex<Cell<u64>> = Mutex::new(Cell::new(u64::MAX));
+/// Quante volte [`run`] ha ripassato le future, e i microsecondi che ci ha messo: il costo del task, per il registro.
+static POLLS: AtomicU32 = AtomicU32::new(0);
+static BUSY: AtomicU32 = AtomicU32::new(0);
 
 impl embassy_time_driver::Driver for Clock {
     fn now(&self) -> u64 {
@@ -145,7 +148,11 @@ fn run<F: Future>(f: F) -> F::Output {
     let mut f = pin!(f);
     loop {
         critical_section::with(|cs| NEXT.borrow(cs).set(u64::MAX));
-        if let Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+        let start = rt::now();
+        let done = f.as_mut().poll(&mut cx);
+        BUSY.fetch_add((rt::now() - start) as u32, Ordering::Relaxed);
+        POLLS.fetch_add(1, Ordering::Relaxed);
+        if let Poll::Ready(v) = done {
             return v;
         }
         let at = critical_section::with(|cs| NEXT.borrow(cs).get());
@@ -241,7 +248,16 @@ fn interval(speed: Speed, b_interval: u8) -> EndpointInterval {
     }
 }
 
-/// Enumera, prepara e fa suonare. Torna quando il dispositivo se ne va o sbaglia.
+/// Un periodo di `ms` millisecondi per un endpoint periodico, con la stessa correzione di [`interval`] ad alta velocità.
+fn every_ms(speed: Speed, ms: u32) -> EndpointInterval {
+    match speed {
+        Speed::High => EndpointInterval::from_microframes(ms * 8 * 8),
+        _ => EndpointInterval::from_microframes(ms * 8),
+    }
+}
+
+/// Enumera, prepara e fa lavorare le cuffie: uscita, microfono e tasti, ognuno se c'è. Torna quando il dispositivo se
+/// ne va o sbaglia.
 async fn attach<A: UsbHostAllocator<'static>>(alloc: &A, speed: Speed) -> Result<(), Why> {
     let high = speed == Speed::High;
     let mut buf = [0u8; 1024];
@@ -274,16 +290,18 @@ async fn attach<A: UsbHostAllocator<'static>>(alloc: &A, speed: Speed) -> Result
     if (total as usize) > buf.len() {
         warn!("cuffie: configurazione di {total} byte, lette le prime {n}");
     }
-    let speaker = match rusty_uac::speaker(&buf[..n]) {
-        Ok(s) => s,
+    let config = &buf[..n];
+    let speaker = match rusty_uac::speaker(config) {
+        Ok(s) => {
+            describe("uscita", &s, high);
+            Some(s)
+        }
         Err(why) => {
-            info!("cuffie: nessuna uscita audio da usare ({why:?}); configurazione di {n} byte");
-            dump(&buf[..n]);
-            return Err(Why("non sono cuffie che si sanno usare", Fault::Plain));
+            info!("cuffie: nessuna uscita da usare ({why:?})");
+            None
         }
     };
-    describe("uscita", &speaker, high);
-    let mic = match rusty_uac::microphone(&buf[..n]) {
+    let mic = match rusty_uac::microphone(config) {
         Ok(m) => {
             describe("microfono", &m, high);
             Some(m)
@@ -293,37 +311,99 @@ async fn attach<A: UsbHostAllocator<'static>>(alloc: &A, speed: Speed) -> Result
             None
         }
     };
+    if speaker.is_none() && mic.is_none() {
+        info!("cuffie: configurazione di {n} byte");
+        dump("config", config);
+        return Err(Why("niente audio che si sa usare", Fault::Plain));
+    }
+    let (hids, hid_count) = rusty_uac::hid::interfaces(config);
     ep0.control_out(&setup::set_configuration(value), &[]).await.at("SET_CONFIGURATION rifiutato")?;
-    volume(&mut ep0, &speaker).await;
+
+    // I tasti: il primo descrittore dei rapporti che ne ha.
+    let mut keys = None;
+    for h in &hids[..hid_count] {
+        let len = (h.report_length as usize).min(buf.len());
+        match ep0.control_in(&setup::report_descriptor(h.number, len as u16), &mut buf[..len]).await {
+            Ok(got) => {
+                info!("cuffie: interfaccia HID {}, endpoint {:#04x}, rapporti in {got} byte", h.number, h.endpoint);
+                dump("rapporti", &buf[..got]);
+                match rusty_uac::hid::Keys::parse(&buf[..got]) {
+                    Some(k) if keys.is_none() => {
+                        let _ = ep0.control_out(&setup::set_idle(h.number), &[]).await;
+                        keys = Some((*h, k));
+                    }
+                    Some(_) => {}
+                    None => info!("cuffie: interfaccia HID {} senza tasti del volume", h.number),
+                }
+            }
+            Err(e) => warn!("cuffie: descrittore dei rapporti dell'interfaccia {} illeggibile ({e:?})", h.number),
+        }
+    }
+
+    let level = match &speaker {
+        Some(s) => volume(&mut ep0, s).await,
+        None => None,
+    };
     if let Some(m) = &mic {
         volume(&mut ep0, m).await;
     }
-    ep0.control_out(&setup::set_interface(speaker.interface, speaker.alt), &[]).await.at("SET_INTERFACE rifiutato")?;
-    rate(&mut ep0, &speaker).await;
 
-    let data_info = EndpointInfo::new(speaker.data.address.into(), EndpointType::Isochronous, speaker.data.max_packet, interval(speed, speaker.data.interval));
-    let mut data = alloc.alloc_pipe::<pipe::Isochronous, pipe::Out>(ADDRESS, &data_info, None).at("nessun canale per i dati")?;
-    let mut back = match speaker.feedback {
-        Some(fb) => {
+    // L'uscita: impostazione alternativa, frequenza, canali.
+    let mut data = None;
+    let mut back = None;
+    let mut pace = Pace::new(rusty_uac::RATE, 1000, 1);
+    if let Some(s) = &speaker {
+        ep0.control_out(&setup::set_interface(s.interface, s.alt), &[]).await.at("SET_INTERFACE rifiutato")?;
+        rate(&mut ep0, s).await;
+        let info = EndpointInfo::new(s.data.address.into(), EndpointType::Isochronous, s.data.max_packet, interval(speed, s.data.interval));
+        data = Some(alloc.alloc_pipe::<pipe::Isochronous, pipe::Out>(ADDRESS, &info, None).at("nessun canale per i dati")?);
+        if let Some(fb) = s.feedback {
             let info = EndpointInfo::new(fb.address.into(), EndpointType::Isochronous, fb.max_packet, interval(speed, fb.interval));
-            Some(alloc.alloc_pipe::<pipe::Isochronous, pipe::In>(ADDRESS, &info, None).at("nessun canale per il ritorno")?)
+            back = Some(alloc.alloc_pipe::<pipe::Isochronous, pipe::In>(ADDRESS, &info, None).at("nessun canale per il ritorno")?);
+        }
+        let frame = s.frame_bytes();
+        let most = (s.data.max_packet as usize / frame).min(FRAMES).min(PACKET / frame);
+        let period = s.data.period_us(high);
+        pace = Pace::new(rusty_uac::RATE, period, most);
+        info!("cuffie: {} quadri ogni {period} us, al più {most} in un pacchetto", rusty_uac::RATE as u64 * period as u64 / 1_000_000);
+    }
+    let mut ear = match &mic {
+        Some(m) => {
+            let info = EndpointInfo::new(m.data.address.into(), EndpointType::Isochronous, m.data.max_packet, interval(speed, m.data.interval));
+            Some(alloc.alloc_pipe::<pipe::Isochronous, pipe::In>(ADDRESS, &info, None).at("nessun canale per il microfono")?)
         }
         None => None,
     };
-    let frame = speaker.frame_bytes();
-    let most = (speaker.data.max_packet as usize / frame).min(FRAMES).min(PACKET / frame);
-    let period = speaker.data.period_us(high);
-    let pace = Cell::new(Pace::new(rusty_uac::RATE, period, most));
-    info!("cuffie: {} quadri ogni {period} us, al più {most} in un pacchetto", rusty_uac::RATE as u64 * period as u64 / 1_000_000);
+    // I tasti si guardano ogni 16 ms invece che a ogni quadro: basta per un dito, e sono 16 volte meno interruzioni.
+    let mut buttons = match keys {
+        Some((h, k)) => {
+            let info = EndpointInfo::new(h.endpoint.into(), EndpointType::Interrupt, h.max_packet, every_ms(speed, 16));
+            Some((alloc.alloc_pipe::<pipe::Interrupt, pipe::In>(ADDRESS, &info, None).at("nessun canale per i tasti")?, k, h.max_packet))
+        }
+        None => None,
+    };
 
     RING.clear();
-    ON.store(true, Ordering::Release);
+    if speaker.is_some() {
+        ON.store(true, Ordering::Release);
+    }
+    let pace = Cell::new(pace);
     let stats = Stats::default();
-    let out = send(&mut data, &speaker, &pace, &stats);
-    let fb = listen(back.as_mut(), high, &pace, &stats);
-    let ear = record(alloc, &mut ep0, mic, speed);
-    let e = match select3(out, fb, ear).await {
-        Either3::First(e) | Either3::Second(e) | Either3::Third(e) => e,
+    let ask = Ask::default();
+    let open = Cell::new(false);
+    let play = async {
+        match (data.as_mut(), &speaker) {
+            (Some(d), Some(s)) => match select(send(d, s, &pace, &stats), listen(back.as_mut(), high, &pace, &stats)).await {
+                Either::First(e) | Either::Second(e) => e,
+            },
+            _ => core::future::pending().await,
+        }
+    };
+    let control = manage(&mut ep0, speaker.as_ref(), level, mic.as_ref(), &ask, &open);
+    let hear = hear(ear.as_mut(), mic.as_ref(), &open);
+    let press = press(buttons.as_mut(), &ask);
+    let e = match select4(play, control, hear, press).await {
+        Either4::First(e) | Either4::Second(e) | Either4::Third(e) | Either4::Fourth(e) => e,
     };
     ON.store(false, Ordering::Release);
     HEARING.store(false, Ordering::Release);
@@ -379,8 +459,8 @@ fn describe(what: &str, s: &Stream, high: bool) {
     info!("cuffie: {what}: frequenze {:?}, orologio {:?}, volume {:?}", s.rates, s.clock, s.volume);
 }
 
-/// La configurazione in esadecimale, per capire un dispositivo che non si sa usare: sono solo descrittori USB.
-fn dump(bytes: &[u8]) {
+/// Descrittori in esadecimale, per capire un dispositivo che non si sa usare: sono solo descrittori USB.
+fn dump(what: &str, bytes: &[u8]) {
     for (i, line) in bytes.chunks(32).enumerate() {
         let mut hex = [0u8; 96];
         let mut n = 0;
@@ -391,41 +471,38 @@ fn dump(bytes: &[u8]) {
             hex[n + 2] = b' ';
             n += 3;
         }
-        info!("cuffie: config {:3}: {}", i * 32, core::str::from_utf8(&hex[..n]).unwrap_or(""));
+        info!("cuffie: {what} {:3}: {}", i * 32, core::str::from_utf8(&hex[..n]).unwrap_or(""));
     }
 }
 
-/// Toglie il muto e scrive nel registro il volume: il livello non si cambia, quello delle cuffie resta.
-async fn volume<P: UsbPipe<pipe::Control, pipe::InOut>>(ep0: &mut P, s: &Stream) {
+/// Il volume dell'hardware di un flusso, in 1/256 dB.
+#[derive(Clone, Copy, Debug)]
+struct Level {
+    unit: u8,
+    /// 0: il canale generale; 1: dal primo a `channels`.
+    first: u8,
+    channels: u8,
+    now: i16,
+    least: i16,
+    most: i16,
+    /// Quanto sposta un tasto.
+    step: i16,
+}
+
+impl Level {
+    fn channels(&self) -> core::ops::RangeInclusive<u8> {
+        if self.first == 0 { 0..=0 } else { 1..=self.channels.max(1) }
+    }
+}
+
+/// Toglie il muto e legge il volume. Il livello resta quello delle cuffie, tranne se è al minimo (non si sentirebbe
+/// niente, e il sistema non ha un volume generale): allora va a metà. Torna il volume, se si legge.
+async fn volume<P: UsbPipe<pipe::Control, pipe::InOut>>(ep0: &mut P, s: &Stream) -> Option<Level> {
     let Some(v) = s.volume else {
         info!("cuffie: niente muto né volume da regolare");
-        return;
+        return None;
     };
     let channels = |first: u8| if first == 0 { 0..=0 } else { 1..=s.channels.max(1) };
-    if let Some(level) = v.level {
-        let mut b = [0u8; 8];
-        let read = |ask| {
-            let setup = setup::get_feature(s.version, setup::VOLUME, ask, level, v.unit, s.control);
-            (setup, setup[6] as usize)
-        };
-        let (now, n) = read(setup::Ask::Now);
-        let cur = ep0.control_in(&now, &mut b[..n]).await.ok().map(|_| i16::from_le_bytes([b[0], b[1]]));
-        let (range, n) = read(setup::Ask::Most);
-        let (least, most) = match ep0.control_in(&range, &mut b[..n]).await {
-            // UAC2: quanti intervalli, poi minimo, massimo e passo.
-            Ok(_) if s.version == Version::Two => (Some(i16::from_le_bytes([b[2], b[3]])), Some(i16::from_le_bytes([b[4], b[5]]))),
-            Ok(_) => {
-                let most = i16::from_le_bytes([b[0], b[1]]);
-                let (min, n) = read(setup::Ask::Least);
-                let least = ep0.control_in(&min, &mut b[..n]).await.ok().map(|_| i16::from_le_bytes([b[0], b[1]]));
-                (least, Some(most))
-            }
-            Err(_) => (None, None),
-        };
-        // In 1/256 di dB: si scrive in decimi.
-        let db = |v: Option<i16>| v.map(|v| v as i32 * 10 / 256);
-        info!("cuffie: volume {:?} decimi di dB (da {:?} a {:?}), unità {} canale {level}", db(cur), db(least), db(most), v.unit);
-    }
     if let Some(first) = v.mute {
         for channel in channels(first) {
             if let Err(e) = ep0.control_out(&setup::set_feature(setup::MUTE, channel, v.unit, s.control), &[0]).await {
@@ -433,6 +510,58 @@ async fn volume<P: UsbPipe<pipe::Control, pipe::InOut>>(ep0: &mut P, s: &Stream)
             }
         }
     }
+    let first = v.level?;
+    let mut b = [0u8; 8];
+    let read = |ask| {
+        let setup = setup::get_feature(s.version, setup::VOLUME, ask, first, v.unit, s.control);
+        (setup, setup[6] as usize)
+    };
+    let word = |b: &[u8], i: usize| i16::from_le_bytes([b[i], b[i + 1]]);
+    let (now, n) = read(setup::Ask::Now);
+    let now = ep0.control_in(&now, &mut b[..n]).await.ok().map(|_| word(&b, 0));
+    let (range, n) = read(setup::Ask::Most);
+    // UAC2: quanti intervalli, poi minimo, massimo e passo. UAC1: il massimo, e il minimo a parte.
+    let (least, most, res) = match ep0.control_in(&range, &mut b[..n]).await {
+        Ok(_) if s.version == Version::Two => (Some(word(&b, 2)), Some(word(&b, 4)), word(&b, 6)),
+        Ok(_) => {
+            let most = word(&b, 0);
+            let (min, n) = read(setup::Ask::Least);
+            (ep0.control_in(&min, &mut b[..n]).await.ok().map(|_| word(&b, 0)), Some(most), 0)
+        }
+        Err(_) => (None, None, 0),
+    };
+    let db = |v: i16| v as i32 * 10 / 256;
+    let (Some(now), Some(least), Some(most)) = (now, least, most) else {
+        info!("cuffie: volume {now:?} (da {least:?} a {most:?}) in 1/256 di dB, unità {} canale {first}: non si regola", v.unit);
+        return None;
+    };
+    // Un tasto: un sedicesimo della scala, non meno di un passo delle cuffie né di mezzo dB.
+    let step = (((most as i32 - least as i32) / 16).max(res as i32).max(128)) as i16;
+    let mut level = Level { unit: v.unit, first, channels: s.channels, now, least, most, step };
+    info!("cuffie: volume {} decimi di dB (da {} a {}, un tasto {}), unità {} canale {first}", db(now), db(least), db(most), db(step), v.unit);
+    if now <= least {
+        let mid = ((least as i32 + most as i32) / 2) as i16;
+        if set_level(ep0, s, &mut level, mid).await {
+            info!("cuffie: era al minimo, ora a {} decimi di dB", db(level.now));
+        }
+    }
+    Some(level)
+}
+
+/// Mette il volume su tutti i canali del livello; dice se le cuffie l'hanno preso.
+async fn set_level<P: UsbPipe<pipe::Control, pipe::InOut>>(ep0: &mut P, s: &Stream, level: &mut Level, to: i16) -> bool {
+    let to = to.clamp(level.least, level.most);
+    let mut ok = true;
+    for channel in level.channels() {
+        if let Err(e) = ep0.control_out(&setup::set_feature(setup::VOLUME, channel, level.unit, s.control), &to.to_le_bytes()).await {
+            warn!("cuffie: il volume del canale {channel} non si cambia ({e:?})");
+            ok = false;
+        }
+    }
+    if ok {
+        level.now = to;
+    }
+    ok
 }
 
 /// Chiede 48 kHz e rilegge.
@@ -590,49 +719,110 @@ async fn pause(us: u64) {
     .await
 }
 
-/// Il microfono delle cuffie: aspetta che un'app voglia ascoltare, accende il flusso, mette i campioni nel tubo finché
-/// serve, poi lo spegne. Senza microfono non torna mai; torna solo se le cuffie se ne vanno.
-async fn record<A: UsbHostAllocator<'static>, P: UsbPipe<pipe::Control, pipe::InOut>>(alloc: &A, ep0: &mut P, mic: Option<Stream>, speed: Speed) -> PipeError {
-    let Some(m) = mic else {
-        return core::future::pending().await;
-    };
-    let info = EndpointInfo::new(m.data.address.into(), EndpointType::Isochronous, m.data.max_packet, interval(speed, m.data.interval));
-    let mut stream = match alloc.alloc_pipe::<pipe::Isochronous, pipe::In>(ADDRESS, &info, None) {
-        Ok(p) => p,
-        Err(e) => {
-            warn!("cuffie: nessun canale per il microfono ({e:?})");
-            return core::future::pending().await;
+/// Le richieste dei tasti a chi tiene l'endpoint 0.
+#[derive(Default)]
+struct Ask {
+    /// Passi di volume da fare (su positivi, giù negativi).
+    steps: Cell<i32>,
+    /// Il muto da invertire.
+    mute: Cell<bool>,
+}
+
+/// Chi parla con l'endpoint 0 dopo l'avvio: è uno solo, così due richieste non si incrociano. Ogni 10 ms guarda i tasti
+/// (volume, muto) e se un'app vuole il microfono (lo accende e lo spegne: [`hear`] legge i pacchetti). Ogni 10 s scrive
+/// nel registro quanto costa il task. Torna solo se le cuffie se ne vanno.
+async fn manage<P: UsbPipe<pipe::Control, pipe::InOut>>(ep0: &mut P, speaker: Option<&Stream>, mut level: Option<Level>, mic: Option<&Stream>, ask: &Ask, open: &Cell<bool>) -> PipeError {
+    let mut muted = false;
+    let mut since = rt::now();
+    let (polls0, busy0) = (POLLS.load(Ordering::Relaxed), BUSY.load(Ordering::Relaxed));
+    let (mut polls_at, mut busy_at) = (polls0, busy0);
+    loop {
+        pause(10_000).await;
+        let steps = ask.steps.replace(0);
+        if steps != 0
+            && let (Some(s), Some(l)) = (speaker, level.as_mut())
+        {
+            let to = l.now as i32 + steps * l.step as i32;
+            let to = to.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+            if set_level(ep0, s, l, to).await {
+                info!("cuffie: volume {} decimi di dB", l.now as i32 * 10 / 256);
+            }
         }
+        if ask.mute.replace(false)
+            && let Some(s) = speaker
+            && let Some(v) = s.volume
+            && let Some(first) = v.mute
+        {
+            muted = !muted;
+            let channels = if first == 0 { 0..=0 } else { 1..=s.channels.max(1) };
+            for channel in channels {
+                if let Err(e) = ep0.control_out(&setup::set_feature(setup::MUTE, channel, v.unit, s.control), &[muted as u8]).await {
+                    warn!("cuffie: il muto non cambia ({e:?})");
+                }
+            }
+            info!("cuffie: muto {}", if muted { "acceso" } else { "spento" });
+        }
+        if let Some(m) = mic {
+            let want = crate::mic::wanted();
+            if want && !open.get() {
+                match ep0.control_out(&setup::set_interface(m.interface, m.alt), &[]).await {
+                    Ok(()) => {
+                        rate(ep0, m).await;
+                        MIC.clear();
+                        open.set(true);
+                        HEARING.store(true, Ordering::Release);
+                        info!("cuffie: microfono acceso");
+                    }
+                    Err(PipeError::Disconnected) => return PipeError::Disconnected,
+                    Err(e) => warn!("cuffie: il microfono non si accende ({e:?})"),
+                }
+            } else if !want && open.get() {
+                open.set(false);
+                HEARING.store(false, Ordering::Release);
+                info!("cuffie: microfono spento");
+                match ep0.control_out(&setup::set_interface(m.interface, 0), &[]).await {
+                    Ok(()) => {}
+                    Err(PipeError::Disconnected) => return PipeError::Disconnected,
+                    Err(e) => warn!("cuffie: il microfono non si spegne ({e:?})"),
+                }
+            }
+        }
+        let now = rt::now();
+        if now >= since + 10_000_000 {
+            let (polls, busy) = (POLLS.load(Ordering::Relaxed), BUSY.load(Ordering::Relaxed));
+            let secs = (now - since) as f32 / 1e6;
+            let busy_us = busy.wrapping_sub(busy_at);
+            info!(
+                "cuffie: il task si è svegliato {:.0} volte al secondo, {:.0} us al secondo ({:.1} per mille di un core)",
+                polls.wrapping_sub(polls_at) as f32 / secs,
+                busy_us as f32 / secs,
+                busy_us as f32 / secs / 1000.0
+            );
+            (polls_at, busy_at, since) = (polls, busy, now);
+        }
+    }
+}
+
+/// Legge i pacchetti del microfono mentre è acceso ([`manage`] lo accende e lo spegne) e li mette nel tubo, mono a 16
+/// bit. Senza microfono non torna mai; torna solo se le cuffie se ne vanno.
+async fn hear<P: UsbPipe<pipe::Isochronous, pipe::In>>(stream: Option<&mut P>, mic: Option<&Stream>, open: &Cell<bool>) -> PipeError {
+    let (Some(stream), Some(m)) = (stream, mic) else {
+        return core::future::pending().await;
     };
     let size = (m.data.max_packet as usize).min(PACKET);
     let mut packet = [0u8; PACKET];
     let mut mono = [0i16; PACKET / 2];
+    let mut bytes = [0u8; PACKET];
     loop {
-        while !crate::mic::wanted() {
-            pause(20_000).await;
+        while !open.get() {
+            pause(10_000).await;
         }
-        match ep0.control_out(&setup::set_interface(m.interface, m.alt), &[]).await {
-            Ok(()) => {}
-            Err(PipeError::Disconnected) => return PipeError::Disconnected,
-            Err(e) => {
-                warn!("cuffie: il microfono non si accende ({e:?})");
-                while crate::mic::wanted() {
-                    pause(20_000).await;
-                }
-                continue;
-            }
-        }
-        rate(ep0, &m).await;
-        MIC.clear();
-        HEARING.store(true, Ordering::Release);
-        info!("cuffie: microfono acceso");
         let (mut packets, mut samples, mut empty, mut errors, mut spilled, mut peak) = (0u32, 0u32, 0u32, 0u32, 0u32, 0i32);
         let mut since = rt::now();
-        while crate::mic::wanted() {
+        while open.get() {
             match stream.request_in(&mut packet[..size]).await {
                 Ok(n) => {
                     let got = rusty_uac::unpack(&packet[..n], m.channels, m.bytes, &mut mono);
-                    let mut bytes = [0u8; PACKET];
                     for (b, s) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(&mono[..got]) {
                         *b = s.to_le_bytes();
                         peak = peak.max((*s as i32).abs());
@@ -643,11 +833,8 @@ async fn record<A: UsbHostAllocator<'static>, P: UsbPipe<pipe::Control, pipe::In
                     samples += got as u32;
                     empty += (got == 0) as u32;
                 }
-                Err(PipeError::Disconnected) => {
-                    HEARING.store(false, Ordering::Release);
-                    return PipeError::Disconnected;
-                }
-                // Un pacchetto perso non ferma il microfono.
+                Err(PipeError::Disconnected) => return PipeError::Disconnected,
+                // Un pacchetto perso non ferma il microfono (e quando si spegne, i pacchetti smettono di arrivare).
                 Err(_) => errors += 1,
             }
             let now = rt::now();
@@ -662,13 +849,41 @@ async fn record<A: UsbHostAllocator<'static>, P: UsbPipe<pipe::Control, pipe::In
                 since = now;
             }
         }
-        HEARING.store(false, Ordering::Release);
-        info!("cuffie: microfono spento");
-        if let Err(e) = ep0.control_out(&setup::set_interface(m.interface, 0), &[]).await {
-            if matches!(e, PipeError::Disconnected) {
-                return e;
+    }
+}
+
+/// I tasti: un rapporto ogni volta che cambiano. Volume su e giù e muto diventano richieste per [`manage`]; play si
+/// scrive solo nel registro, per ora. Senza tasti non torna mai.
+async fn press<P: UsbPipe<pipe::Interrupt, pipe::In>>(buttons: Option<&mut (P, rusty_uac::hid::Keys, u16)>, ask: &Ask) -> PipeError {
+    let Some((pipe, keys, size)) = buttons else {
+        return core::future::pending().await;
+    };
+    let mut report = [0u8; 64];
+    let size = (*size as usize).min(report.len());
+    let mut before = rusty_uac::hid::Pressed::default();
+    loop {
+        match pipe.request_in(&mut report[..size]).await {
+            Ok(n) => {
+                let now = keys.read(&report[..n]);
+                if now != before {
+                    info!("cuffie: tasti {now:?} (rapporto {:02x?})", &report[..n.min(8)]);
+                }
+                if now.up && !before.up {
+                    ask.steps.set(ask.steps.get() + 1);
+                }
+                if now.down && !before.down {
+                    ask.steps.set(ask.steps.get() - 1);
+                }
+                if now.mute && !before.mute {
+                    ask.mute.set(true);
+                }
+                before = now;
             }
-            warn!("cuffie: il microfono non si spegne ({e:?})");
+            Err(PipeError::Disconnected) => return PipeError::Disconnected,
+            Err(e) => {
+                warn!("cuffie: tasti illeggibili ({e:?})");
+                pause(100_000).await;
+            }
         }
     }
 }

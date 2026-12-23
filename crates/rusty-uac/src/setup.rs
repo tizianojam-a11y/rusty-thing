@@ -125,3 +125,13 @@ pub const fn set_feature(what: u8, channel: u8, unit: u8, control: u8) -> Setup 
     // SET_CUR della UAC1 e CUR della UAC2 hanno lo stesso numero, 1.
     make(CLASS_OUT_INTERFACE, SET_CUR, (what as u16) << 8 | channel as u16, (unit as u16) << 8 | control as u16, length)
 }
+
+/// GET_DESCRIPTOR del descrittore dei rapporti di un'interfaccia HID (HID 1.11 §7.1.1: all'interfaccia, tipo 0x22).
+pub const fn report_descriptor(interface: u8, length: u16) -> Setup {
+    make(IN_DEVICE | OUT_INTERFACE, GET_DESCRIPTOR, (crate::hid::REPORT as u16) << 8, interface as u16, length)
+}
+
+/// SET_IDLE a 0 (HID 1.11 §7.2.4): un rapporto solo quando qualcosa cambia.
+pub const fn set_idle(interface: u8) -> Setup {
+    make(CLASS_OUT_INTERFACE, 0x0A, 0, interface as u16, 0)
+}

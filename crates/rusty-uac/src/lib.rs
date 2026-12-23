@@ -3,6 +3,7 @@
 //! - [`setup`]: le richieste di controllo (gli 8 byte del pacchetto SETUP) per enumerare il dispositivo e preparare
 //!   il suono: indirizzo, configurazione, impostazione alternativa, frequenza, muto e volume.
 //! - [`Device`]: il descrittore del dispositivo.
+//! - [`hid`]: i tasti delle cuffie (volume, muto, play), dalle interfacce HID.
 //! - [`speaker`] e [`microphone`]: dal descrittore della configurazione, il flusso da usare ([`Stream`]), verso le
 //!   cuffie o dal loro microfono: interfaccia e impostazione alternativa, endpoint dei dati e del ritorno (feedback),
 //!   formato, frequenze, orologio (UAC2) e unità del volume.
@@ -15,6 +16,7 @@
 //! `include/linux/usb/audio-v2.h`.
 #![no_std]
 
+pub mod hid;
 pub mod setup;
 
 #[cfg(test)]

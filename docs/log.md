@@ -38,6 +38,21 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
   terzo pezzo aspetta che un'app voglia ascoltare (il Registratore), accende il flusso, e i campioni passano da un tubo
   di 4 KB al task del suono, che resta l'unico a scrivere nella coda del microfono; intanto quello del tablet tace.
   Quando l'app smette, impostazione 0. 12 prove sul PC su `rusty-uac`; le due versioni del sistema compilano pulite.
+- **Volume e tasti.** Il sistema non ha un volume generale (ogni app dà il volume ai suoi suoni): con le cuffie conta
+  il loro volume dell'hardware. Si lascia com'è, ma se all'arrivo è al minimo va a metà della scala. I tasti delle cuffie
+  arrivano da un'interfaccia HID: `rusty_uac::hid` la trova, legge il suo descrittore dei rapporti (HID 1.11, tasti della
+  pagina Consumer a bit o a elenco, con o senza numero di rapporto) e dice volume su, giù, muto e play. Su e giù spostano
+  il volume di un sedicesimo della scala, muto lo inverte, play per ora va solo nel registro. I tasti si leggono ogni
+  16 ms invece che a ogni quadro: 16 volte meno interruzioni. Il registro scrive i descrittori dei rapporti, così con le
+  Apple vere si vede subito come sono fatti.
+- **Ognuno se c'è**: uscita, microfono e tasti partono solo se il dispositivo li ha. Un microfono USB senza uscita ora si
+  usa; cuffie senza microfono o senza tasti vanno lo stesso. Un solo pezzo parla con l'endpoint 0 dopo l'avvio (volume,
+  muto, microfono acceso e spento), così due richieste non si incrociano.
+- **Il costo si misura**: ogni 10 s il registro dice quante volte il task si è svegliato e quanti microsecondi ha usato.
+  Il driver di esp-hal non usa il DMA del controllore USB: ogni pacchetto passa dalla FIFO col processore. Sono 192 byte
+  al millisecondo in uscita e 96 in entrata, e per conversioni così piccole le istruzioni vettoriali non servono. Prima
+  si guarda il numero.
+  15 prove sul PC su `rusty-uac`.
 - Da provare: tutto sulla scheda. Un rischio solo: la corrente. Dal PC la scheda era già al limite (vedi
   [hardware.md](hardware.md#guasti)); le cuffie aggiungono qualche decina di mA. Nella prova: porta USB 3 del PC e luce bassa.
   Un hub in mezzo non va: il driver non parla con gli hub.
