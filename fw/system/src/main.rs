@@ -1164,6 +1164,16 @@ fn obey(action: settings::Action) {
         settings::Action::Brightness(b) => return memory::change(|s| s.brightness = b),
         settings::Action::Storage(action) => return storage::obey(action),
         settings::Action::Camera(look) => return memory::change(|s| s.look = look.to_bytes()),
+        settings::Action::Sound(a) => {
+            return match a {
+                rusty_ui::sound::Action::Speaker(v) => volume::set_speaker(v),
+                rusty_ui::sound::Action::Mute(on) => volume::set_muted(on),
+                rusty_ui::sound::Action::TabletMic(step) => volume::set_mic(step),
+                rusty_ui::sound::Action::Clicks(on) => volume::set_clicks(on),
+                rusty_ui::sound::Action::PhonesVolume(v) => volume::ask_phones_volume(v),
+                rusty_ui::sound::Action::PhonesMic(v) => volume::ask_phones_gain(v),
+            };
+        }
         settings::Action::ScreenOff(s) => return memory::change(|all| all.screen_off = s),
         settings::Action::Zone(z) => return memory::change(|s| s.zone = z as u8),
         settings::Action::Cast(c) => {
@@ -1389,6 +1399,8 @@ fn main() -> ! {
         psram.split_off_mut(..cast::ROOM.next_multiple_of(128)).expect("PSRAM finita")
     };
     let sound_memory = psram.split_off_mut(..sound::MEMORY.next_multiple_of(128)).expect("PSRAM finita");
+    #[cfg(feature = "scarica")]
+    let dump_room = psram.split_off_mut(..rusty_abi::file::MOST as usize).expect("PSRAM finita");
     #[cfg(feature = "cuffie")]
     cuffie::give_memory(psram.split_off_mut(..cuffie::MEMORY).expect("PSRAM finita"));
     #[cfg(feature = "cassa-test")]
@@ -1586,6 +1598,7 @@ fn main() -> ! {
     let mut seen = None;
     let mut stored = 0;
     let mut heard = service::nearby_revision();
+    let mut hearing = false;
     let mut report = Report::default();
     let mut answered = 0;
     // L'apertura non fa aspettare nessuno: radio, rete e impostazioni lavorano intanto. Un tocco la salta.
@@ -1656,6 +1669,11 @@ fn main() -> ! {
             let stage = app::Stage { panel: &mut panel, light: &mut light, idle: &mut idle, brightness: 60, language: 0, opener: &|_| None, baton, preview: None, look: Default::default() };
             info!("cinema: {:?}", hall.open("cinema", program!("cinema"), quota, stage, note, &mut lane, helper));
         }
+    }
+    #[cfg(feature = "scarica")]
+    {
+        rt::sleep(12_000_000);
+        files::dump_videos(dump_room);
     }
     #[cfg(feature = "film-test")]
     {
@@ -1786,6 +1804,19 @@ fn main() -> ! {
         let synced = ip::synced().zip(unix).map(|(at, now)| now - (rt::now() - at) as i64);
         screen.settings.set_time(unix, synced);
         volume::apply(bus);
+        screen.settings.set_sound(rusty_ui::sound::State {
+            phones: volume::phones().map(|p| rusty_ui::sound::Phones { name: p.name, name_len: p.name_len, output: p.output, volume: p.volume, mic: p.mic, gain: p.gain }),
+            speaker: volume::speaker(),
+            muted: volume::muted(),
+            clicks: volume::clicks(),
+            mic_step: volume::mic(),
+            level: mic::level(),
+        });
+        // La pagina del suono ascolta, per la barra del livello: il microfono si accende solo finché è aperta.
+        let listening = screen.listening() && lit != Light::Off;
+        if core::mem::replace(&mut hearing, listening) != listening {
+            mic::want(listening);
+        }
         let pad = service::gamepad();
         screen.settings.bluetooth.set_pad(pad);
         let ((fingers, at), queued) = take_fingers();

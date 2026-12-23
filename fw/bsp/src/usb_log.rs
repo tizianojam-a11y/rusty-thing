@@ -101,6 +101,11 @@ impl log::Log for Logger {
     fn flush(&self) {}
 }
 
+/// Quanti byte ci stanno ancora nell'anello: chi scrive molto aspetta che ce ne sia, invece di perderne.
+pub fn room() -> usize {
+    critical_section::with(|cs| RING - QUEUE.borrow_ref(cs).len)
+}
+
 /// Accoda ciò che ci sta; il resto si perde e si conta.
 fn push(text: &[u8]) {
     critical_section::with(|cs| {

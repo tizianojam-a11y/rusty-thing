@@ -340,6 +340,9 @@ struct Take {
     slowest: u64,
     lowest: u8,
     starved: u32,
+    /// Quanto suono c'è, in millisecondi, e la scrittura più lenta dei primi 30 scatti.
+    sound_ms: u64,
+    slow_start: u64,
 }
 
 /// Gira finché il primo filo non dice basta, scrivendo i quadri man mano.
@@ -350,7 +353,7 @@ async fn record() -> Result<Take, Error> {
     draft.write(Buffer::new(avi::HEAD), avi::HEAD).await?;
     let mut index = avi::Index::default();
     let mut ear = Ear::new();
-    let (mut shots, mut bytes, mut writing, mut slowest) = (0u32, 0u64, 0u64, 0u64);
+    let (mut shots, mut bytes, mut writing, mut slowest, mut slow_start) = (0u32, 0u64, 0u64, 0u64, 0u64);
     loop {
         let next = poll_fn(|_| {
             REC.with(|r| {
@@ -374,6 +377,9 @@ async fn record() -> Result<Take, Error> {
         let heard = ear.write(&mut draft, &mut index, false).await?;
         let spent = now() - begun;
         (shots, bytes, writing, slowest) = (shots + 1, bytes + len as u64 + heard, writing + spent, slowest.max(spent));
+        if shots <= 30 {
+            slow_start = slow_start.max(spent);
+        }
         REC.with(|r| {
             let r = r.as_mut().expect("si sta girando");
             r.free.push(buffer);
@@ -397,7 +403,8 @@ async fn record() -> Result<Take, Error> {
     let name = name(&mut draft, store::VIDEOS, &stamp(), "avi").await?;
     let (starved, lowest) = REC.with(|r| r.as_ref().map_or((0, VIDEO_Q), |r| (r.dropped, r.lowest)));
     let size = avi::HEAD as u64 + bytes + tail.len() as u64;
-    Ok(Take { shot: Shot { name, size }, millis: index.millis(), shots, bytes, writing, slowest, lowest, starved })
+    let sound_ms = index.sound as u64 * 1000 / (2 * avi::RATE as u64);
+    Ok(Take { shot: Shot { name, size }, millis: index.millis(), shots, bytes, writing, slowest, lowest, starved, sound_ms, slow_start })
 }
 
 /// Il pulsante grande: un anello bianco e dentro il disco, bianco per le foto, rosso per i video, un quadrato rosso mentre
@@ -729,7 +736,7 @@ impl Capture {
                             Ok(take) => {
                                 let shots = take.shots.max(1) as u64;
                                 log!(
-                                    "video: {}, {} s, {} scatti ({} al secondo), {} KB l'uno, scritti in {} ms l'uno e al più in {} ms; qualità fino a {}; memorie piene {} volte, camera {failed:?}",
+                                    "video: {}, {} s, {} scatti ({} al secondo), {} KB l'uno, scritti in {} ms l'uno e al più in {} ms; qualità fino a {}; memorie piene {} volte, camera {failed:?}; suono {} ms su {} ms; primi 30 scatti scritti al più in {} ms",
                                     take.shot.name,
                                     take.millis / 1000,
                                     take.shots,
@@ -738,7 +745,10 @@ impl Capture {
                                     take.writing / shots / 1000,
                                     take.slowest / 1000,
                                     take.lowest,
-                                    take.starved
+                                    take.starved,
+                                    take.sound_ms,
+                                    take.millis,
+                                    take.slow_start / 1000
                                 );
                                 self.say(writer, self.kind.words().saved);
                                 event = Some(Event::Saved(take.shot, None));

@@ -103,17 +103,28 @@ struct Player {
     heard: u64,
     turn: u32,
     hearing: ui::Only<Option<Task<(u32, Option<Vec<u8>>)>>>,
+    /// Per il registro: ripartenze del suono fuori tempo, volte che il nastro era vuoto, la lettura più lenta (us) e quando
+    /// è cominciata quella in corso.
+    restarts: u32,
+    empty: u32,
+    slowest: u64,
+    asked: u64,
+    dry: bool,
 }
 
 /// Campioni del suono al secondo.
 const RATE: u64 = avi::RATE as u64;
-/// Byte letti per volta, e quanto deve restare sul nastro prima di leggerne altri: mezzo secondo.
+/// Byte letti per volta: un quarto di secondo.
 const SIP: usize = 24_000;
+/// Sotto quanti campioni sul nastro se ne leggono altri: mezzo secondo. Il nastro ne tiene uno, e una lettura può aspettare
+/// i quadri del video davanti a lei.
+const LOW: u64 = RATE / 2;
 
 impl Drop for Player {
     fn drop(&mut self) {
         if !self.sounds.is_empty() {
             sound::tape_stop();
+            rusty_sdk::log!("video: suono, {} ripartenze, {} volte il nastro vuoto, la lettura più lenta {} ms", self.restarts, self.empty, self.slowest / 1000);
         }
     }
 }
@@ -142,7 +153,7 @@ impl Player {
         if self.sounds.is_empty() {
             return;
         }
-        let left = sound::tape_left() as u64;
+        let mut left = sound::tape_left() as u64;
         if !self.playing {
             if left > 0 || self.hearing.0.is_some() {
                 sound::tape_stop();
@@ -151,12 +162,21 @@ impl Player {
             }
             return;
         }
+        let dry = left == 0 && self.heard > 0;
+        if dry && !core::mem::replace(&mut self.dry, dry) {
+            self.empty += 1;
+        }
+        self.dry = dry;
         if let Some((turn, data)) = files::poll(&mut self.hearing.0)
             && turn == self.turn
             && let Some(data) = data
         {
+            self.slowest = self.slowest.max(now() - self.asked);
             let samples: Vec<i16> = data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
             self.heard += sound::tape(&samples) as u64;
+            // Quanto resta va riletto: con quello di prima i campioni appena messi sembravano già suonati in anticipo, e
+            // ogni lettura faceva ripartire il suono (misurato: 3363 ripartenze in 15 s, e i quadri in coda dietro).
+            left = sound::tape_left() as u64;
         }
         // Dove si è col suono, e dove si dovrebbe essere: oltre 0,15 s di scarto si riparte dal tempo del video.
         let want = Self::sample_at(self.time());
@@ -165,8 +185,9 @@ impl Player {
             sound::tape_stop();
             self.turn += 1;
             self.heard = want;
+            self.restarts += 1;
         }
-        if self.hearing.0.is_some() || left > SIP as u64 / 2 {
+        if self.hearing.0.is_some() || left > LOW {
             return;
         }
         let k = self.starts.partition_point(|&s| s <= self.heard).saturating_sub(1);
@@ -177,6 +198,7 @@ impl Player {
         }
         let take = ((len - inside) as usize).min(SIP);
         let (file, at, turn) = (self.file.0.clone(), self.movie.movi + off as u64 + 8 + inside as u64, self.turn);
+        self.asked = now();
         self.hearing.0 = Some(Box::pin(async move { (turn, store::read(&file, at, take).await.ok()) }));
     }
 }
@@ -586,6 +608,11 @@ impl Viewer {
                         heard: 0,
                         turn: 0,
                         hearing: ui::Only(None),
+                        restarts: 0,
+                        empty: 0,
+                        slowest: 0,
+                        asked: 0,
+                        dry: false,
                     });
                     self.touched = now();
                 }

@@ -163,6 +163,31 @@ fn speaker(p: P) -> bool {
     cone.min(arc(p, (15.5, 16.0), 5.2, -45.0, 45.0)).min(arc(p, (15.5, 16.0), 10.2, -45.0, 45.0)) < PEN - 0.1
 }
 
+/// Le cuffie: l'archetto e i due padiglioni.
+fn headphones(p: P) -> bool {
+    let band = arc(p, (16.0, 17.0), 10.5, 180.0, 360.0).min(segment(p, (5.5, 17.0), (5.5, 21.0))).min(segment(p, (26.5, 17.0), (26.5, 21.0)));
+    let cup = |x: f32| block(p, (x, 21.5), (2.8, 4.8), 2.2);
+    band < PEN - 0.1 || cup(8.3).min(cup(23.7)) < 0.0
+}
+
+/// Il microfono dell'interfaccia: la capsula, la forcella, l'asta e la base, a tratto come le altre.
+fn mic(p: P) -> bool {
+    let capsule = block(p, (16.0, 11.0), (3.8, 6.8), 3.8).abs();
+    let fork = arc(p, (16.0, 14.5), 8.0, 0.0, 180.0);
+    let stand = segment(p, (16.0, 22.5), (16.0, 27.0)).min(segment(p, (11.5, 27.0), (20.5, 27.0)));
+    capsule.min(fork).min(stand) < PEN - 0.1
+}
+
+/// Il campanello degli avvisi: la cupola, i fianchi che si allargano, l'orlo e il batacchio.
+fn bell(p: P) -> bool {
+    let body = arc(p, (16.0, 13.0), 6.2, 180.0, 360.0)
+        .min(polyline(p, &[(9.8, 13.0), (9.2, 19.0), (6.5, 22.0)]))
+        .min(polyline(p, &[(22.2, 13.0), (22.8, 19.0), (25.5, 22.0)]))
+        .min(segment(p, (6.5, 22.0), (25.5, 22.0)))
+        .min(segment(p, (16.0, 4.6), (16.0, 6.8)));
+    body < PEN - 0.1 || (p.0 - 16.0).hypot(p.1 - 25.6) < 2.1
+}
+
 fn camera(p: P) -> bool {
     let body = polyline(p, &[(4.5, 10.5), (10.5, 10.5), (12.8, 6.8), (19.2, 6.8), (21.5, 10.5), (27.5, 10.5), (27.5, 25.0), (4.5, 25.0), (4.5, 10.5)]);
     body.min(ring(p, (16.0, 17.2), 4.4)) < PEN - 0.1
@@ -493,11 +518,11 @@ fn draw(shape: fn(P) -> bool, size: usize) -> Image {
 
 /// Nell'ordine di `rusty_ui::Icon`.
 pub fn all() -> Vec<Image> {
-    let shapes: [fn(P) -> bool; 79] = [
+    let shapes: [fn(P) -> bool; 82] = [
         lock, check, back, refresh, wifi, eye, eye_off, shift, shift_on, caps, backspace, next, sun, globe, bluetooth, gamepad, clock, card, chip, speaker, camera, battery, cable, code, folder_small, page, picture, copy, carry, pen, trash, mail, reply, forward, send, clip, plus, unread,
         person, minus, fit, save, undo, redo, left, center, right, both, bullets, numbers, indent, outdent, cut, paste, search, keyboard, start, grid,
         hide, up_sort, down_sort, wrap, merge, edges, outline, below, bare, freeze, add_line, drop_line, formula,
-        letter_t, square, oval, arrow_shape, stroke_line, raise, lower, cast,
+        letter_t, square, oval, arrow_shape, stroke_line, raise, lower, cast, headphones, mic, bell,
     ];
     shapes.map(|s| draw(s, SIZE)).into()
 }

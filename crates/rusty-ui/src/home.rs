@@ -444,6 +444,11 @@ impl HomeScreen {
         matches!(self.view, View::Running(_)).then(|| self.settings.preview()).flatten()
     }
 
+    /// La pagina del suono è quella a schermo: il microfono va acceso, per la barra del livello.
+    pub fn listening(&self) -> bool {
+        matches!(self.view, View::Running(_)) && self.settings.listening()
+    }
+
     /// La pagina della memoria è quella a schermo.
     pub fn shows_storage(&self) -> bool {
         matches!(self.view, View::Running(_)) && self.settings.shows_storage()

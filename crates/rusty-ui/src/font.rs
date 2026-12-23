@@ -173,6 +173,9 @@ pub enum Icon {
     Raise,
     Lower,
     Cast,
+    Headphones,
+    Mic,
+    Bell,
 }
 
 pub const ICON: i32 = 32;
@@ -208,7 +211,7 @@ mod tests {
             assert_ne!(f.glyph(unambiguous('0')).at, f.glyph('0').at);
             assert!(f.glyph('€').w > 0 && f.glyph('’').w > 0);
         }
-        assert_eq!(ICONS.glyphs.len(), Icon::Cast as usize + 1);
+        assert_eq!(ICONS.glyphs.len(), Icon::Bell as usize + 1);
         assert_eq!(CLOCK.glyphs.len(), 11);
         assert!(CLOCK.glyph('7').at > CLOCK.glyph('6').at && CLOCK.glyph('x').at == 0);
         for f in [&SMALL, &BODY, &TITLE, &CLOCK, &ICONS] {

@@ -394,6 +394,17 @@ pub fn run_headless(out: &Path) -> Result<(), String> {
     s.step(Some((900, 152)));
     s.save(out, "camera")?;
     s.step(None);
+    // Il suono: prima la cassa, poi le cuffie col microfono che sente.
+    s.page(settings::Page::Sound);
+    s.demo.screen.settings.set_sound(rusty_ui::sound::State { level: 900, ..rusty_ui::sound::State::START });
+    s.step(None);
+    s.save(out, "sound")?;
+    let mut name = [0; 24];
+    name[..7].copy_from_slice(b"EarPods");
+    let phones = rusty_ui::sound::Phones { name, name_len: 7, output: true, volume: Some(87), mic: true, gain: Some((91, 290)) };
+    s.demo.screen.settings.set_sound(rusty_ui::sound::State { phones: Some(phones), level: 12000, ..rusty_ui::sound::State::START });
+    s.step(None);
+    s.save(out, "sound-phones")?;
     storage_pages(&mut s, out)?;
     s.page(settings::Page::Screen);
     for x in (340..800).rev().step_by(20) {

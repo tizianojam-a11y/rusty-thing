@@ -142,8 +142,14 @@ fn back_returns_where_one_came_from() {
         assert_eq!(r.tap(BACK), search(false).or(Some("Close".into())));
         r.open(Page::Menu);
     }
+    // Il suono, decima voce: si apre, e indietro torna al menu.
+    r.open(Page::Menu);
+    assert_eq!(r.tap(tile(10)), None);
+    assert!(menu != r.pixels(), "suono");
+    assert_eq!(r.tap(BACK), None);
+    assert!(menu == r.pixels(), "suono");
     // Ciò che è da costruire si vede, ma non si preme.
-    for i in 9..15 {
+    for i in [9, 11, 12, 13, 14] {
         assert_eq!(r.tap(tile(i)), None);
         assert!(menu == r.pixels(), "voce {i}");
     }

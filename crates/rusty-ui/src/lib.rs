@@ -52,6 +52,7 @@ pub mod keyboard;
 mod orbit;
 mod paint;
 pub mod settings;
+pub mod sound;
 pub mod splash;
 pub mod spark;
 pub mod steer;

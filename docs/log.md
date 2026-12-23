@@ -6,6 +6,31 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-23: video, suono a tempo e riproduzione che si muove; pagina Impostazioni → Suono
+
+Prima i dati grezzi: la prova nuova `scarica` (feature del sistema) manda nel registro, in base64, i due video più recenti
+della microSD, e `tools/videodump.py` li rimette in file sul PC (442 KB/s; se il PC perde righe si rifà e si uniscono i
+registri, il CRC-32 dice se il file è intero). Nessun nome di file nel registro.
+
+- **Il suono si accorciava.** Nel video A mancava 1 s di suono su 11,6 s: i campioni persi sparivano senza dirlo, e il
+  suono finiva prima delle immagini. Adesso `mic::take` dà al loro posto altrettanti zeri (fino a 10 s), e lo stesso fa il
+  task del suono se l'anello del DMA gira a vuoto. Con la prova `gira-test`: **suono 15 195-15 365 ms su 15 299-15 399 ms**
+  di video, in sei riprese.
+- **Il lettore faceva ripartire il suono a ogni lettura.** Dopo aver messo i campioni sul nastro guardava quanto restava
+  con il numero di prima: il suono sembrava 0,25 s avanti e ripartiva. **3363 ripartenze in 15 s** (e ognuna una lettura in
+  coda davanti ai quadri), adesso **0-1**; il nastro resta vuoto una volta, la lettura più lenta 28-44 ms. Si legge di nuovo
+  sotto mezzo secondo di nastro, non più sotto un quarto.
+- **La riproduzione restava ferma sul primo quadro.** Dopo la ripresa all'app restano 4,7 MB liberi su 11, ma non un pezzo
+  per la seconda memoria del quadro (1288 × 728): `Memory`, e il quadro si buttava, sempre (2867 su 2868). Adesso con una
+  memoria sola si scioglie in quella a schermo appena il PPA l'ha copiata: **257 quadri mostrati, 5 saltati**, 8,7 ms a
+  quadro.
+- La ripresa scrive nel registro quanto suono ha e la scrittura più lenta dei primi 30 scatti (50-524 ms: la microSD,
+  appena acceso, a volte si ferma mezzo secondo; i quadri aspettano in coda, nessuno perso).
+- **Impostazioni → Suono** (`rusty_ui::sound`): uscita (cassa o cuffie USB col nome), volume col muto, microfono (quale
+  ascolta, guadagno, barra del livello dal vivo: acceso solo finché la pagina è aperta), suoni di sistema. Tre icone nuove
+  (cuffie, microfono, campanello). Volume, muto e guadagno del tablet vanno nel codec e nelle impostazioni salvate.
+  Da fare: le cuffie non dicono ancora alla pagina che ci sono, né ne prendono volume e guadagno.
+
 ## 2026-12-23: cuffie staccate e riattaccate senza riavviare
 
 - **Il difetto**: dopo una ripresa video con le cuffie, lo sviluppatore le ha staccate e ha registrato col microfono

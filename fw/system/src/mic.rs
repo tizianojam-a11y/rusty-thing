@@ -42,11 +42,17 @@ static HEAD: AtomicU32 = AtomicU32::new(0);
 static TAIL: AtomicU32 = AtomicU32::new(0);
 /// Il picco dell'ultimo blocco, per l'indicatore del livello.
 static LEVEL: AtomicU32 = AtomicU32::new(0);
+/// Campioni persi perché l'app non li prendeva: le si danno altrettanti zeri prima dei veri, e il suono resta lungo quanto il
+/// tempo passato. Altrimenti si accorcia, e un video va fuori tempo (misurato: 1 s su 11,6 sparito senza dirlo).
+static OWED: AtomicU32 = AtomicU32::new(0);
+/// Al più si recuperano dieci secondi di zeri.
+const OWED_MOST: u32 = 10 * RATE;
 
 /// Un'app chiede di ascoltare, o smette. Accendendo, la coda si svuota: si sente da adesso.
 pub fn want(on: bool) {
     if on {
         TAIL.store(HEAD.load(Ordering::Acquire), Ordering::Release);
+        OWED.store(0, Ordering::Release);
     }
     WANTED.store(on, Ordering::Release);
 }
@@ -61,7 +67,7 @@ pub fn level() -> u32 {
 }
 
 /// Copia in `out` i campioni arrivati (mono, 48 kHz) e dice quanti, e quanti se ne sono persi perché nessuno li prendeva
-/// da più di due secondi.
+/// da più di due secondi. Al posto dei persi arrivano zeri, tanti quanti: il tempo del suono resta quello vero.
 pub fn take(out: &mut [i16]) -> (usize, u32) {
     let store = STORE.load(Ordering::Acquire);
     if store.is_null() {
@@ -73,6 +79,16 @@ pub fn take(out: &mut [i16]) -> (usize, u32) {
     if head.wrapping_sub(tail) as usize > HEARD {
         lost = head.wrapping_sub(tail) - HEARD as u32;
         tail = head.wrapping_sub(HEARD as u32);
+        TAIL.store(tail, Ordering::Release);
+        let owed = OWED.load(Ordering::Acquire);
+        OWED.store(owed.saturating_add(lost).min(OWED_MOST), Ordering::Release);
+    }
+    let owed = OWED.load(Ordering::Acquire);
+    if owed > 0 {
+        let z = (owed as usize).min(out.len());
+        out[..z].fill(0);
+        OWED.store(owed - z as u32, Ordering::Release);
+        return (z, lost);
     }
     let n = (head.wrapping_sub(tail) as usize).min(out.len());
     for (k, o) in out[..n].iter_mut().enumerate() {
@@ -158,7 +174,16 @@ impl Mic {
         let mut next = match self.next {
             Some(n) if away < (IN_BLOCKS as u64 - 2) * 5_000 => n,
             Some(n) => {
-                self.lost += ((after + IN_BLOCKS - n) % IN_BLOCKS) as u32;
+                // I blocchi già sovrascritti diventano silenzio: chi registra non deve trovarsi il suono più corto.
+                let gone = ((after + IN_BLOCKS - n) % IN_BLOCKS) as u32;
+                self.lost += gone;
+                let mut head = HEAD.load(Ordering::Relaxed);
+                for _ in 0..(gone as usize * BLOCK).min(HEARD) {
+                    // SAFETY: come sotto: `store` punta a `HEARD` campioni di questo modulo, indice modulo `HEARD`.
+                    unsafe { self.store.add(head as usize % HEARD).write_volatile(0) };
+                    head = head.wrapping_add(1);
+                }
+                HEAD.store(head, Ordering::Release);
                 after
             }
             None => after,

@@ -138,5 +138,15 @@ pub const fn word(t: Text) -> &'static str {
         Text::CastVideo => "Video only",
         Text::CastAudio => "Audio only",
         Text::CastNone => "Off",
+        Text::Output => "Output",
+        Text::SpeakerBuiltIn => "Tablet speaker",
+        Text::PhonesUsb => "USB headphones",
+        Text::Volume => "Volume",
+        Text::Mute => "Mute",
+        Text::Microphone => "Microphone",
+        Text::MicTablet => "on the tablet",
+        Text::MicPhones => "on the headphones",
+        Text::SystemSounds => "System sounds",
+        Text::SoundNote => "The bar under the microphone moves when it hears: speak to try it.",
     }
 }

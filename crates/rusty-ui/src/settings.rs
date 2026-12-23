@@ -9,6 +9,7 @@ use crate::{
     bluetooth::{self, BluetoothScreen},
     camera::{self, CameraPage},
     clock::{self, ClockPage},
+    sound::{self, SoundPage},
     focus::{Dir, Focus},
     font::{BODY, SMALL, TITLE, lossy},
     input::{Gesture, Pointer},
@@ -42,6 +43,7 @@ pub enum Action<'a> {
     Language(Lang),
     /// Arriva a ogni passo del dito.
     Camera(Look),
+    Sound(sound::Action),
     Storage(storage::Action),
     /// Il fuso orario scelto.
     Zone(Zone),
@@ -75,6 +77,7 @@ pub enum Page {
     Storage,
     Clock,
     Cast,
+    Sound,
 }
 
 /// Com'è fatta la scheda: lo dice chi la conosce.
@@ -112,7 +115,7 @@ const MENU: [Entry; 15] = [
     (Icon::Clock, Text::Clock, Ok(Page::Clock)),
     (Icon::Cast, Text::Cast, Ok(Page::Cast)),
     (Icon::Gamepad, Text::Controls, Err(Text::ToBuild)),
-    (Icon::Speaker, Text::Sound, Err(Text::NeedsSpeaker)),
+    (Icon::Speaker, Text::Sound, Ok(Page::Sound)),
     (Icon::Lock, Text::Privacy, Err(Text::ToBuild)),
     (Icon::Battery, Text::Power, Err(Text::NeedsBattery)),
     (Icon::Code, Text::Developer, Err(Text::ToBuild)),
@@ -168,6 +171,7 @@ pub struct SettingsScreen {
     pub wifi: WifiScreen,
     pub bluetooth: BluetoothScreen,
     camera: CameraPage,
+    sound: SoundPage,
     storage: StoragePage,
     clock: ClockPage,
     back: Button,
@@ -241,6 +245,7 @@ impl SettingsScreen {
             wifi: WifiScreen::new(lang),
             bluetooth: BluetoothScreen::new(lang),
             camera: CameraPage::new(),
+            sound: SoundPage::new(),
             storage: StoragePage::new(),
             clock: ClockPage::new(),
             back: Button::new(BACK),
@@ -287,6 +292,20 @@ impl SettingsScreen {
         if self.view == Page::Camera {
             self.dirty.add(dirty);
         }
+    }
+
+    /// Come suona il sistema. Si può chiamare a ogni quadro.
+    pub fn set_sound(&mut self, state: sound::State) {
+        let mut dirty = Bands::NONE;
+        self.sound.set_state(state, &mut dirty);
+        if self.view == Page::Sound {
+            self.dirty.add(dirty);
+        }
+    }
+
+    /// La pagina del suono è aperta: il microfono va tenuto acceso, per la barra del livello.
+    pub fn listening(&self) -> bool {
+        self.view == Page::Sound
     }
 
     /// Dove mettere l'immagine della camera, se la pagina è aperta: fuori di lì va tenuta spenta.
@@ -418,6 +437,10 @@ impl SettingsScreen {
                 c.sliders = 0b1111;
                 self.camera.controls().into_iter().for_each(|r| c.put(r));
             }
+            Page::Sound => {
+                c.sliders = 0b11;
+                self.sound.controls().into_iter().for_each(|r| c.put(r));
+            }
             Page::Storage => self.storage.controls().into_iter().for_each(|r| c.put(r)),
             Page::Clock => self.clock.controls().into_iter().for_each(|r| c.put(r)),
         }
@@ -489,6 +512,7 @@ impl SettingsScreen {
     fn nudge(&mut self, r: Rect, by: i8, touch: &TouchState) -> Option<Action<'static>> {
         let slider = match self.view {
             Page::Screen => &self.light,
+            Page::Sound => self.sound.slider(r)?,
             _ => self.camera.slider(r)?,
         };
         let (value, max) = (slider.value + by as i32, slider.max());
@@ -677,6 +701,7 @@ impl SettingsScreen {
                 }
             }
             Page::Camera => return self.camera.touch(g, &mut self.dirty).map(Action::Camera),
+            Page::Sound => return self.sound.touch(g, &mut self.dirty).map(Action::Sound),
             Page::Storage => return self.storage.touch(g, &mut self.dirty).map(Action::Storage),
             Page::Clock => {
                 return self.clock.touch(g, now, &mut self.dirty).map(|a| match a {
@@ -734,6 +759,7 @@ impl SettingsScreen {
             Page::Storage => Text::Storage,
             Page::Clock => Text::Clock,
             Page::Cast => Text::Cast,
+            Page::Sound => Text::Sound,
         };
         p.fill(Rect::new(0, 0, W, SCREEN_H as i32), Color::Screen);
         self.back.paint_icon(p, Icon::Back, Color::Text, Color::Screen);
@@ -742,6 +768,7 @@ impl SettingsScreen {
             Page::Menu => self.paint_menu(p),
             Page::Screen => self.paint_screen(p),
             Page::Camera => self.camera.paint(p, self.lang),
+            Page::Sound => self.sound.paint(p, self.lang),
             Page::Storage => self.storage.paint(p, self.lang),
             Page::Clock => self.clock.paint(p, self.lang),
             Page::Language => {
@@ -795,6 +822,10 @@ impl SettingsScreen {
                 }
                 Ok(Page::Language) => self.lang.name(),
                 Ok(Page::Camera) => Text::Ready.get(self.lang),
+                Ok(Page::Sound) => {
+                    self.sound.summary(&mut line, self.lang);
+                    line.as_str()
+                }
                 Ok(Page::Clock) => clock::name(self.clock.zone()).get(self.lang),
                 Ok(Page::Cast) => CASTS[self.cast.min(3) as usize].get(self.lang),
                 Ok(Page::Storage) => {

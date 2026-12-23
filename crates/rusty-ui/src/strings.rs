@@ -202,6 +202,16 @@ pub enum Text {
     CastVideo,
     CastAudio,
     CastNone,
+    Output,
+    SpeakerBuiltIn,
+    PhonesUsb,
+    Volume,
+    Mute,
+    Microphone,
+    MicTablet,
+    MicPhones,
+    SystemSounds,
+    SoundNote,
 }
 
 mod it;
@@ -213,7 +223,7 @@ mod zh;
 mod ru;
 
 impl Text {
-    pub const ALL: &[Self] = &[Self::Settings, Self::Brightness, Self::Language, Self::Wifi, Self::Screen, Self::Clock, Self::ZoneCentral, Self::ZoneWestern, Self::ZoneEastern, Self::ZoneUtc, Self::ZoneNote, Self::SummerTime, Self::TimeUnknown, Self::TimeNeedsWifi, Self::TimeAsking, Self::TimeNoAnswer, Self::TimeAgain, Self::Sound, Self::Camera, Self::Power, Self::Controls, Self::Privacy, Self::Wired, Self::Developer, Self::Storage, Self::CardLooking, Self::CardMissing, Self::CardFaulty, Self::CardOut, Self::CardRemove, Self::CardUse, Self::CardEmpty, Self::CardNote, Self::CardHome, Self::CardFormat, Self::CardFormatting, Self::CardUnfinished, Self::CardKeepIn, Self::CardFormatAgain, Self::CardErase, Self::CardEraseAll, Self::EraseAll, Self::CardInsert, Self::CardTryAgain, Self::FreeOf, Self::FormatUnreadable, Self::FormatUnknown, Self::VolumeBroken, Self::CameraLight, Self::Contrast, Self::ColorAmount, Self::Warmth, Self::Mirror, Self::Restore, Self::Exposure, Self::Gain, Self::LightSeen, Self::CameraStarting, Self::CameraMissing, Self::CameraNote, Self::Ready, Self::Fell, Self::FlawNoCard, Self::FlawCard, Self::FlawNoProgram, Self::FlawTwin, Self::ToBuild, Self::NeedsDriver, Self::NeedsSpeaker, Self::NeedsBattery, Self::System, Self::ScreenOff, Self::ScreenOffNote, Self::Never, Self::Processor, Self::Memory, Self::Address, Self::UpTime, Self::AfterError, Self::Restart, Self::RestartSure, Self::Restarting, Self::Open, Self::Version, Self::Contents, Self::Suite, Self::InSystem, Self::NotYet, Self::Networks, Self::NoNetworks, Self::Scan, Self::Scanning, Self::NotConnected, Self::PickOne, Self::Connecting, Self::Connected, Self::Failed, Self::WrongPassword, Self::NotFound, Self::NoAnswer, Self::OtherFailure, Self::Disconnect, Self::Forget, Self::Cancel, Self::PasswordFor, Self::MinLength, Self::Connect, Self::Rename, Self::Next, Self::NewLine, Self::Space, Self::Bluetooth, Self::Nearby, Self::Devices, Self::Nameless, Self::PickGamepad, Self::TurnOn, Self::PadSilent, Self::PairingFailed, Self::Retry, Self::RadioSilent, Self::Keyboard, Self::Mouse, Self::Gamepad, Self::InputDevice, Self::Audio, Self::Watch, Self::Phone, Self::Computer, Self::Cast, Self::CastBoth, Self::CastVideo, Self::CastAudio, Self::CastNone];
+    pub const ALL: &[Self] = &[Self::Settings, Self::Brightness, Self::Language, Self::Wifi, Self::Screen, Self::Clock, Self::ZoneCentral, Self::ZoneWestern, Self::ZoneEastern, Self::ZoneUtc, Self::ZoneNote, Self::SummerTime, Self::TimeUnknown, Self::TimeNeedsWifi, Self::TimeAsking, Self::TimeNoAnswer, Self::TimeAgain, Self::Sound, Self::Camera, Self::Power, Self::Controls, Self::Privacy, Self::Wired, Self::Developer, Self::Storage, Self::CardLooking, Self::CardMissing, Self::CardFaulty, Self::CardOut, Self::CardRemove, Self::CardUse, Self::CardEmpty, Self::CardNote, Self::CardHome, Self::CardFormat, Self::CardFormatting, Self::CardUnfinished, Self::CardKeepIn, Self::CardFormatAgain, Self::CardErase, Self::CardEraseAll, Self::EraseAll, Self::CardInsert, Self::CardTryAgain, Self::FreeOf, Self::FormatUnreadable, Self::FormatUnknown, Self::VolumeBroken, Self::CameraLight, Self::Contrast, Self::ColorAmount, Self::Warmth, Self::Mirror, Self::Restore, Self::Exposure, Self::Gain, Self::LightSeen, Self::CameraStarting, Self::CameraMissing, Self::CameraNote, Self::Ready, Self::Fell, Self::FlawNoCard, Self::FlawCard, Self::FlawNoProgram, Self::FlawTwin, Self::ToBuild, Self::NeedsDriver, Self::NeedsSpeaker, Self::NeedsBattery, Self::System, Self::ScreenOff, Self::ScreenOffNote, Self::Never, Self::Processor, Self::Memory, Self::Address, Self::UpTime, Self::AfterError, Self::Restart, Self::RestartSure, Self::Restarting, Self::Open, Self::Version, Self::Contents, Self::Suite, Self::InSystem, Self::NotYet, Self::Networks, Self::NoNetworks, Self::Scan, Self::Scanning, Self::NotConnected, Self::PickOne, Self::Connecting, Self::Connected, Self::Failed, Self::WrongPassword, Self::NotFound, Self::NoAnswer, Self::OtherFailure, Self::Disconnect, Self::Forget, Self::Cancel, Self::PasswordFor, Self::MinLength, Self::Connect, Self::Rename, Self::Next, Self::NewLine, Self::Space, Self::Bluetooth, Self::Nearby, Self::Devices, Self::Nameless, Self::PickGamepad, Self::TurnOn, Self::PadSilent, Self::PairingFailed, Self::Retry, Self::RadioSilent, Self::Keyboard, Self::Mouse, Self::Gamepad, Self::InputDevice, Self::Audio, Self::Watch, Self::Phone, Self::Computer, Self::Cast, Self::CastBoth, Self::CastVideo, Self::CastAudio, Self::CastNone, Self::Output, Self::SpeakerBuiltIn, Self::PhonesUsb, Self::Volume, Self::Mute, Self::Microphone, Self::MicTablet, Self::MicPhones, Self::SystemSounds, Self::SoundNote];
 
     pub const fn get(self, lang: Lang) -> &'static str {
         let other = match lang {

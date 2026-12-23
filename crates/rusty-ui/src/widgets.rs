@@ -443,6 +443,11 @@ impl Slider {
         self.max
     }
 
+    /// Il dito lo tiene: chi lo aggiorna da fuori aspetta che lo lasci.
+    pub fn held(&self) -> bool {
+        self.active
+    }
+
     /// Dove toccare per avere `value`: il contrario del conto in [`Slider::touch`].
     pub fn x_of(&self, value: i32) -> i32 {
         let run = self.rect.w - 2 * KNOB;

@@ -179,6 +179,109 @@ pub fn store(path: &str, data: &[u8], room: &mut [u8]) -> Result<(), Error> {
     wrote
 }
 
+/// I due video più recenti di `1/Video` nel registro, per guardarli sul PC: righe `VID <lettera> <posizione> <base64>` da
+/// 120 byte, e alla fine `VID <lettera> fine <byte> <crc32>`. Il nome non esce: le lettere vanno dal più vecchio. Solo lettura.
+#[cfg(feature = "scarica")]
+pub fn dump_videos(room: &'static mut [u8]) {
+    use log::{info, warn};
+    const FOLDER: &str = "1/Video";
+    const LINE: usize = 120;
+    open();
+    let span = |at: *const u8, len: usize| rusty_abi::Span { start: at as u32, len: len as u32 };
+    let run = |room: &mut [u8]| -> Result<(), Error> {
+        // SAFETY: percorsi e memoria sono nostri, e fino a ogni risposta non li si tocca.
+        let folder = unsafe { ask(&Request { op: file::OPEN, path: span(FOLDER.as_ptr(), FOLDER.len()), ..Request::default() }, false) }?.value;
+        // I due più nuovi: (quando, byte, nome).
+        let mut best: [(u32, u64, [u8; 96], usize); 2] = [(0, 0, [0; 96], 0); 2];
+        let mut seen = 0;
+        loop {
+            let got = unsafe { ask(&Request { op: file::NEXT, file: folder, data: span(room.as_ptr(), 64 * 1024), ..Request::default() }, true) }?;
+            if got.value == 0 {
+                break;
+            }
+            let mut at = 0;
+            while at + 16 <= got.value as usize {
+                let e: file::Entry = unsafe { core::ptr::read_unaligned(room[at..].as_ptr().cast()) };
+                let name = &room[at + 16..][..e.name as usize];
+                at = (at + 16 + e.name as usize).next_multiple_of(8);
+                if e.flags as u32 & file::IS_FOLDER != 0 || name.len() > 96 - FOLDER.len() - 1 || !(name.len() > 4 && name[name.len() - 4..].eq_ignore_ascii_case(b".avi")) {
+                    continue;
+                }
+                seen += 1;
+                let mut full = [0; 96];
+                let len = FOLDER.len() + 1 + name.len();
+                full[..FOLDER.len()].copy_from_slice(FOLDER.as_bytes());
+                full[FOLDER.len()] = b'/';
+                full[FOLDER.len() + 1..len].copy_from_slice(name);
+                let entry = (e.changed, e.size, full, len);
+                if e.changed >= best[0].0 {
+                    best = [entry, best[0]];
+                } else if e.changed >= best[1].0 {
+                    best[1] = entry;
+                }
+            }
+        }
+        let _ = unsafe { ask(&Request { op: file::CLOSE, file: folder, ..Request::default() }, false) };
+        info!("scarica: {seen} video, si mandano i due più recenti");
+        for (letter, (changed, size, path, len)) in [('A', best[1]), ('B', best[0])] {
+            if len == 0 {
+                continue;
+            }
+            let (d, t) = (changed >> 16, changed & 0xFFFF);
+            info!("VID {letter} inizio {size} {:04}-{:02}-{:02} {:02}:{:02}:{:02}", 1980 + (d >> 9), (d >> 5) & 15, d & 31, t >> 11, (t >> 5) & 63, 2 * (t & 31));
+            let it = unsafe { ask(&Request { op: file::OPEN, path: span(path.as_ptr(), len), ..Request::default() }, false) }?.value;
+            let started = rt::now();
+            let mut crc = 0xFFFF_FFFFu32;
+            let mut at = 0u64;
+            while at < size {
+                let piece = &mut room[..file::MOST as usize];
+                let got = unsafe { ask(&Request { op: file::READ, file: it, data: span(piece.as_ptr(), piece.len()), at, ..Request::default() }, true) }?.value as usize;
+                if got == 0 {
+                    break;
+                }
+                for chunk in piece[..got].chunks(LINE) {
+                    for &b in chunk {
+                        crc ^= b as u32;
+                        for _ in 0..8 {
+                            crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+                        }
+                    }
+                    let mut text = [0u8; LINE / 3 * 4];
+                    let n = base64(chunk, &mut text);
+                    // L'anello del registro ha 4 KB: si aspetta che ci stia la riga, invece di perderla.
+                    while rusty_bsp::usb_log::room() < 400 {
+                        rt::park_until(rt::now() + 500);
+                    }
+                    info!("VID {letter} {at:08x} {}", core::str::from_utf8(&text[..n]).unwrap_or(""));
+                    at += chunk.len() as u64;
+                }
+            }
+            let _ = unsafe { ask(&Request { op: file::CLOSE, file: it, ..Request::default() }, false) };
+            let ms = ((rt::now() - started) / 1000).max(1);
+            info!("VID {letter} fine {at} {:08x} in {ms} ms ({} KB/s)", !crc, at / ms);
+        }
+        Ok(())
+    };
+    if let Err(e) = run(room) {
+        warn!("scarica: fallito ({e:?})");
+    }
+    close();
+}
+
+#[cfg(feature = "scarica")]
+fn base64(data: &[u8], out: &mut [u8]) -> usize {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut n = 0;
+    for c in data.chunks(3) {
+        let v = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for k in 0..4 {
+            out[n + k] = if k <= c.len() { ABC[(v >> (18 - 6 * k)) as usize & 63] } else { b'=' };
+        }
+        n += 4;
+    }
+    n
+}
+
 /// Un'app che usa i file, vista dal task della microSD.
 pub struct Session {
     number: u32,

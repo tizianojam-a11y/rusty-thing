@@ -47,6 +47,12 @@ pub struct Reel {
     pub skipped: u32,
     melted: (u32, u64),
     slowest_us: u64,
+    /// Letture chieste, e quelle tornate senza dati.
+    asked: u32,
+    empty: u32,
+    broken: u32,
+    /// La seconda memoria non c'è: si scioglie nell'unica, appena il PPA l'ha copiata sullo schermo.
+    single: bool,
 }
 
 /// Dove va un'immagine di `w` × `h` punti: il pezzo da mostrare, la scala in sedicesimi, e il rettangolo sullo schermo.
@@ -97,6 +103,10 @@ impl Reel {
             skipped: 0,
             melted: (0, 0),
             slowest_us: 0,
+            asked: 0,
+            empty: 0,
+            broken: 0,
+            single: false,
         }
     }
 
@@ -158,7 +168,12 @@ impl Reel {
         }
         // Prima si chiede il prossimo: la microSD lo legge mentre qui si scioglie questo.
         if let Some((i, data)) = files::poll(&mut self.reading) {
+            self.empty += u32::from(data.is_none());
             self.data = data.map(|d| (i, d));
+        }
+        // Con una memoria sola si prende quella a schermo, quando il PPA ha finito di copiarla: lo schermo tiene l'immagine.
+        if self.single && self.free.is_empty() && self.pending.is_none() && self.ready.is_none() && self.data.is_some() {
+            self.free.extend(self.shown.take().map(|s| s.1));
         }
         if self.ready.is_none()
             && let Some((i, data)) = self.data.take_if(|_| !self.free.is_empty())
@@ -173,7 +188,20 @@ impl Reel {
                     self.ready = Some((i, sheet));
                 }
                 // Un quadro rovinato si salta, ma se il primo non si vede il video non si guarda.
+                Err(Blank::Memory) if !self.single && self.shown.is_some() => {
+                    // Due quadri grandi non ci stanno: la memoria vuota si lascia, e si va con quella a schermo. Prima il
+                    // video restava fermo sul primo quadro (misurato: 2867 quadri buttati su 2868).
+                    let (used, total) = rusty_sdk::memory();
+                    log!("video: memoria per un quadro solo ({} KB usati su {}), si scioglie in quella a schermo", used / 1024, total / 1024);
+                    drop(sheet);
+                    self.single = true;
+                    self.data = Some((i, data));
+                }
                 Err(why) => {
+                    if self.broken == 0 {
+                        log!("video: il quadro {i} non si scioglie, {why:?}");
+                    }
+                    self.broken += 1;
                     self.free.push(sheet);
                     if self.shown.is_none() {
                         self.failed = Some(why);
@@ -194,6 +222,7 @@ impl Reel {
         }
         let Some(i) = self.next(want, playing) else { return };
         self.last = Some(i);
+        self.asked += 1;
         let (off, len) = self.frames[i];
         let (file, at) = (self.file.clone(), self.movi + off as u64 + 8);
         self.reading = Some(Box::pin(async move { (i, store::read(&file, at, len as usize).await.ok()) }));
@@ -220,6 +249,6 @@ impl Drop for Reel {
             video::present();
         }
         let (n, us) = self.melted;
-        log!("video: chiuso, {} quadri mostrati e {} saltati; sciolti in {} us l'uno, il più lento {}; comandi su {} in {} ms", self.count, self.skipped, us / n.max(1) as u64, self.slowest_us, self.hand.dressed, self.hand.dressed_us / 1000);
+        log!("video: chiuso, {} quadri mostrati e {} saltati; sciolti in {} us l'uno, il più lento {}; comandi su {} in {} ms; letture {}, vuote {}, rotte {}, l'ultima chiesta {:?}, in corso {}, letta {}, pronta {:?}, libere {}", self.count, self.skipped, us / n.max(1) as u64, self.slowest_us, self.hand.dressed, self.hand.dressed_us / 1000, self.asked, self.empty, self.broken, self.last, self.reading.is_some(), self.data.is_some(), self.ready.as_ref().map(|r| r.0), self.free.len());
     }
 }
