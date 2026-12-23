@@ -8,8 +8,12 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 ## 2026-12-23: cuffie USB-C, pronte per la prima prova
 
-- **La seconda USB-C** della scheda dovrebbe essere la USB 2.0 ad alta velocità del P4 (la esterna è la USB-Serial/JTAG
-  del log). Lo schema della Guition non si trova: se è davvero lei, e se dà i 5 V alle cuffie, lo dirà la prima prova.
+- **La seconda USB-C è la USB 2.0 ad alta velocità del P4**: lo dice lo schema della Guition ("High speed USB", pin
+  ESP_USB_P/N), letto la sera stessa ([hardware.md](hardware.md#le-due-usb-c)). Il VBUS delle due porte è la stessa linea a 5 V:
+  con la scheda alimentata dal PC le cuffie hanno corrente. La porta esterna resta la USB-Serial/JTAG del log.
+- **Controllato nel driver**: forza il modo host, accende il PHY ad alta velocità, mette le resistenze verso massa su D+ e
+  D−, dà corrente alla porta; con cuffie a piena velocità (le più comuni) imposta il quadro da 1 ms. La FIFO dei
+  trasferimenti periodici è di 224 parole (896 byte): un pacchetto a 48 kHz stereo 16 bit ne usa 196.
 - **esp-hal ha già il driver host** per quella porta (`usb::otg::embassy_usb_host`, sopra `embassy-usb-synopsys-otg`),
   con i trasferimenti isocroni. Gli serve un orologio `embassy-time`: ora c'è, sopra `rusty_rt`, in `cuffie.rs`.
 - **`crates/rusty-uac`**, nuovo, senza hardware: dalle richieste SETUP alla scelta dell'uscita audio (UAC1 e UAC2:
@@ -23,8 +27,9 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
   il log dice pacchetti e quadri al secondo, silenzi, quadri tolti o ripetuti e ritorni.
 - **Un dubbio del driver**: confronta il periodo in quadri con il contatore del controllore, che ad alta velocità conta
   i microquadri. Il periodo gli si dà già convertito; i pacchetti al secondo nel log diranno se è giusto.
-- Da provare: tutto sulla scheda. Se le cuffie non si vedono, la porta non dà corrente o non è quella: un adattatore
-  USB-C con alimentazione lo dice.
+- Da provare: tutto sulla scheda. Un rischio solo: la corrente. Dal PC la scheda era già al limite (vedi
+  [hardware.md](hardware.md#guasti)); le cuffie aggiungono qualche decina di mA. Nella prova: porta USB 3 del PC e luce bassa.
+  Un hub in mezzo non va: il driver non parla con gli hub.
 
 ## 2026-12-23: la camera registra tutti i quadri a qualità piena, provato da un dito finto
 
