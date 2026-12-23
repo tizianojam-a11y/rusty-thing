@@ -148,6 +148,8 @@ Prova: 30 quadri al secondo a colori sulla Guition.
 
 Prova: nessun lavoro rimasto a metà su 3.200.
 
+*2026-12-23: cambio di strada.* esp-hal ha ora la PPA bloccante, con lo stesso rimedio al DIG-734 (`<=`), e il riempimento; la fusione è in revisione (#7160). Le mancanze sono nelle liste ufficiali: PPA async in [#6772](https://github.com/esp-rs/esp-hal/issues/6772), copie da memoria a memoria e lavori async del 2D-DMA in [#7137](https://github.com/esp-rs/esp-hal/issues/7137). Quindi niente crate a parte: la versione async si propone dentro esp-hal, riscritta sopra il loro `Srm`. Lo sviluppatore ha chiesto sulla #6772 se qualcuno ci lavora già, offrendo la nostra ([commento del 2026-12-23](https://github.com/esp-rs/esp-hal/issues/6772)). Si aspetta la risposta prima di scrivere codice.
+
 **Fase 5. Difetti di esp-hal, facoltativa**
 
 Una sola segnalazione, scritta dallo sviluppatore, con il link alle correzioni in `vendor/esp-hal`. Nessuna proposta di codice. Vi si dice che la scheda ha la flash guasta e che serve una conferma da altri. I difetti sono quattro:
