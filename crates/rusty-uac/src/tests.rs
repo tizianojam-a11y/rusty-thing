@@ -168,6 +168,14 @@ fn richieste() {
     assert_eq!(set_rate(Version::One, 0x01, 0, 0), [0x22, 1, 0, 1, 0x01, 0, 3, 0]);
     assert_eq!(set_rate(Version::Two, 0, 0, 0x10), [0x21, 1, 0, 1, 0, 0x10, 4, 0]);
     assert_eq!(get_rate(Version::Two, 0, 0, 0x10), [0xa1, 1, 0, 1, 0, 0x10, 4, 0]);
+    assert_eq!(rate_range(2, 10, 98), [0xa1, 2, 0, 1, 2, 10, 98, 0]);
+    // Due intervalli, 44,1 e 48 kHz; il terzo dichiarato ma tagliato non conta.
+    let mut r: Vec<u8> = Vec::from([3, 0]);
+    for v in [44_100u32, 44_100, 0, 48_000, 48_000, 0] {
+        r.extend_from_slice(&v.to_le_bytes());
+    }
+    r.extend_from_slice(&[1, 2, 3]);
+    assert_eq!(rate_ranges(&r).collect::<Vec<_>>(), [(44_100, 44_100, 0), (48_000, 48_000, 0)]);
     assert_eq!(rate_bytes(Version::One, 48_000), ([0x80, 0xbb, 0, 0], 3));
     assert_eq!(rate_from(&[0x80, 0xbb, 0]), 48_000);
     assert_eq!(set_feature(MUTE, 0, 2, 0), [0x21, 1, 0, 1, 0, 2, 1, 0]);

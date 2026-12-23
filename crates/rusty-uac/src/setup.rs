@@ -84,6 +84,21 @@ pub const fn get_rate(version: Version, endpoint: u8, control: u8, clock: u8) ->
     }
 }
 
+/// Le frequenze che l'orologio della UAC2 sa fare (RANGE): 2 byte di quanti intervalli, poi per ognuno minimo, massimo e
+/// passo da 4 byte. Si leggono con [`rate_ranges`].
+pub const fn rate_range(control: u8, clock: u8, length: u16) -> Setup {
+    make(CLASS_IN_INTERFACE, RANGE2, SAMPLE_RATE << 8, (clock as u16) << 8 | control as u16, length)
+}
+
+/// Gli intervalli della risposta a [`rate_range`]: (minimo, massimo, passo), quelli arrivati interi.
+pub fn rate_ranges(bytes: &[u8]) -> impl Iterator<Item = (u32, u32, u32)> + '_ {
+    let n = bytes.get(..2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]) as usize);
+    bytes.get(2..).unwrap_or(&[]).chunks_exact(12).take(n).map(|c| {
+        let w = |i: usize| u32::from_le_bytes([c[i], c[i + 1], c[i + 2], c[i + 3]]);
+        (w(0), w(4), w(8))
+    })
+}
+
 /// I byte della frequenza per [`set_rate`], e quanti sono.
 pub const fn rate_bytes(version: Version, rate: u32) -> ([u8; 4], usize) {
     (rate.to_le_bytes(), if matches!(version, Version::One) { 3 } else { 4 })

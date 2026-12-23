@@ -519,7 +519,11 @@ impl<E: Mem2MemEngine> Door<'_, '_, E> {
                 if !head.is_empty() {
                     return Err(Error::Pointer);
                 }
-                Ok(crate::mic::take(out).0 as u32)
+                let (n, lost) = crate::mic::take(out);
+                if lost > 0 {
+                    info!("app: microfono, {lost} campioni persi ({} ms) perché l'app non li prendeva", lost as u64 * 1000 / rusty_audio::RATE as u64);
+                }
+                Ok(n as u32)
             }
             op::LEVEL => Ok(if self.front.as_ref().is_some_and(|f| f.mic) { crate::mic::level() } else { 0 }),
             op::TAPE => {

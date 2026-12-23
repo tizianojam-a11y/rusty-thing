@@ -633,6 +633,19 @@ async fn rate<P: UsbPipe<pipe::Control, pipe::InOut>>(ep0: &mut P, s: &Stream) {
         info!("cuffie: la frequenza non si sceglie");
         return;
     }
+    if s.version == Version::Two {
+        // Le frequenze che l'orologio dice di sapere fare: il microfono delle EarPods ne manda 44 100 al secondo anche
+        // dopo aver accettato 48 000 (misurato: 44 075 campioni al secondo).
+        let mut b = [0u8; 2 + 12 * 8];
+        match ep0.control_in(&setup::rate_range(s.control, clock, b.len() as u16), &mut b).await {
+            Ok(got) => {
+                for (low, high, step) in setup::rate_ranges(&b[..got]) {
+                    info!("cuffie: l'orologio {clock} sa da {low} a {high} Hz, a passi di {step}");
+                }
+            }
+            Err(e) => info!("cuffie: le frequenze dell'orologio {clock} non si leggono ({e:?})"),
+        }
+    }
     let (bytes, n) = setup::rate_bytes(s.version, rusty_uac::RATE);
     if let Err(e) = ep0.control_out(&setup::set_rate(s.version, s.data.address, s.control, clock), &bytes[..n]).await {
         warn!("cuffie: 48 kHz rifiutati ({e:?})");
@@ -949,7 +962,7 @@ async fn hear<P: UsbPipe<pipe::Isochronous, pipe::In>>(stream: Option<&mut P>, m
         }
         let (mut packets, mut samples, mut empty, mut errors, mut spilled, mut peak) = (0u32, 0u32, 0u32, 0u32, 0u32, 0i32);
         let mut since = rt::now();
-        let (opened, mut all, mut wrong) = (rt::now(), 0u32, 0u32);
+        let (opened, mut all, mut wrong, mut count) = (rt::now(), 0u32, 0u32, 0u64);
         while open.get() {
             match stream.request_in(&mut packet[..size]).await {
                 Ok(n) => {
@@ -964,6 +977,7 @@ async fn hear<P: UsbPipe<pipe::Isochronous, pipe::In>>(stream: Option<&mut P>, m
                     samples += got as u32;
                     empty += (got == 0) as u32;
                     all += 1;
+                    count += got as u64;
                 }
                 Err(PipeError::Disconnected) => return PipeError::Disconnected,
                 // Un pacchetto perso non ferma il microfono (e quando si spegne, i pacchetti smettono di arrivare).
@@ -984,7 +998,8 @@ async fn hear<P: UsbPipe<pipe::Isochronous, pipe::In>>(stream: Option<&mut P>, m
                 since = now;
             }
         }
-        info!("cuffie: microfono, sessione di {} ms: {all} pacchetti, {wrong} errori", (rt::now() - opened) / 1000);
+        let ms = (rt::now() - opened) / 1000;
+        info!("cuffie: microfono, sessione di {ms} ms: {all} pacchetti, {wrong} errori, {count} campioni ({} al secondo)", count * 1000 / ms.max(1));
     }
 }
 

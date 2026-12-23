@@ -6,6 +6,29 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-23: video, il suono comincia col primo quadro; il microfono delle cuffie e le soste della microSD
+
+Sul tablet, col microfono del tablet: il microfono non perde niente (200 blocchi al secondo, 0 persi), ma il video aveva 10,4 s di
+suono su 11,7 di immagini, e il suono era avanti. La camera scatta appena si preme, l'app intanto apriva il file e solo dopo
+accendeva il microfono, buttando ciò che aveva sentito: i quadri in fila restavano senza suono. Ora (`apps/src/foto/src/capture.rs`)
+il microfono si accende per primo; al primo quadro si tiene il suono dall'istante dello scatto (silenzio davanti se il microfono
+non c'era ancora); se il microfono tace il suono si allunga di silenzio fino al tempo vero; in fondo si taglia ciò che va oltre
+l'ultimo quadro. Misurato: 10,71 s di suono su 10,70; 37,25 su 37,20. Senza l'ora (acceso senza rete) il nome è "senza data"
+invece dei millisecondi dall'accensione.
+
+Nuove righe nel registro: le scritture oltre 150 ms (scatto, KB, posizione), apertura del file, e i campioni del microfono persi
+perché l'app non li prendeva. Trovato:
+
+- La microSD a volte si ferma circa 2 s su uno dei primi scatti (1992 ms e 1879 ms, 2 riprese su 4; nelle altre al più 152 ms). La
+  coda del microfono tiene 2 s: al limite, e il suono gracchia. Da fare: coda più lunga e capire la sosta (forse la ricerca dello
+  spazio libero), o il riscaldamento della scheda prima di girare.
+- Col microfono delle cuffie, nel video arrivavano 44 075 campioni al secondo invece di 48 000, e i buchi diventavano silenzio
+  (1844 ms su 24,9 s). Le EarPods sanno 44,1 e 48 kHz (richiesta RANGE nuova, `setup::rate_range`), e nella prova `cuffie-test`
+  ne mandano 48 000 al secondo: la differenza col video è ancora da capire.
+- La pila del task del suono ha 196 byte liberi: da guardare.
+
+Prove: rusty-uac 16 (con la nuova RANGE), foto 5.
+
 ## 2026-12-23: video, suono a tempo e riproduzione che si muove; pagina Impostazioni → Suono
 
 Prima i dati grezzi: la prova nuova `scarica` (feature del sistema) manda nel registro, in base64, i due video più recenti

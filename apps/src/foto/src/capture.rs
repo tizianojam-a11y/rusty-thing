@@ -186,7 +186,9 @@ fn stamp() -> String {
             let d = rusty_time::Zone::from_number(rusty_sdk::zone()).local(t);
             format!("{:04}-{:02}-{:02} {:02}.{:02}.{:02}", d.year, d.month, d.day, d.hour, d.minute, d.second)
         }
-        None => format!("{}", now() / 1000),
+        // Senza l'ora (acceso senza rete): un nome che lo dice, e `name` aggiunge (2), (3)... Prima erano i
+        // millisecondi dall'accensione, un numero che non diceva niente.
+        None => String::from("senza data"),
     }
 }
 
@@ -261,24 +263,62 @@ const SOUND: usize = 24_000;
 const EAR: usize = 32 << 10;
 
 /// Il microfono mentre si gira. Senza il permesso, o se non risponde, il video resta muto.
+///
+/// Il suono va a tempo coi quadri: il primo quadro è stato scattato mentre l'app apriva il file (fino a un secondo e
+/// mezzo prima di essere scritto, misurato), per cui il microfono si accende subito e al primo quadro si tiene ciò che ha
+/// sentito da quell'istante in poi; se si è acceso dopo, davanti va silenzio. Se poi il microfono tace (non manda
+/// niente) il suono si allunga di silenzio fino al tempo vero, e alla fine si taglia ciò che va oltre l'ultimo quadro.
+/// Prima il suono cominciava quando si scriveva il primo quadro: era avanti e più corto (misurato: 10,4 s su 11,7).
 struct Ear {
     on: bool,
     room: Option<Buffer>,
     filled: usize,
     dc: rusty_audio::wav::DcBlock,
+    /// Il suono da mettere prima di quello che arriva: ciò che si è sentito dal primo quadro, e il silenzio davanti.
+    lead: VecDeque<i16>,
+    /// Quando è stato scattato il primo quadro, e i campioni dati da allora.
+    start: Option<u64>,
+    made: u64,
+    /// Per il registro: campioni di silenzio messi perché il microfono taceva, e tagliati in fondo.
+    padded: u64,
 }
+
+/// Campioni al microsecondo, in conti interi.
+fn samples(us: u64) -> u64 {
+    us * avi::RATE as u64 / 1_000_000
+}
+
+/// Quanto può restare indietro il microfono prima di metterci silenzio: i blocchi arrivano ogni 5 ms, e il task del suono
+/// li passa a ogni giro; un quinto di secondo è largo.
+const LATE: u64 = avi::RATE as u64 / 5;
 
 impl Ear {
     fn new() -> Self {
         let on = sound::listen(true).is_ok();
-        Self { on, room: on.then(|| Buffer::new(8 + EAR + avi::BLOCK + 8)), filled: 0, dc: Default::default() }
+        Self { on, room: on.then(|| Buffer::new(8 + EAR + avi::BLOCK + 8)), filled: 0, dc: Default::default(), lead: VecDeque::new(), start: None, made: 0, padded: 0 }
     }
 
-    /// Butta ciò che si è sentito finora: il suono comincia col primo quadro.
-    fn flush(&mut self) {
+    /// Il primo quadro, scattato all'istante `at`: il suono comincia lì.
+    fn begin(&mut self, at: u64) {
+        self.start = Some(at);
+        if !self.on {
+            return;
+        }
+        let back = samples(now().saturating_sub(at)).min(2 * avi::RATE as u64) as usize;
+        // Tutto ciò che è arrivato (la coda del sistema tiene due secondi), e di quello gli ultimi `back` campioni.
+        let mut heard = Vec::new();
         let mut s = [0i16; 1024];
-        while self.on && sound::heard(&mut s) == s.len() {}
+        loop {
+            let n = sound::heard(&mut s);
+            heard.extend_from_slice(&s[..n]);
+            if n < s.len() {
+                break;
+            }
+        }
+        let silent = back.saturating_sub(heard.len());
+        self.lead = core::iter::repeat_n(0, silent).chain(heard[heard.len().saturating_sub(back)..].iter().copied()).collect();
         self.filled = 0;
+        log!("video: il primo quadro è di {} ms fa; sentiti {} ms, {} ms di silenzio davanti", back as u64 * 1000 / avi::RATE as u64, heard.len() as u64 * 1000 / avi::RATE as u64, silent as u64 * 1000 / avi::RATE as u64);
     }
 
     /// Prende ciò che il microfono ha sentito. Dice i byte che aspettano di essere scritti.
@@ -290,12 +330,35 @@ impl Ear {
             if ask == 0 {
                 break;
             }
-            let n = sound::heard(&mut s[..ask]);
+            let mut n = 0;
+            while n < ask
+                && let Some(v) = self.lead.pop_front()
+            {
+                s[n] = v;
+                n += 1;
+            }
+            let quiet = n < ask && {
+                let got = sound::heard(&mut s[n..ask]);
+                n += got;
+                n < ask
+            };
+            // Il microfono non ha più niente: se è indietro col tempo vero, la differenza diventa silenzio.
+            if quiet && let Some(start) = self.start {
+                let due = samples(now().saturating_sub(start));
+                let have = self.made + n as u64;
+                if have + LATE < due {
+                    let zeros = ((due - have) as usize).min(ask - n);
+                    s[n..n + zeros].fill(0);
+                    n += zeros;
+                    self.padded += zeros as u64;
+                }
+            }
             self.dc.run(&mut s[..n]);
             for (o, v) in room[8 + self.filled..8 + self.filled + 2 * n].chunks_exact_mut(2).zip(&s[..n]) {
                 o.copy_from_slice(&v.to_le_bytes());
             }
             self.filled += 2 * n;
+            self.made += n as u64;
             if n < ask {
                 break;
             }
@@ -303,9 +366,20 @@ impl Ear {
         self.filled
     }
 
+    /// Alla fine: il suono non va oltre i quadri (`frames` posti da [`avi::FRAME_US`]). Dice i campioni tagliati.
+    fn finish(&mut self, frames: u32) -> u64 {
+        self.hear();
+        self.lead.clear();
+        let video = samples(frames as u64 * avi::FRAME_US);
+        let cut = self.made.saturating_sub(video).min(self.filled as u64 / 2);
+        self.filled -= 2 * cut as usize;
+        self.made -= cut;
+        cut
+    }
+
     /// Scrive il pezzo che aspetta, se è grande abbastanza o se `all`.
     async fn write(&mut self, draft: &mut files::Draft, index: &mut avi::Index, all: bool) -> Result<u64, Error> {
-        let len = self.hear();
+        let len = if all { self.filled } else { self.hear() };
         if len == 0 || len < SOUND && !all {
             return Ok(0);
         }
@@ -347,12 +421,16 @@ struct Take {
 
 /// Gira finché il primo filo non dice basta, scrivendo i quadri man mano.
 async fn record() -> Result<Take, Error> {
+    // Il microfono per primo: i quadri arrivano già mentre si apre il file, e il loro suono va tenuto.
+    let mut ear = Ear::new();
+    let opened = now();
     folder(store::VIDEOS).await?;
     let mut draft = files::create("1", 0).await?;
+    let made = now();
     let mut head = Buffer::new(avi::HEAD);
     draft.write(Buffer::new(avi::HEAD), avi::HEAD).await?;
+    log!("video: file aperto in {} ms, testata scritta in {} ms", (made - opened) / 1000, (now() - made) / 1000);
     let mut index = avi::Index::default();
-    let mut ear = Ear::new();
     let (mut shots, mut bytes, mut writing, mut slowest, mut slow_start) = (0u32, 0u64, 0u64, 0u64, 0u64);
     loop {
         let next = poll_fn(|_| {
@@ -368,7 +446,7 @@ async fn record() -> Result<Take, Error> {
         .await;
         let Some(f) = next else { break };
         if index.frames() == 0 {
-            ear.flush();
+            ear.begin(f.at);
         }
         index.add(f.jpeg, f.at);
         let begun = now();
@@ -380,6 +458,10 @@ async fn record() -> Result<Take, Error> {
         if shots <= 30 {
             slow_start = slow_start.max(spent);
         }
+        // Le scritture lente, per capire dove la microSD si ferma: lo scatto, i byte, e dove nel file.
+        if spent > 150_000 {
+            log!("video: scatto {shots} scritto in {} ms, {} KB di quadro e {} KB di suono, a {} MB dall'inizio", spent / 1000, len / 1024, heard / 1024, bytes / (1 << 20));
+        }
         REC.with(|r| {
             let r = r.as_mut().expect("si sta girando");
             r.free.push(buffer);
@@ -390,7 +472,9 @@ async fn record() -> Result<Take, Error> {
     if index.frames() == 0 {
         return Err(Error::NotFound);
     }
+    let cut = ear.finish(index.frames());
     bytes += ear.write(&mut draft, &mut index, true).await?;
+    log!("video: suono, {} ms di silenzio dove il microfono taceva, {} ms tagliati in fondo", ear.padded * 1000 / avi::RATE as u64, cut * 1000 / avi::RATE as u64);
     drop(ear);
     let tail = index.tail();
     let mut room = Buffer::new(Buffer::MOST);
