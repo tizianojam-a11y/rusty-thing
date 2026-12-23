@@ -51,6 +51,8 @@ struct Rec {
     drag: Option<bool>,
     dirty: bool,
     message_until: u64,
+    /// Aperta da Sfoglia per una registrazione: si vede subito quella, e indietro vuol dire fuori.
+    direct: bool,
 }
 
 async fn listing(folder: String) -> Result<Vec<Entry>, Error> {
@@ -104,6 +106,14 @@ async fn player(path: String) -> Result<Player, Error> {
     Ok(Player::new(file, layout))
 }
 
+/// Il nome di un file senza `.wav` (in maiuscole o minuscole), come lo mostra la lista.
+fn stem(file: &str) -> &str {
+    match file.len().checked_sub(4) {
+        Some(at) if file.is_char_boundary(at) && file[at..].eq_ignore_ascii_case(".wav") => &file[..at],
+        _ => file,
+    }
+}
+
 /// Il nome di una registrazione nuova: la data e l'ora, se la scheda le sa.
 fn fresh_name(words: &face::Words, count: usize) -> String {
     match rusty_sdk::clock() {
@@ -116,8 +126,12 @@ fn fresh_name(words: &face::Words, count: usize) -> String {
 }
 
 impl Rec {
-    fn new(english: bool, state: &[u8]) -> Self {
-        let folder = core::str::from_utf8(state).ok().filter(|s| !s.is_empty() && s.len() < 200).unwrap_or(HOME);
+    /// `document`: la registrazione da aprire subito, se l'app parte per un file.
+    fn new(english: bool, state: &[u8], document: Option<&str>) -> Self {
+        let saved = core::str::from_utf8(state).ok().filter(|s| !s.is_empty() && s.len() < 200).unwrap_or(HOME);
+        // La cartella del file, che non si salva: la prossima volta l'app torna nella sua.
+        let opened = document.and_then(|d| d.rsplit_once('/'));
+        let folder = opened.map_or(saved, |(folder, _)| folder);
         let words = &WORDS[english as usize];
         let face = Face {
             words,
@@ -165,8 +179,13 @@ impl Rec {
             drag: None,
             dirty: true,
             message_until: 0,
+            direct: false,
         };
         rec.relist();
+        if let (Some(path), Some((_, file))) = (document, opened) {
+            rec.direct = true;
+            rec.open_path(path.into(), stem(file).into());
+        }
         rec
     }
 
@@ -192,6 +211,7 @@ impl Rec {
                     }
                     false
                 }
+                Screen::Edit if self.direct => false,
                 Screen::Edit => {
                     self.close_edit();
                     true
@@ -269,7 +289,13 @@ impl Rec {
     }
 
     fn open_edit(&mut self, name: String) {
-        self.path = format!("{}/{}.wav", self.face.folder, name);
+        let path = format!("{}/{}.wav", self.face.folder, name);
+        self.open_path(path, name);
+    }
+
+    /// Apre la registrazione in `path`; `name` è quello che si vede.
+    fn open_path(&mut self, path: String, name: String) {
+        self.path = path;
         self.face.name = name;
         self.face.info.clear();
         self.face.wave.clear();
@@ -282,6 +308,8 @@ impl Rec {
     }
 
     fn close_edit(&mut self) {
+        // Dopo aver tolto o rinominato la registrazione aperta da Sfoglia si resta nell'app, nella sua cartella.
+        self.direct = false;
         if let Some(mut p) = self.player.take() {
             p.stop();
         }
@@ -551,7 +579,7 @@ impl rusty_sdk::Picture for View<'_> {
 }
 
 pub fn main(mut app: App) {
-    let mut rec = Rec::new(app.english, app.state);
+    let mut rec = Rec::new(app.english, app.state, app.document);
     let (mut pointer, mut buffers) = (Pointer::new(), Buffers::<{ rusty_sdk::abi::FRAMES }>::new());
     pointer.ignore(&input().0);
     loop {

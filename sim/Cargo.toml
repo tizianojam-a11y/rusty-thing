@@ -20,6 +20,7 @@ png = "0.17"
 [dev-dependencies]
 files = { path = "../apps/src/files" }
 foto = { path = "../apps/src/foto" }
+rec = { path = "../apps/src/rec" }
 mail = { path = "../apps/src/mail" }
 house = { path = "../apps/src/house" }
 rusty-house = { path = "../crates/rusty-house" }

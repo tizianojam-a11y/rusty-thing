@@ -1834,6 +1834,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rec"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "rusty-audio",
+ "rusty-math",
+ "rusty-sdk",
+ "rusty-time",
+ "rusty-ui",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2308,6 +2320,7 @@ dependencies = [
  "pdf",
  "png 0.17.16",
  "prez",
+ "rec",
  "rpassword",
  "rustis",
  "rustls",

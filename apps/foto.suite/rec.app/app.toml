@@ -3,6 +3,8 @@ name = Registratore
 name.en = Recorder
 version = 0.1.0
 main = bin/rec
+# Le registrazioni toccate in Sfoglia: si aprono nella modifica, e indietro torna a Sfoglia.
+opens = wav
 card = yes
 mic = yes
 stack = 24
