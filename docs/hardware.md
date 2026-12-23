@@ -33,6 +33,15 @@ Riguardano l'esemplare di sviluppo, non il modello.
 | Batteria | GPIO53 legge ~2690 su 4095, non calibrato: non dice se una batteria è collegata | misurare con e senza batteria |
 | RS485 | il firmware di fabbrica usa UART1, TX 26, RX 27 | serve un altro dispositivo RS485 |
 
+## Le due USB-C
+Dallo schema della JC1060P470C_I_W_Y V1.0 ([copia pubblica](https://github.com/wegi1/ESP32P4-JC1060P470C-I_W_Y/tree/main/5-Schematic)) e dalle pagine della I_W ([qui](https://github.com/sukesh-ak/JC1060P470C_I_W-GUITION-ESP32-P4_ESP32-C6/tree/main/5-Schematic)), letti il 2026-12-23. Sul disco, fuori dalla repo, in `target-schemi/`.
+
+- **Esterna, verso il bordo: "Full Speed USB"** (USB2), sui pin USB1P1 del P4. È la USB-Serial/JTAG del log e dell'avvio dal PC.
+- **L'altra: "High speed USB"** (USB3), sui pin dedicati ESP_USB_P/N: la USB 2.0 OTG ad alta velocità, quella che fa da host per le cuffie (`fw/system/src/cuffie.rs`).
+- **VBUS di tutte e due sulla stessa linea USB5V_IN**, senza diodi né interruttori, che entra nel caricatore IP5306. Quindi la corrente data a una porta arriva anche all'altra, e le cuffie si accendono. A batteria no: l'IP5306 alza la tensione solo verso VOUT-BAT, non verso USB5V_IN.
+- **CC1 e CC2 con 5,1 kΩ verso massa** su tutte e due: la scheda si presenta sempre come dispositivo (Rd), mai come host (Rp). Le cuffie prendono i 5 V che ci sono; una che aspettasse Rp prima di accendersi resterebbe spenta.
+- Protezioni ESD sulle linee dei dati (D4-D7).
+
 ## Da sapere
 - GPIO35 è sia il tasto BOOT sia un pin dei dati Ethernet (TXD1): con l'Ethernet attiva il tasto non si legge.
 - L'ora dell'orologio non è valida (bit VLF a 1, ore "26"): va impostata, e per tenerla a scheda spenta serve la batteria a bottone.
