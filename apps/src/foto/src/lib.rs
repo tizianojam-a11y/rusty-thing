@@ -260,7 +260,7 @@ fn run(mut app: App, kind: Kind) {
         }
         match screen {
             Screen::Camera => {
-                if let Some(capture::Event::Saved(shot, thumb)) = capture.step(&mut writer, &mut changed) {
+                if let Some(capture::Event::Saved(shot, thumb)) = capture.step(&mut writer, &mut changed, &mut dirty) {
                     gallery.add(shot, thumb, &mut writer);
                     capture.set_count(gallery.shots.len(), &mut writer);
                 }

@@ -40,7 +40,7 @@ use core::{
 
 use embassy_sync::{mutex::MutexGuard, waitqueue::WakerRegistration};
 use esp_sync::{NonReentrantMutex, RawMutex};
-use portable_atomic::AtomicBool;
+use portable_atomic::{AtomicBool, AtomicU32};
 use procmacros::{BuilderLite, handler};
 use sdio::{self as _, MmcError};
 
@@ -791,10 +791,15 @@ impl EngineSession {
         r.idinten().write(|w| unsafe { w.bits(IDINTEN_ALL) });
         set_intmask(INTMASK_DATA);
 
+        let sent = Instant::now();
         self.issue_data_command(slot, index, arg, write, auto_stop)?;
         wait_result().await?;
         if write {
+            let moved = Instant::now();
             wait_busy_async().await?;
+            let done = Instant::now();
+            WRITE_DATA_US.fetch_add((moved - sent).as_micros() as u32, Ordering::Relaxed);
+            WRITE_BUSY_US.fetch_add((done - moved).as_micros() as u32, Ordering::Relaxed);
         }
         disable_idmac();
         let resp = read_response(ResponseLen::Short);
@@ -2132,6 +2137,15 @@ async fn wait_busy_async() -> Result<(), Error> {
     r.cardthrctl().modify(|_, w| w.cardclrinten().clear_bit());
     set_intmask(0);
     res
+}
+
+/// Microseconds spent by block writes moving data, and then waiting for the card to release busy.
+static WRITE_DATA_US: AtomicU32 = AtomicU32::new(0);
+static WRITE_BUSY_US: AtomicU32 = AtomicU32::new(0);
+
+/// Takes and resets the write time counters: (moving data, card busy), in microseconds.
+pub fn take_write_times() -> (u32, u32) {
+    (WRITE_DATA_US.swap(0, Ordering::Relaxed), WRITE_BUSY_US.swap(0, Ordering::Relaxed))
 }
 
 /// Polls DAT0 while the card signals busy (R1b).

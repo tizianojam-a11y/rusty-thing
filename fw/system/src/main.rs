@@ -588,7 +588,7 @@ fn robot(screen: Task) -> ! {
 /// riapertura. Nel log solo numeri.
 /// Un dito finto per il lampo: apre e chiude tre volte Rusty-Cat, l'app più pesante, e una volta Rustis e Rusty-troopers.
 /// Nel log restano le misure del lampo.
-#[cfg(all(feature = "lampo-test", not(any(feature = "tube-test", feature = "house-test"))))]
+#[cfg(all(feature = "lampo-test", not(any(feature = "tube-test", feature = "house-test", feature = "gira-test"))))]
 fn robot(screen: Task) -> ! {
     let put = |at: Option<(i32, i32)>| {
         let mut t = TouchState::default();
@@ -710,6 +710,84 @@ fn robot(screen: Task) -> ! {
     rt::sleep(6_000_000);
     info!("robot: esce");
     tap(96, 542);
+    rt::sleep(3_000_000);
+    info!("robot: finito");
+    loop {
+        rt::park();
+    }
+}
+
+/// Un dito finto gira un video: apre Video, tocca il tasto rosso, aspetta 15 s, lo ritocca; poi dall'ultimo scatto va alla
+/// galleria e apre il primo, il più recente, lo guarda tutto ed esce; due volte, poi chiude l'app. I punti sono quelli di
+/// `apps/src/foto` (`capture::SHUTTER`, `LAST` e `BACK`, `gallery::tile(0)` e `CAMERA`, `viewer::PLAY`); i numeri li scrive
+/// l'app nel log.
+#[cfg(feature = "gira-test")]
+fn robot(screen: Task) -> ! {
+    let put = |at: Option<(i32, i32)>| {
+        let mut t = TouchState::default();
+        if let Some((x, y)) = at {
+            t.points[0] = rusty_hal::TouchPoint { id: 0, x: x as u16, y: y as u16 };
+            t.count = 1;
+        }
+        put_fingers(t, rt::now());
+        screen.unpark();
+        rt::sleep(10_000);
+    };
+    let tap = |x: i32, y: i32| {
+        (0..3).for_each(|_| put(Some((x, y))));
+        put(None);
+        rt::sleep(250_000);
+    };
+    const SHUTTER: (i32, i32) = (929, 294);
+    const LAST: (i32, i32) = (95, 294);
+    const FIRST: (i32, i32) = (140, 170);
+    const PLAY: (i32, i32) = (512, 300);
+    const BACK: (i32, i32) = (52, 52);
+    const CAMERA: (i32, i32) = (972, 52);
+    rt::sleep(14_000_000);
+    let id = "rusty.foto.video";
+    critical_section::with(|cs| AIM.borrow(cs).set(Some((id, None))));
+    screen.unpark();
+    rt::sleep(1_500_000);
+    let Some((_, Some(at))) = critical_section::with(|cs| AIM.borrow(cs).take()) else {
+        info!("robot: Video non si trova");
+        loop {
+            rt::park();
+        }
+    };
+    info!("robot: apre Video");
+    (0..5).for_each(|_| put(Some(at)));
+    put(None);
+    // Due volte: la prima subito dopo l'avvio, quando la microSD scrive piano (docs/bench/bench.md), la seconda dopo.
+    for turn in 1..=2 {
+        // La camera si accende in un paio di secondi.
+        rt::sleep(6_000_000);
+        info!("robot: gira, volta {turn}");
+        tap(SHUTTER.0, SHUTTER.1);
+        rt::sleep(15_000_000);
+        info!("robot: ferma");
+        tap(SHUTTER.0, SHUTTER.1);
+        rt::sleep(6_000_000);
+        info!("robot: galleria");
+        tap(LAST.0, LAST.1);
+        rt::sleep(3_000_000);
+        info!("robot: apre il video");
+        tap(FIRST.0, FIRST.1);
+        rt::sleep(2_000_000);
+        info!("robot: play");
+        tap(PLAY.0, PLAY.1);
+        rt::sleep(18_000_000);
+        // A video finito i comandi sono in vista: un tocco esce, e il lettore dice i quadri mostrati.
+        info!("robot: esce dal video");
+        tap(BACK.0, BACK.1);
+        rt::sleep(2_000_000);
+        info!("robot: torna alla camera");
+        tap(CAMERA.0, CAMERA.1);
+    }
+    rt::sleep(4_000_000);
+    // Dalla camera, indietro: l'app si chiude e il sistema dice quanto ha scritto la microSD.
+    info!("robot: chiude l'app");
+    tap(BACK.0, BACK.1);
     rt::sleep(3_000_000);
     info!("robot: finito");
     loop {
@@ -1523,7 +1601,8 @@ fn main() -> ! {
     let mut idle = Idle::new(None, rt::now());
     #[cfg(feature = "carico")]
     {
-        let quota = rusty_bundle::Quota { stack: 24, helper: 24, memory: 2 << 10, card: true, camera: false, mic: false, net: false };
+        // La camera per il banco della microSD (`BANCO`): quanto la rallenta mentre lavora.
+        let quota = rusty_bundle::Quota { stack: 24, helper: 24, memory: 2 << 10, card: true, camera: true, mic: false, net: false };
         trip.start(rusty_bundle::Launch { id: "rusty.carico", quota, place: "", file: "" });
         let (_, note, baton) = trip.now();
         let stage = app::Stage {

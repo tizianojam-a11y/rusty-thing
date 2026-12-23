@@ -26,8 +26,6 @@ struct Turns {
 }
 
 static TURNS: Mutex<Cell<Turns>> = Mutex::new(Cell::new(Turns { radio: None, guest: None, rested: 0 }));
-/// Dopo un silenzio così lungo le letture possono essere più grandi.
-const QUIET: u64 = 100_000;
 
 /// Il chip tiene bassa la linea D1 finché il suo avviso non viene letto. Sulla nostra scheda è il GPIO15.
 pub(crate) fn calling() -> bool {
@@ -60,8 +58,8 @@ pub(crate) fn rest() {
 }
 
 /// L'ospite ha tenuto il motore per `spent` microsecondi. Se la radio ha da fare la lascia passare, al più
-/// per il doppio di quel tempo: gli resta almeno un terzo. Dice se la radio tace da un po'.
-pub fn give_way(spent: u64) -> bool {
+/// per il doppio di quel tempo: gli resta almeno un terzo. Dice da quanti microsecondi la radio tace: zero se ha ancora da fare.
+pub fn give_way(spent: u64) -> u64 {
     let until = rt::now() + 2 * spent;
     loop {
         let (radio, rested) = critical_section::with(|cs| {
@@ -80,7 +78,7 @@ pub fn give_way(spent: u64) -> bool {
                 let cell = TURNS.borrow(cs);
                 cell.set(Turns { guest: None, ..cell.get() });
             });
-            return !working && !calls && now - rested.min(now) > QUIET;
+            return if working || calls { 0 } else { (now - rested.min(now)).max(1) };
         }
         if !working && let Some(radio) = radio {
             CALLED.store(true, Ordering::Release);

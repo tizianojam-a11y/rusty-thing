@@ -17,7 +17,7 @@ use crate::{
 use alloc::{boxed::Box, collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::{future::poll_fn, task::Poll};
 use rusty_math::{sinf, sqrtf};
-use rusty_fx::{Mask, Picture as Sprite, Writer, color, dithered};
+use rusty_fx::{Dirty, Mask, Picture as Sprite, Writer, color, dithered};
 use rusty_sdk::{
     aside::{self, Shared},
     camera,
@@ -670,7 +670,8 @@ impl Capture {
     }
 
     /// Un passo. `changed` diventa vero se c'è da ridisegnare.
-    pub fn step(&mut self, writer: &mut Writer, changed: &mut bool) -> Option<Event> {
+    /// Un giro: `changed` se lo schermo va rifatto tutto, `dirty` per le sole righe che cambiano.
+    pub fn step(&mut self, writer: &mut Writer, changed: &mut bool, dirty: &mut Dirty) -> Option<Event> {
         let t = now();
         // La camera: accesa a ogni giro, perché il sistema la spegne quando lo schermo si spegne.
         let seen = match camera::on(VIEW.x as usize, VIEW.y as usize, true) {
@@ -757,9 +758,11 @@ impl Capture {
                             self.rec = writer.text(20, true, 1, &format!("{:02}:{:02}", secs / 60, secs % 60));
                             self.rec_info = writer.text(15, false, 0, &format!("{:.1} MB  ·  {fps} fps", bytes as f32 / 1_048_576.0));
                             self.shown_secs.0 = secs;
+                            dirty.rows(STATUS_Y - 24, STATUS_Y + 50);
                         }
-                        // Il punto rosso pulsa.
-                        *changed = true;
+                        // Il punto rosso pulsa, e accanto c'è il tempo: solo la testata. Rifare tutto lo schermo 30 volte al
+                        // secondo voleva 70 MB/s di PSRAM, tolti alla microSD che intanto scrive (docs/bench/bench.md).
+                        dirty.rows(0, 100);
                         self.work.0 = Work::Filming(slot.expect("ancora in corso"), since);
                     }
                 }

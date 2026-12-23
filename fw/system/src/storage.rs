@@ -143,8 +143,8 @@ pub fn run(mut card: Sd, screen: rt::Task, space: &'static mut [u8], mut halves:
                 let kb = |(n, blocks, us): (u32, u64, u64)| (n, blocks / 2, us / 1000, if us > 0 { blocks * 512 / us } else { 0 });
                 let (a, b) = (kb(t.straight), kb(t.through));
                 info!(
-                    "microSD: l'app ha scritto {} KB dritti in {} richieste, {} ms ({} MB/s); {} KB dal passaggio in {} richieste, {} ms ({} MB/s); lasciati alla radio {} ms in tutto",
-                    a.1, a.0, a.2, a.3, b.1, b.0, b.2, b.3, t.radio / 1000
+                    "microSD: l'app ha scritto {} KB dritti in {} richieste, {} ms ({} MB/s); {} KB dal passaggio in {} richieste, {} ms ({} MB/s); lasciati alla radio {} ms in tutto; scrivendo {} ms a mandare i dati e {} ad aspettare la scheda",
+                    a.1, a.0, a.2, a.3, b.1, b.0, b.2, b.3, t.radio / 1000, t.moving / 1000, t.waiting / 1000
                 );
             }
             if gone {

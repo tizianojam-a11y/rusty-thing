@@ -6,6 +6,26 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-23: la camera registra tutti i quadri a qualità piena, provato da un dito finto
+
+- **La prova automatica** (`gira-test`): un dito finto apre Video, tocca il tasto rosso, dopo 15 s lo ritocca, apre il video
+  dalla galleria, lo guarda e ne esce; due volte, poi chiude l'app. Nel log i quadri registrati, la qualità, i quadri
+  ripetuti nel file e quelli mostrati dal lettore. I due video restano nella galleria.
+- **Dove andava il tempo**: in registrazione la microSD mandava i dati a 3,5 MB/s, al banco senza camera a 9 (contatori
+  nuovi in `esp-hal::sdmmc`, dati e attesa della scheda separati). Non era la catena dei descrittori DMA (con 64 invece
+  di 4 identico). Il banco con la camera: accesa 7,4 MB/s, che comprime 6,7. Il resto lo prendeva lo schermo: mentre si
+  gira il punto rosso pulsa, e l'app segnava come cambiato tutto lo schermo a ogni giro, 1,2 MB di sfondo letti e
+  riscritti 30 volte al secondo nella stessa PSRAM da cui la microSD prende i quadri. Ora rifà solo la testata, e la riga
+  sotto il mirino una volta al secondo.
+- **Scritture più lunghe** (`rusty-sd`, `rusty-net::turns`): i pezzi da 256 KB valevano solo se la radio dormiva da 100 ms,
+  ma si sveglia ogni 100 ms circa per il router; ora per le scritture basta che dorma in quel momento (le letture come
+  prima). Al banco 8,0 → 9,1 MB/s.
+- **Risultato sul tablet**: con poca luce la camera dà un quadro ogni 58 ms; li registra tutti (254), a qualità 72 per
+  tutta la ripresa (206 KB l'uno), e il lettore li mostra tutti. Prima: 10,6 quadri al secondo, poi 16 ma con la qualità
+  giù fino a 40. Subito dopo l'avvio la microSD va piano per una ventina di MB e la qualità a volte scende.
+- **Da fare**: con molta luce la camera dà 30 quadri al secondo, che a qualità piena sono 6 MB/s; lì la qualità scenderà.
+  Capire se il "gracchiare" è nel suono o nell'immagine.
+
 ## 2026-12-22: i video della camera scritti a blocchi interi, con la coda più lunga e la qualità che segue la scheda
 
 - **Misurato prima di correggere** (app `carico` con `BANCO`: file da 8 MB a pezzi come quelli della camera, poi tolti). La

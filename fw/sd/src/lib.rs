@@ -18,8 +18,13 @@ pub use sdio::MmcError as Fault;
 
 /// Blocchi in una richiesta sola: 64 KB, 4 ms. Il chip radio intanto ha posto per 20 pacchetti.
 pub const SLICE: usize = 128;
-/// E quando l'altro slot tace: 256 KB, 15 ms. Ogni richiesta costa circa 1 ms prima di partire.
+/// E quando l'altro slot tace: 256 KB, 15 ms. Ogni richiesta costa circa 1 ms prima di partire, e una scrittura in più
+/// aspetta che la scheda abbia finito di registrare: con pezzi da 64 KB una registrazione della camera andava a 2 MB/s in 803
+/// richieste.
 pub const LONG_SLICE: usize = 512;
+/// Le letture si allungano quando la radio tace da tanto: chi legge un file lungo lo riprende subito, e la radio passerebbe
+/// di rado. Le scritture appena tace: si sveglia ogni 100 ms circa per il router, e non tacerebbe mai abbastanza.
+const QUIET: u64 = 100_000;
 /// Oltre, una lettura non finirà più. La specifica SD dà 100 ms alla scheda per cominciare a rispondere.
 const PATIENCE: u64 = 1_000_000;
 
@@ -59,11 +64,12 @@ enum What<'a> {
 pub struct Sd {
     card: BlockDevice<sd::Card, Slot<'static, 0, Async>, Pause, BLOCK>,
     blocks: u64,
-    slice: usize,
+    /// Da quanto tace la radio, all'ultima richiesta.
+    quiet: u64,
     recovered: u32,
     /// `None` solo mentre lo si usa.
     passage: Option<&'static mut Passage>,
-    give_way: fn(u64) -> bool,
+    give_way: fn(u64) -> u64,
     tally: Tally,
 }
 
@@ -74,6 +80,9 @@ pub struct Tally {
     pub through: (u32, u64, u64),
     /// Microsecondi passati a lasciare il motore alla radio, dentro quelli di sopra.
     pub radio: u64,
+    /// Delle scritture: microsecondi a mandare i dati, e ad aspettare che la scheda li abbia registrati.
+    pub moving: u32,
+    pub waiting: u32,
 }
 
 // SAFETY: `Slot` in modo `Async` non passa da un core all'altro perché la sua interruzione resta legata al
@@ -84,11 +93,11 @@ unsafe impl Send for Sd {}
 
 impl Sd {
     /// Non tocca la scheda: ci pensa [`Sd::open`]. `give_way` riceve quanti microsecondi si è tenuto il
-    /// controller, torna quando si può riprendere, e dice se l'altro slot tace.
+    /// controller, torna quando si può riprendere, e dice da quanti microsecondi l'altro slot tace (zero se lavora).
     ///
     /// # Panics
     /// Alla seconda chiamata: lo slot è uno.
-    pub fn new(slot: Slot<'static, 0, Async>, give_way: fn(u64) -> bool) -> Self {
+    pub fn new(slot: Slot<'static, 0, Async>, give_way: fn(u64) -> u64) -> Self {
         // Il passaggio sta in PSRAM, che si azzera all'avvio: lì vanno solo tipi fatti di zeri, e `Aligned` non lo dice.
         #[esp_hal::ram(unstable(psram, zeroed))]
         static mut PASSAGE: [[u32; BLOCK / 4]; SLICE] = [[0; BLOCK / 4]; SLICE];
@@ -97,7 +106,7 @@ impl Sd {
         // SAFETY: si prende una volta sola (`TAKEN`). `Blocks` è `[u8; BLOCK]` allineato a 4, come `[u32; BLOCK / 4]`:
         // stessa misura e stesso allineamento, e ogni valore di byte va bene.
         let passage = unsafe { &mut *(&raw mut PASSAGE).cast::<Passage>() };
-        Self { passage: Some(passage), card: BlockDevice::new_uninit(slot, Pause), blocks: 0, slice: SLICE, recovered: 0, give_way, tally: Tally::default() }
+        Self { passage: Some(passage), card: BlockDevice::new_uninit(slot, Pause), blocks: 0, quiet: 0, recovered: 0, give_way, tally: Tally::default() }
     }
 
     /// Riconosce la scheda inserita. Si può richiamare dopo averla cambiata.
@@ -131,7 +140,8 @@ impl Sd {
 
     /// I conti delle scritture da [`Sd::tally`] di prima.
     pub fn tally(&mut self) -> Tally {
-        core::mem::take(&mut self.tally)
+        let (moving, waiting) = esp_hal::sdmmc::take_write_times();
+        Tally { moving, waiting, ..core::mem::take(&mut self.tally) }
     }
 
     /// Presta il passaggio a `f` insieme alla scheda.
@@ -172,7 +182,7 @@ impl Sd {
             What::Write(from) => patient(self.card.write(at as u32, from)),
         };
         let done = rt::now();
-        self.slice = if (self.give_way)(done - t) { LONG_SLICE } else { SLICE };
+        self.quiet = (self.give_way)(done - t);
         self.tally.radio += rt::now() - done;
         r
     }
@@ -203,7 +213,8 @@ impl Disk for Sd {
         if head.is_empty() {
             let (mut at, mut rest) = (at, whole);
             while !rest.is_empty() {
-                let (piece, more) = rest.split_at_mut(self.slice.min(rest.len()));
+                let slice = if self.quiet > QUIET { LONG_SLICE } else { SLICE };
+                let (piece, more) = rest.split_at_mut(slice.min(rest.len()));
                 self.insist(at, What::Read(piece))?;
                 (at, rest) = (at + piece.len() as u64, more);
             }
@@ -232,7 +243,8 @@ impl DiskMut for Sd {
             let (mut at, mut rest) = (at, whole);
             let t = rt::now();
             while !rest.is_empty() {
-                let (piece, more) = rest.split_at(self.slice.min(rest.len()));
+                let slice = if self.quiet > 0 { LONG_SLICE } else { SLICE };
+                let (piece, more) = rest.split_at(slice.min(rest.len()));
                 self.insist(at, What::Write(piece))?;
                 (at, rest) = (at + piece.len() as u64, more);
                 self.tally.straight.0 += 1;

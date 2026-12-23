@@ -20,6 +20,9 @@ camera-test = []
 lampo-test = []
 # Un dito finto apre YouTube, cerca "rust" con la tastiera a schermo, apre il primo video e scorre la griglia. Nel log i tempi.
 tube-test = ["lampo-test"]
+# Un dito finto apre Video, registra 15 s con la camera, apre il video dalla galleria e lo guarda. Nel log i quadri veri
+# e ripetuti del file e quelli mostrati. Il video resta nella galleria.
+gira-test = ["lampo-test"]
 # Un dito finto usa Home Assistant contro `tools/fakehouse.py`.
 house-test = ["lampo-test", "rusty-net/house-test"]
 # Legge la microSD senza sosta, a pezzi di varie misure, e ne dice la velocità. Sola lettura.
