@@ -25,6 +25,7 @@ Riguardano l'esemplare di sviluppo, non il modello.
 
 - **Flash da 16 MB, 2026-12-16**: legge e scrive, non cancella più, e nei primi MB un bit ogni 128 byte resta a 1. Prove nel [diario](log.md). Il sistema parte dalla microSD: [avvio-sd.md](avvio-sd.md).
 - **Corrente, 2026-12-16**: da una porta USB del PC la scheda si spegne per un istante con luce all'80% e radio accesa. Dal PC la luce scende al 35% solo mentre la radio lavora, e la radio sta a 11 dBm ([avvio-usb.md](avvio-usb.md)). Con un alimentatore non provato.
+- **Corrente dalle due porte, 2026-12-23** (visto dallo sviluppatore): da una porta debole, che dà meno di 5 V pieni, la scheda si accende solo dalla USB-C ad alta velocità, non da quella del log. Già nella prima prova delle cuffie, dalla USB-C del portatile attraverso la dock non partiva, da una USB-A del PC sì. Lo schema non spiega la differenza: le due porte portano il VBUS sulla stessa linea, senza diodi ([sotto](#le-due-usb-c)). Resta da capire se pesano il cavo, il connettore o la porta, scambiando i cavi o misurando la tensione. Il modo che funziona: alimentatore sulla porta ad alta velocità, PC sulla porta del log. Con le cuffie quella porta è occupata, quindi la corrente deve arrivare dalla porta del log: un hub USB con il suo alimentatore tra il PC e il tablet, oppure un caricatore al posto del PC (ma senza registro).
 
 ## Non accertati
 | componente | cosa sappiamo | come si verifica |
