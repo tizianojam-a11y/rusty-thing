@@ -325,3 +325,41 @@ fn adattatore_apple_usb_c() {
     let mut pace = Pace::new(RATE, 1000, 192 / s.frame_bytes());
     assert!((0..1000).all(|_| pace.frames() == 48));
 }
+
+#[test]
+fn microfono() {
+    // Apple: interfaccia 2, mono a 16 bit, sincrono; orologio 10; volume dell'unità 5 (IT 4 -> FU 5 -> OT 6).
+    let m = microphone(&apple_usb_c()).unwrap();
+    assert_eq!((m.version, m.control, m.interface, m.alt), (Version::Two, 0, 2, 1));
+    assert_eq!((m.channels, m.bytes, m.bits), (1, 2, 16));
+    assert_eq!(m.data, Endpoint { address: 0x83, max_packet: 96, extra: 0, interval: 1 });
+    assert_eq!((m.sync, m.feedback), (Sync::Sync, None));
+    assert_eq!(m.clock, Some(10));
+    assert_eq!(m.volume, Some(Volume { unit: 5, mute: Some(0), level: Some(1) }));
+    assert_eq!(m.terminal, 0x0402);
+    // UAC1: il microfono senza unità del volume, 48 kHz in elenco, endpoint asincrono.
+    let m = microphone(&uac1_headset()).unwrap();
+    assert_eq!((m.version, m.interface, m.alt, m.channels), (Version::One, 2, 1, 1));
+    assert_eq!(m.data, Endpoint { address: 0x82, max_packet: 96, extra: 0, interval: 1 });
+    assert_eq!((m.sync, m.volume, m.terminal), (Sync::Async, None, 0x0201));
+    assert!(m.rates.has(48_000));
+    // Cuffie senza microfono; e l'uscita non cambia.
+    assert_eq!(microphone(&uac2_headphones()), Err(Why::NoOutput));
+    assert_eq!(speaker(&uac1_headset()).unwrap().interface, 1);
+}
+
+#[test]
+fn dal_microfono_al_mono() {
+    let mut out = [0i16; 4];
+    // Mono a 16 bit.
+    assert_eq!(unpack(&[0x34, 0x12, 0xfe, 0xff], 1, 2, &mut out), 2);
+    assert_eq!(out[..2], [0x1234, -2]);
+    // Mono a 24 bit: i 16 alti.
+    assert_eq!(unpack(&[0xaa, 0x34, 0x12, 0xbb, 0x00, 0x80], 1, 3, &mut out), 2);
+    assert_eq!(out[..2], [0x1234, i16::MIN]);
+    // Stereo a 16 bit: la media; un pezzo di quadro in fondo non conta.
+    assert_eq!(unpack(&[0x00, 0x10, 0x00, 0x20, 0x01], 2, 2, &mut out), 1);
+    assert_eq!(out[0], 0x1800);
+    // Più campioni che spazio.
+    assert_eq!(unpack(&[0u8; 20], 1, 2, &mut out), 4);
+}

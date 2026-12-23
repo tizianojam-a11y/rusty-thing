@@ -6,7 +6,7 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
-## 2026-12-23: cuffie USB-C, pronte per la prima prova
+## 2026-12-23: cuffie USB-C col microfono, pronte per la prima prova
 
 - **La seconda USB-C è la USB 2.0 ad alta velocità del P4**: lo dice lo schema della Guition ("High speed USB", pin
   ESP_USB_P/N), letto la sera stessa ([hardware.md](hardware.md#le-due-usb-c)). Il VBUS delle due porte è la stessa linea a 5 V:
@@ -32,6 +32,12 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
   2 e la 3 sono UAC3: si usa la 1), uscita "cuffie col microfono" (0x0402), volume prima di un mixer, orologio 9
   programmabile, 16 bit stereo in pacchetti sincroni da 192 byte, nessun ritorno. Ricostruita come prova in `rusty-uac`:
   la sceglie giusta (10 prove su 10). Il volume dell'hardware non si tocca: se all'inizio è al minimo, lo dirà il log.
+- **Anche il microfono delle cuffie**: `rusty_uac::microphone` trova il flusso che va verso l'USB (un'uscita di tipo
+  streaming, con la catena all'indietro fino al microfono e alla sua unità del volume), `unpack` lo porta a mono 16 bit.
+  Nelle Apple: interfaccia 2, mono a 16 bit, pacchetti sincroni da 96 byte, orologio 10, unità 5. Nel task `cuffie` un
+  terzo pezzo aspetta che un'app voglia ascoltare (il Registratore), accende il flusso, e i campioni passano da un tubo
+  di 4 KB al task del suono, che resta l'unico a scrivere nella coda del microfono; intanto quello del tablet tace.
+  Quando l'app smette, impostazione 0. 12 prove sul PC su `rusty-uac`; le due versioni del sistema compilano pulite.
 - Da provare: tutto sulla scheda. Un rischio solo: la corrente. Dal PC la scheda era già al limite (vedi
   [hardware.md](hardware.md#guasti)); le cuffie aggiungono qualche decina di mA. Nella prova: porta USB 3 del PC e luce bassa.
   Un hub in mezzo non va: il driver non parla con gli hub.

@@ -319,6 +319,14 @@ fn phones() -> bool {
     false
 }
 
+/// Il microfono delle cuffie USB sta ascoltando al posto di quello del tablet.
+fn phones_hearing() -> bool {
+    #[cfg(feature = "cuffie")]
+    return crate::cuffie::hearing();
+    #[cfg(not(feature = "cuffie"))]
+    false
+}
+
 fn mono(left: i16, right: i16) -> i16 {
     ((left as i32 + right as i32) >> 1) as i16
 }
@@ -596,8 +604,9 @@ fn serve(mut speaker: Speaker, audio: &'static mut Audio, block: &'static mut [i
         if test_until <= rt::now() && crate::mic::wanted() {
             crate::mic::want(false);
         }
-        // Il microfono ha i clock dell'uscita: mentre qualcuno ascolta, la cassa gira (coi suoi zeri, se tace).
-        let listening = crate::mic::wanted();
+        // Il microfono ha i clock dell'uscita: mentre qualcuno ascolta, la cassa gira (coi suoi zeri, se tace). Se
+        // ascoltano le cuffie, il microfono del tablet resta spento.
+        let listening = crate::mic::wanted() && !phones_hearing();
         let sounding = !quiet || audio.busy() || crate::tape::left() > 0;
         if (sounding || listening) && !speaker.playing() {
             speaker.start();
@@ -662,6 +671,17 @@ fn serve(mut speaker: Speaker, audio: &'static mut Audio, block: &'static mut [i
             }
         }
         mic.hear();
+        #[cfg(feature = "cuffie")]
+        if crate::cuffie::hearing() {
+            let mut heard = [0i16; 256];
+            loop {
+                let n = crate::cuffie::heard(&mut heard);
+                if n == 0 {
+                    break;
+                }
+                mic.put(&heard[..n]);
+            }
+        }
         if mic.on() && rt::now() >= heard_at + 1_000_000 {
             let (blocks, lost, peak, rms) = mic.report();
             info!("microfono: {blocks} blocchi, {lost} persi; picco {peak:?}, medio {rms:?} (sinistro, destro); i primi {:?}", mic.raw());

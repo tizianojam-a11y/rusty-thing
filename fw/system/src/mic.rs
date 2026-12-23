@@ -5,7 +5,8 @@
 //! Il DMA riempie un anello di blocchi da 5 ms ([`InRing`]); il task del suono, a ogni passo, prende i blocchi nuovi e
 //! ne mette un canale in una coda di due secondi in PSRAM. L'app che registra la legge con [`take`]: un solo scrittore e
 //! un solo lettore, coi contatori atomici dei campioni scritti e letti da sempre. Si ascolta solo quando un'app lo chiede
-//! ([`want`]), e quando l'app si chiude il microfono si spegne.
+//! ([`want`]), e quando l'app si chiude il microfono si spegne. Con le cuffie USB che ascoltano, la coda la riempie il
+//! loro microfono ([`Mic::put`]) e questo tace.
 
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 
@@ -184,6 +185,23 @@ impl Mic {
             next = (next + 1) % IN_BLOCKS;
         }
         self.next = Some(next);
+    }
+
+    /// Campioni già mono (il microfono delle cuffie, passato dal task del suono) nella coda per l'app.
+    #[cfg(feature = "cuffie")]
+    pub fn put(&mut self, samples: &[i16]) {
+        let mut head = HEAD.load(Ordering::Relaxed);
+        let mut peak = 0;
+        for &s in samples {
+            peak = peak.max((s as i32).unsigned_abs());
+            // SAFETY: come in `hear`: `store` punta a `HEARD` campioni di questo modulo, indice modulo `HEARD`.
+            unsafe { self.store.add(head as usize % HEARD).write_volatile(s) };
+            head = head.wrapping_add(1);
+        }
+        HEAD.store(head, Ordering::Release);
+        if !samples.is_empty() {
+            LEVEL.store(peak, Ordering::Relaxed);
+        }
     }
 
     /// I numeri per il registro, poi da capo.

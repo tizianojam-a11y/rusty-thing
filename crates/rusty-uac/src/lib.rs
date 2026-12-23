@@ -3,11 +3,12 @@
 //! - [`setup`]: le richieste di controllo (gli 8 byte del pacchetto SETUP) per enumerare il dispositivo e preparare
 //!   il suono: indirizzo, configurazione, impostazione alternativa, frequenza, muto e volume.
 //! - [`Device`]: il descrittore del dispositivo.
-//! - [`Speaker`]: dal descrittore della configurazione, l'uscita da usare: interfaccia e impostazione alternativa,
-//!   endpoint dei dati e del ritorno (feedback), formato, frequenze, orologio (UAC2) e unità del volume.
+//! - [`speaker`] e [`microphone`]: dal descrittore della configurazione, il flusso da usare ([`Stream`]), verso le
+//!   cuffie o dal loro microfono: interfaccia e impostazione alternativa, endpoint dei dati e del ritorno (feedback),
+//!   formato, frequenze, orologio (UAC2) e unità del volume.
 //! - [`Pace`]: quanti quadri (un campione per canale) mettere in ogni pacchetto isocrono, anche secondo il ritorno
 //!   delle cuffie che hanno un orologio loro.
-//! - [`pack`]: dallo stereo a 16 bit del sistema al formato delle cuffie.
+//! - [`pack`] e [`unpack`]: dallo stereo a 16 bit del sistema al formato delle cuffie, e dal microfono al mono a 16 bit.
 //!
 //! Costanti e campi vengono da USB 2.0 (capitolo 9) e dalle due versioni della USB Audio Class, controllati sulle
 //! intestazioni del kernel Linux: `include/uapi/linux/usb/ch9.h`, `include/uapi/linux/usb/audio.h` e
@@ -197,13 +198,22 @@ pub struct Volume {
     pub level: Option<u8>,
 }
 
-/// L'uscita audio scelta.
+impl Volume {
+    /// Da un'unità: muto e volume generali (`master`) o del primo canale (`first`); `None` se non ha né l'uno né l'altro.
+    fn from(unit: u8, master: (bool, bool), first: (bool, bool)) -> Option<Self> {
+        let pick = |general: bool, one: bool| if general { Some(0) } else if one { Some(1) } else { None };
+        let (mute, level) = (pick(master.0, first.0), pick(master.1, first.1));
+        (mute.is_some() || level.is_some()).then_some(Volume { unit, mute, level })
+    }
+}
+
+/// Il flusso scelto: verso le cuffie ([`speaker`]) o dal microfono ([`microphone`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Speaker {
+pub struct Stream {
     pub version: Version,
     /// L'interfaccia di controllo: muto, volume e (UAC2) orologio passano da lei.
     pub control: u8,
-    /// L'interfaccia di flusso, e l'impostazione alternativa che suona (la 0 tace).
+    /// L'interfaccia di flusso, e l'impostazione alternativa che la accende (la 0 la spegne).
     pub interface: u8,
     pub alt: u8,
     pub data: Endpoint,
@@ -219,11 +229,11 @@ pub struct Speaker {
     /// UAC2: l'orologio che dà la frequenza.
     pub clock: Option<u8>,
     pub volume: Option<Volume>,
-    /// Il tipo dell'uscita (`TERMINAL_*`), 0 se la catena non si capisce.
+    /// Il tipo dell'uscita (`TERMINAL_*`) o, per il microfono, dell'ingresso; 0 se la catena non si capisce.
     pub terminal: u16,
 }
 
-impl Speaker {
+impl Stream {
     /// Byte di un quadro.
     pub fn frame_bytes(&self) -> usize {
         self.channels as usize * self.bytes as usize
@@ -235,9 +245,9 @@ impl Speaker {
 pub enum Why {
     /// Nessuna interfaccia audio.
     NotAudio,
-    /// Interfacce audio, ma nessuna che riceve suono dall'USB (solo microfono?).
+    /// Interfacce audio, ma nessun flusso nella direzione chiesta (solo microfono, o niente microfono).
     NoOutput,
-    /// Un'uscita c'è, ma in un formato che qui non si sa fare (non PCM, o non a 48 kHz).
+    /// Il flusso c'è, ma in un formato che qui non si sa fare (non PCM, o non a 48 kHz).
     NoFormat,
 }
 
@@ -275,7 +285,7 @@ fn triple(d: &[u8], i: usize) -> u32 {
 #[derive(Clone, Copy, Debug)]
 enum Kind {
     Input { terminal: u16, clock: u8 },
-    Output { terminal: u16, source: u8 },
+    Output { terminal: u16, source: u8, clock: u8 },
     Feature { source: u8, master: (bool, bool), first: (bool, bool) },
     Clock,
     ClockFrom(u8),
@@ -308,7 +318,7 @@ impl Control {
     /// Dall'ingresso `input` (il terminale che riceve dall'USB): l'uscita a cui arriva e la prima unità con muto o volume.
     fn path(&self, input: u8) -> (u16, Option<Volume>) {
         for &(_, kind) in &self.entities[..self.count] {
-            let Some(Kind::Output { terminal, source }) = kind else { continue };
+            let Some(Kind::Output { terminal, source, .. }) = kind else { continue };
             let mut at = source;
             let mut volume = None;
             for _ in 0..ENTITIES {
@@ -318,13 +328,7 @@ impl Control {
                 match self.get(at) {
                     Some(Kind::Feature { source, master, first }) => {
                         if volume.is_none() {
-                            let channel = |(mute, level): (bool, bool), (m1, l1): (bool, bool)| {
-                                (if mute { Some(0) } else if m1 { Some(1) } else { None }, if level { Some(0) } else if l1 { Some(1) } else { None })
-                            };
-                            let (mute, level) = channel(master, first);
-                            if mute.is_some() || level.is_some() {
-                                volume = Some(Volume { unit: at, mute, level });
-                            }
+                            volume = Volume::from(at, master, first);
                         }
                         at = source;
                     }
@@ -334,6 +338,26 @@ impl Control {
             }
         }
         (0, None)
+    }
+
+    /// Dal terminale di uscita verso l'USB, all'indietro da `source`: l'ingresso da cui viene (il microfono) e la prima
+    /// unità con muto o volume.
+    fn back(&self, mut at: u8) -> (u16, Option<Volume>) {
+        let mut volume = None;
+        for _ in 0..ENTITIES {
+            match self.get(at) {
+                Some(Kind::Input { terminal, .. }) => return (terminal, volume),
+                Some(Kind::Feature { source, master, first }) => {
+                    if volume.is_none() {
+                        volume = Volume::from(at, master, first);
+                    }
+                    at = source;
+                }
+                Some(Kind::Other(source)) => at = source,
+                _ => break,
+            }
+        }
+        (0, volume)
     }
 
     /// L'orologio vero dietro `id`: selettori e moltiplicatori si seguono (dal primo ingresso).
@@ -390,7 +414,7 @@ fn control(config: &[u8]) -> Option<Control> {
                 let id = byte(d, 3);
                 match byte(d, 2) {
                     INPUT_TERMINAL => c.add(id, Kind::Input { terminal: word(d, 4), clock: if two { byte(d, 7) } else { 0 } }),
-                    OUTPUT_TERMINAL => c.add(id, Kind::Output { terminal: word(d, 4), source: byte(d, 7) }),
+                    OUTPUT_TERMINAL => c.add(id, Kind::Output { terminal: word(d, 4), source: byte(d, 7), clock: if two { byte(d, 8) } else { 0 } }),
                     FEATURE_UNIT => {
                         let source = byte(d, 4);
                         // UAC1: bControlSize a 5, i controlli da 6 (bit 0 muto, bit 1 volume). UAC2: 4 byte per canale da
@@ -423,25 +447,36 @@ fn control(config: &[u8]) -> Option<Control> {
 }
 
 /// Sceglie l'uscita da una configurazione (`GET_DESCRIPTOR(CONFIGURATION)` intera): stereo e 16 bit se c'è, a 48 kHz.
-pub fn speaker(config: &[u8]) -> Result<Speaker, Why> {
+pub fn speaker(config: &[u8]) -> Result<Stream, Why> {
+    stream(config, false)
+}
+
+/// Sceglie il microfono da una configurazione: mono e 16 bit se c'è, a 48 kHz.
+pub fn microphone(config: &[u8]) -> Result<Stream, Why> {
+    stream(config, true)
+}
+
+/// Il flusso verso le cuffie (`inbound` falso: il terminale legato è un ingresso dall'USB) o dal microfono (vero: è
+/// un'uscita verso l'USB).
+fn stream(config: &[u8], inbound: bool) -> Result<Stream, Why> {
     let control = control(config).ok_or(Why::NotAudio)?;
     let two = control.version == Version::Two;
-    let mut best: Option<(u32, Speaker)> = None;
+    let mut best: Option<(u32, Stream)> = None;
     let mut any_output = false;
     let mut current: Option<Alt> = None;
-    let finish = |alt: Option<Alt>, best: &mut Option<(u32, Speaker)>, any_output: &mut bool| {
+    let finish = |alt: Option<Alt>, best: &mut Option<(u32, Stream)>, any_output: &mut bool| {
         let Some(a) = alt else { return };
         let Some((data, sync)) = a.data else { return };
-        let Some(Kind::Input { terminal, clock }) = control.get(a.link) else { return };
-        if terminal != TERMINAL_STREAMING {
-            return;
-        }
+        let (clock, (terminal, volume)) = match (control.get(a.link), inbound) {
+            (Some(Kind::Input { terminal: TERMINAL_STREAMING, clock }), false) => (clock, control.path(a.link)),
+            (Some(Kind::Output { terminal: TERMINAL_STREAMING, source, clock }), true) => (clock, control.back(source)),
+            _ => return,
+        };
         *any_output = true;
         if !a.pcm || !a.format || !(2..=4).contains(&a.bytes) || a.channels == 0 || !a.rates.has(RATE) || data.extra != 0 {
             return;
         }
-        let (output, volume) = control.path(a.link);
-        let speaker = Speaker {
+        let speaker = Stream {
             version: control.version,
             control: control.number,
             interface: a.interface,
@@ -456,10 +491,11 @@ pub fn speaker(config: &[u8]) -> Result<Speaker, Why> {
             rate_control: a.rate_control,
             clock: if two { control.clock(clock) } else { None },
             volume,
-            terminal: output,
+            terminal,
         };
-        // Prima lo stereo, poi i 16 bit (niente da convertire), poi meno byte.
-        let score = (if a.channels == 2 { 100 } else { 0 }) + (if a.bytes == 2 { 10 } else { 0 }) + (5 - a.bytes as u32);
+        // Prima lo stereo per le cuffie e il mono per il microfono, poi i 16 bit (niente da convertire), poi meno byte.
+        let channels = if inbound { 1 } else { 2 };
+        let score = (if a.channels == channels { 100 } else { 0 }) + (if a.bytes == 2 { 10 } else { 0 }) + (5 - a.bytes as u32);
         if best.as_ref().is_none_or(|b| score > b.0) {
             *best = Some((score, speaker));
         }
@@ -532,7 +568,7 @@ pub fn speaker(config: &[u8]) -> Result<Speaker, Why> {
                 let size = word(d, 4);
                 let ep = Endpoint { address: byte(d, 2), max_packet: size & 0x7ff, extra: ((size >> 11) & 3) as u8, interval: byte(d, 6) };
                 let usage = attributes & 0x30;
-                if ep.address & 0x80 == 0 && usage == 0x00 && a.data.is_none() {
+                if (ep.address & 0x80 != 0) == inbound && usage == 0x00 && a.data.is_none() {
                     let sync = match attributes & 0x0c {
                         0x04 => Sync::Async,
                         0x08 => Sync::Adaptive,
@@ -541,7 +577,7 @@ pub fn speaker(config: &[u8]) -> Result<Speaker, Why> {
                     };
                     a.data = Some((ep, sync));
                     a.synch = byte(d, 8);
-                } else if ep.address & 0x80 != 0 && (usage == 0x10 || (a.synch != 0 && ep.address == a.synch)) {
+                } else if !inbound && ep.address & 0x80 != 0 && (usage == 0x10 || (a.synch != 0 && ep.address == a.synch)) {
                     a.feedback = Some(ep);
                 }
             }
@@ -638,6 +674,19 @@ pub fn pack(frames: &[i16], channels: u8, bytes: u8, out: &mut [u8]) -> usize {
             slot[bytes - 2..].copy_from_slice(&s.to_le_bytes());
         }
         n += size;
+    }
+    n
+}
+
+/// Dal formato del microfono al mono a 16 bit: `channels` canali da `bytes` byte, little endian; dei campioni si
+/// prendono i 16 bit alti, e con più canali la media dei primi due. Dice i campioni scritti in `out`.
+pub fn unpack(packet: &[u8], channels: u8, bytes: u8, out: &mut [i16]) -> usize {
+    let (channels, bytes) = (channels.max(1) as usize, bytes.clamp(2, 4) as usize);
+    let sample = |slot: &[u8]| i16::from_le_bytes([slot[bytes - 2], slot[bytes - 1]]);
+    let mut n = 0;
+    for (frame, o) in packet.chunks_exact(channels * bytes).zip(out.iter_mut()) {
+        *o = if channels == 1 { sample(frame) } else { ((sample(frame) as i32 + sample(&frame[bytes..]) as i32) / 2) as i16 };
+        n += 1;
     }
     n
 }
