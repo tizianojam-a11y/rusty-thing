@@ -402,9 +402,11 @@ async fn attach<A: UsbHostAllocator<'static>>(alloc: &A, speed: Speed, work: &mu
         Some(s) => volume(&mut ep0, s).await,
         None => None,
     };
-    if let Some(m) = &mic {
-        volume(&mut ep0, m).await;
-    }
+    let gain = match &mic {
+        Some(m) => volume(&mut ep0, m).await,
+        None => None,
+    };
+    crate::volume::set_phones(Some(announce(&dev, product, speaker.is_some(), level, mic.is_some(), gain)));
 
     // L'uscita: impostazione alternativa, frequenza, canali.
     let mut data = None;
@@ -457,7 +459,7 @@ async fn attach<A: UsbHostAllocator<'static>>(alloc: &A, speed: Speed, work: &mu
             _ => core::future::pending().await,
         }
     };
-    let control = manage(&mut ep0, speaker.as_ref(), level, mic.as_ref(), &ask, &open);
+    let control = manage(&mut ep0, speaker.as_ref(), level, mic.as_ref(), gain, &ask, &open);
     let hear = hear(ear.as_mut(), mic.as_ref(), &open, inbound);
     let press = press(buttons.as_mut(), &ask);
     let e = match select4(play, control, hear, press).await {
@@ -548,9 +550,39 @@ struct Level {
 }
 
 impl Level {
+    /// Il livello di adesso in percentuale della scala, come lo mostra la pagina Suono.
+    fn percent(&self) -> u8 {
+        rusty_uac::scale::percent(self.now, self.least, self.most)
+    }
+
+    /// Il livello di adesso in decimi di dB.
+    fn tenths(&self) -> i16 {
+        (self.now as i32 * 10 / 256) as i16
+    }
+
     fn channels(&self) -> core::ops::RangeInclusive<u8> {
         if self.first == 0 { 0..=0 } else { 1..=self.channels.max(1) }
     }
+}
+
+/// Ciò che la pagina Suono mostra delle cuffie: nome, uscita e microfono, coi loro livelli in percentuale.
+fn announce(dev: &Device, name: &str, output: bool, level: Option<Level>, mic: bool, gain: Option<Level>) -> crate::volume::Phones {
+    let mut p = crate::volume::Phones {
+        vendor: dev.vendor,
+        product: dev.product,
+        name: [0; 24],
+        name_len: 0,
+        output,
+        volume: level.map(|l| l.percent()),
+        mic,
+        gain: gain.map(|g| (g.percent(), g.tenths())),
+    };
+    // Il nome è già ASCII (`text`): si taglia senza spezzare un carattere.
+    let n = name.len().min(p.name.len());
+    p.name[..n].copy_from_slice(&name.as_bytes()[..n]);
+    p.name_len = n as u8;
+    info!("cuffie: nella pagina Suono \"{}\", volume {:?} per cento, guadagno {:?} per cento", p.name(), p.volume, p.gain.map(|g| g.0));
+    p
 }
 
 /// Toglie il muto e legge il volume. Il livello resta quello delle cuffie, tranne se è al minimo (non si sentirebbe
@@ -858,9 +890,11 @@ impl Test {
 }
 
 /// Chi parla con l'endpoint 0 dopo l'avvio: è uno solo, così due richieste non si incrociano. Ogni 10 ms guarda i tasti
-/// (volume, muto) e se un'app vuole il microfono (lo accende e lo spegne: [`hear`] legge i pacchetti). Ogni 10 s scrive
-/// nel registro quanto costa il task. Torna solo se le cuffie se ne vanno.
-async fn manage<P: UsbPipe<pipe::Control, pipe::InOut>>(ep0: &mut P, speaker: Option<&Stream>, mut level: Option<Level>, mic: Option<&Stream>, ask: &Ask, open: &Cell<bool>) -> PipeError {
+/// (volume, muto), ciò che chiede la pagina Suono (volume, guadagno, muto) e se un'app vuole il microfono (lo accende
+/// e lo spegne: [`hear`] legge i pacchetti). Ogni 10 s scrive nel registro quanto costa il task. Torna solo se le cuffie
+/// se ne vanno.
+async fn manage<P: UsbPipe<pipe::Control, pipe::InOut>>(ep0: &mut P, speaker: Option<&Stream>, mut level: Option<Level>, mic: Option<&Stream>, mut gain: Option<Level>, ask: &Ask, open: &Cell<bool>) -> PipeError {
+    // Il muto messo sulle cuffie: all'arrivo `volume` l'ha tolto. Quello voluto è uno solo, per la pagina e per il tasto.
     let mut muted = false;
     let mut since = rt::now();
     let (polls0, busy0) = (POLLS.load(Ordering::Relaxed), BUSY.load(Ordering::Relaxed));
@@ -872,16 +906,35 @@ async fn manage<P: UsbPipe<pipe::Control, pipe::InOut>>(ep0: &mut P, speaker: Op
     loop {
         pause(10_000).await;
         let steps = ask.steps.replace(0);
-        if steps != 0
-            && let (Some(s), Some(l)) = (speaker, level.as_mut())
-        {
-            let to = l.now as i32 + steps * l.step as i32;
-            let to = to.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
-            if set_level(ep0, s, l, to).await {
-                info!("cuffie: volume {} decimi di dB", l.now as i32 * 10 / 256);
+        if let (Some(s), Some(l)) = (speaker, level.as_mut()) {
+            let was = l.now;
+            if steps != 0 {
+                let to = l.now as i32 + steps * l.step as i32;
+                let to = to.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                set_level(ep0, s, l, to).await;
+            }
+            if let Some(percent) = crate::volume::take_phones_volume() {
+                set_level(ep0, s, l, rusty_uac::scale::level(percent, l.least, l.most)).await;
+            }
+            if l.now != was {
+                let percent = l.percent();
+                crate::volume::update_phones(|p| p.volume = Some(percent));
+                info!("cuffie: volume {} decimi di dB ({percent} per cento)", l.tenths());
             }
         }
-        if ask.mute.replace(false)
+        if let (Some(m), Some(g)) = (mic, gain.as_mut())
+            && let Some(percent) = crate::volume::take_phones_gain()
+            && set_level(ep0, m, g, rusty_uac::scale::level(percent, g.least, g.most)).await
+        {
+            let (percent, tenths) = (g.percent(), g.tenths());
+            crate::volume::update_phones(|p| p.gain = Some((percent, tenths)));
+            info!("cuffie: guadagno del microfono {tenths} decimi di dB ({percent} per cento)");
+        }
+        // Il tasto del muto cambia quello del sistema, che si salva e che la pagina mostra.
+        if ask.mute.replace(false) {
+            crate::volume::set_muted(!crate::volume::muted());
+        }
+        if crate::volume::muted() != muted
             && let Some(s) = speaker
             && let Some(v) = s.volume
             && let Some(first) = v.mute

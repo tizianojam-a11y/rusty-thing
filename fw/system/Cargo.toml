@@ -8,6 +8,8 @@ publish = false
 description = "Rusty-thing: il sistema che gira sulla scheda. Per ora le impostazioni."
 
 [features]
+# Nel sistema normale: le cuffie USB-C (dal 23/12, dopo la prova con le EarPods). Senza: --no-default-features.
+default = ["cuffie"]
 # Prova la memoria delle impostazioni con una rete finta: salva, riavvia, ritrova, dimentica.
 memory-test = []
 # Misura la rete: vedi tools/netspeed.py.

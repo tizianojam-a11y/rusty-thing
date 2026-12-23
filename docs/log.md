@@ -6,6 +6,25 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-23: le cuffie nel sistema normale, collegate alla pagina Suono
+
+Dopo la prova con le EarPods, lo sviluppatore ha detto di metterle nel sistema di tutti i giorni.
+
+- **Sempre dentro**: `cuffie` è ora la feature predefinita di `fw/system` (`default = ["cuffie"]`). Lo stesso comando di
+  sempre (`--features usb-boot,cast`) le comprende; senza: `--no-default-features`.
+- **La pagina Suono non sapeva delle cuffie.** Le funzioni c'erano in `volume.rs`, ma il task delle cuffie non le chiamava:
+  il compilatore lo diceva (tre funzioni mai usate). Ora, appena preparate, le cuffie si annunciano (`cuffie::announce`):
+  nome, uscita, microfono, volume e guadagno in percentuale della loro scala (`rusty_uac::scale`). Il gestore
+  dell'endpoint 0 (`manage`) prende il volume e il guadagno chiesti dalla pagina e rimanda alla pagina i livelli nuovi,
+  anche quando cambiano con i tasti. Il registro scrive una riga "nella pagina Suono" con nome e livelli.
+- **Un muto solo**: il tasto del muto delle cuffie cambia il muto del sistema (quello che si salva e che la pagina mostra),
+  e il task delle cuffie lo mette sulle cuffie. Prima il tasto aveva un muto suo, che la pagina non vedeva.
+- **Pila del suono da 3 a 4 KB.** Con le cuffie `tools/stacks.py` conta 2288 byte, con una ricorsione che non sa misurare,
+  e sulla scheda ne restavano liberi 196 su 3072: troppo poco per il sistema di tutti i giorni. Ora avanzano 784 byte nel
+  calcolo; la RAM interna per le app scende di 1 KB (pila principale 56 836 byte).
+- Pila delle cuffie: 5008 byte su 8192 nel calcolo (4768 prima di questa voce).
+- **Non ancora provato sul tablet**: la pagina con le cuffie collegate, il volume dalla pagina, il muto dal tasto.
+
 ## 2026-12-23: video, il suono comincia col primo quadro; il microfono delle cuffie e le soste della microSD
 
 Sul tablet, col microfono del tablet: il microfono non perde niente (200 blocchi al secondo, 0 persi), ma il video aveva 10,4 s di

@@ -139,8 +139,9 @@ static MEMORY: ConstStaticCell<Stack<{ 4 * 1024 }>> = ConstStaticCell::new(Stack
 static STORE: ConstStaticCell<Stack<{ 16 * 1024 }>> = ConstStaticCell::new(Stack::new());
 static GUARD: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
 static LOG: ConstStaticCell<Stack<2048>> = ConstStaticCell::new(Stack::new());
-/// Il suono: calcola un blocco ogni 5 ms; ne usa 1,4 KB (tools/stacks.py), più 1 per le interruzioni.
-static SOUND: ConstStaticCell<Stack<3072>> = ConstStaticCell::new(Stack::new());
+/// Il suono: calcola un blocco ogni 5 ms; con le cuffie tools/stacks.py ne conta 2,3 KB (con una ricorsione che non
+/// sa misurare), più 1 per le interruzioni. Con 3 KB sulla scheda ne restavano liberi 196 byte: ora 4.
+static SOUND: ConstStaticCell<Stack<4096>> = ConstStaticCell::new(Stack::new());
 static STORAGE: ConstStaticCell<Storage> = ConstStaticCell::new(Storage::new());
 static SCREEN: ConstStaticCell<HomeScreen> = ConstStaticCell::new(HomeScreen::new(Lang::It, 80));
 
