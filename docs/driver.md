@@ -54,9 +54,10 @@ Rusty-thing resta il banco di prova: userà questi crate come chiunque altro.
 
 **2026-12-18, fase 1 (JPEG).** Cercato: proposte aperte di esp-hal con «jpeg», `gh search repos "esp32p4 jpeg"`, crates.io «esp32p4 jpeg» ed «esp32-p4». Il `main` di esp-hal è ancora al commit `c292eb9`.
 - **Trovata la [proposta #7010](https://github.com/esp-rs/esp-hal/pull/7010)**, «jpeg: add hardware baseline decoding», aperta il 2026-12-02 e aggiornata il 2026-12-05, in attesa di revisione. Ha 1.832 righe e porta in esp-hal la decodifica col chip del P4 e dell'S31: JPEG baseline, uscita in grigi, RGB o YCbCr attraverso il 2D-DMA, 7 prove HIL sulla scheda EV. Una foto 1280×720 si decodifica in 8-16 ms. Dichiara l'aiuto di un'AI.
-- **Che cosa fa la nostra in più:** decodifica **a fasce**, con il 2D-DMA che si ferma a ogni fascia: una foto da 12 MP passa con pochi KB invece dei 24 MB dell'immagine intera. Riduce la misura già nel chip (metà, quarto). Passa al decodificatore software i file che il chip non regge: progressivi, colori Adobe, file rovinati.
+- **Che cosa fa la nostra in più:** decodifica **a fasce**, con il 2D-DMA che si ferma a ogni fascia: una foto da 12 MP passa in due fasce da circa 250 KB invece dei 24 MB dell'immagine intera. Regge i campionamenti del colore 4:2:2 e 4:2:0 (il chip non rimpicciolisce l'immagine). Passa al decodificatore software i file che il chip non regge: progressivi, colori Adobe, file rovinati.
 - **Crate su crates.io per la decodifica JPEG del P4:** nessuno trovato.
 - Quindi **niente «primo»** per la decodifica. La fase 1 come è scritta va ripensata: lo decide lo sviluppatore (vedi «Decisioni da prendere»).
+- **Risposta di chi ha aperto la #7010, il 2026-12-18:** l'uscita a fasce è benvenuta come proposta successiva, sopra il suo `Decoder`, dopo l'unione della #7010. Deve coprire P4 e S31, e si offre di provarla su entrambi.
 
 **2026-12-18, fase 2 (`rusty-ppu`).** Cercato su GitHub: «esp32p4 ppu», «esp32-p4 sprite engine rust», «esp32 tile sprite engine rust no_std», «PIE SIMD esp32p4 rust graphics»: nessun risultato. Su crates.io: «ppu», «sprite engine no_std», «tile engine embedded». Escono emulatori della PPU di NES, SNES e Game Boy (`emu198x-*`, `nes-ppu`), un motore pixel-art per un core (`nyxel`), driver di schermi SPI e motori ECS: niente con livelli di tile, sprite e Mode 7 `no_std` accelerati dal SIMD del P4. Il nome `rusty-ppu` su crates.io è libero.
 
@@ -108,7 +109,13 @@ Come distinguere il codice dalla scheda:
 
 Nella segnalazione si scrive che la scheda ha la flash guasta e si chiede a chi ha un altro P4 di ripetere la prova. Se una prova non si può fare in sicurezza, si segnala lo stesso, dicendo che non è stata riverificata.
 
-**Fase 1. `esp32p4-jpeg`** (*cambiata il 2026-12-18*: si fa dopo la fase 2, come aggiunta alla proposta #7010 di esp-hal: vedi «Ricerche»)
+**Fase 1. `esp32p4-jpeg`** (*cambiata il 2026-12-18*: si fa dopo la fase 2, come proposta successiva alla #7010 di esp-hal, sopra il suo `Decoder`, dopo l'unione: vedi «Ricerche»)
+
+Da verificare prima di scrivere la proposta:
+
+- [ ] Pause tra una fascia e l'altra più lunghe di 3 ms: il chip regge l'attesa o la decodifica si rompe?
+- [ ] Il timeout di decodifica del chip, che oggi non configuriamo
+- [ ] Coprire P4 e S31: chi ha aperto la #7010 si offre di provarla su entrambi
 
 - [ ] Togliere da `jpeg.rs` le dipendenze dal sistema, e provarlo con esp-hal ufficiale, non con la copia corretta
 - [ ] Interfaccia semplice: entrano i byte di un JPEG, esce l’immagine. Le fasce e l’async come seconda strada
@@ -130,7 +137,7 @@ Prova: la scena con 200 sprite resta a 5 ms per quadro.
 
 **Fase 3. Camera: `esp32p4-isp` e `ov02c10`**
 
-- [ ] Scrivere all’autore della [proposta #6739](https://github.com/esp-rs/esp-hal/pull/6739): lui la cattura, qui l’ISP e il sensore
+- [x] Scrivere all’autore della [proposta #6739](https://github.com/esp-rs/esp-hal/pull/6739): lui la cattura, qui l’ISP e il sensore. Pubblicato il 2026-12-18
 - [x] Bozza del messaggio in inglese pronta (2026-12-18), da pubblicare dallo sviluppatore
 - [x] `drivers/ov02c10` (2026-12-18): sopra `embedded-hal-async`, non tiene il bus. Licenza **Apache-2.0** e file NOTICE, perché la tabella viene da `esp_cam_sensor` di Espressif; confrontata con uno script, registro per registro, è identica (più «flusso spento» in testa e in coda). Esposizione e guadagni ricontrollati sugli indirizzi di Espressif: niente viene più da Linux. Cinque prove sul PC con un I2C finto.
 - [x] `drivers/esp32p4-isp` (2026-12-18): configura l'ISP e legge le misure, senza la cattura (resta a esp-hal). Licenza MIT o Apache-2.0. Prende il tipo `ISP` del PAC, perché esp-hal 1.3 non ne ha uno. La curva si controlla mentre si compila.

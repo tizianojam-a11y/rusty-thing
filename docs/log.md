@@ -1157,7 +1157,7 @@ l'AES (TRM cap. 28), le istruzioni vettoriali PIE (cap. 4), l'I2S (cap. 51) e i 
 - Provato con 70 documenti veri di Office 2010, riaperti da Word; sulla scheda 3000 paragrafi si aprono in 0,17 s.
 
 ## 2026-12-16: le foto JPEG le scioglie il chip
-- **Driver nostro per il decodificatore JPEG del P4**: 12 megapixel in 107 ms, a fasce, con pochi KB di memoria
+- **Driver nostro per il decodificatore JPEG del P4**: 12 megapixel in 107 ms, in due fasce da circa 250 KB
   ([ADR 0019](adr/0019-le-foto-le-scioglie-il-chip.md)).
 - Lo usano Sfoglia e Rusty-PDF, e ogni app con `rusty_sdk::jpeg`. Se il chip non sa leggere una foto, o è rovinata, ci pensa il programma come prima.
 - **Trovato un quinto difetto di esp-hal**: l'interruzione del terzo canale 2D-DMA non veniva riconosciuta, e bloccava i core (`vendor/README.md`).

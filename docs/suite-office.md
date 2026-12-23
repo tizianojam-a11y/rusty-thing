@@ -23,8 +23,8 @@ aprono su qualunque PC.
 ## Gli acceleratori
 
 - **JPEG.** Il chip sa comprimere e sciogliere. esp-hal 1.3.0 ha solo la compressione: la lettura è un **driver nostro**
-  ([ADR 0019](adr/0019-le-foto-le-scioglie-il-chip.md)). Una foto da 12 megapixel si scioglie in 107 ms, a fasce, con pochi KB di
-  memoria: il driver di Espressif vorrebbe in memoria l'immagine intera (24 MB), che non ci sta.
+  ([ADR 0019](adr/0019-le-foto-le-scioglie-il-chip.md)). Una foto da 12 megapixel si scioglie in 107 ms, in due fasce da circa
+  250 KB: il driver di Espressif vorrebbe in memoria l'immagine intera (24 MB), che non ci sta.
   - Legge solo JPEG normali, non progressivi: per quelli, e per i file rovinati, resta `rusty-image` (12 megapixel in 1,06 s).
 - **2D.** Lo schermo intero si ricompone in meno di 5 ms con le istruzioni vettoriali, e le copie le fa il DMA: lo scorrimento non ha bisogno d'altro.
 - **La PMP ferma la CPU, non il DMA.** Un'app non tocca mai un acceleratore: lo chiede al sistema, che controlla gli indirizzi.
