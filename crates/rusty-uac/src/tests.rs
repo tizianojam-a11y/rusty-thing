@@ -1,0 +1,227 @@
+//! Configurazioni costruite a mano secondo i campi delle strutture di audio.h e audio-v2.h: non vengono da cuffie vere.
+
+extern crate std;
+use super::*;
+use std::vec::Vec;
+
+fn interface(number: u8, alt: u8, endpoints: u8, subclass: u8, protocol: u8) -> Vec<u8> {
+    std::vec![9, INTERFACE, number, alt, endpoints, AUDIO, subclass, protocol, 0]
+}
+
+fn config(parts: &[Vec<u8>]) -> Vec<u8> {
+    let body: Vec<u8> = parts.concat();
+    let total = (9 + body.len()) as u16;
+    let mut c = std::vec![9, CONFIG, total as u8, (total >> 8) as u8, 2, 1, 0, 0x80, 50];
+    c.extend(body);
+    c
+}
+
+/// Cuffie UAC1 col microfono: IT 1 (USB) -> FU 2 (muto e volume generali) -> OT 3 (cuffie); IT 4 (microfono) -> OT 5 (USB).
+fn uac1_headset() -> Vec<u8> {
+    config(&[
+        interface(0, 0, 0, CONTROL, 0),
+        std::vec![10, CS_INTERFACE, 0x01, 0x00, 0x01, 0, 0, 2, 1, 2],
+        std::vec![12, CS_INTERFACE, INPUT_TERMINAL, 1, 0x01, 0x01, 0, 2, 3, 0, 0, 0],
+        std::vec![10, CS_INTERFACE, FEATURE_UNIT, 2, 1, 1, 0x03, 0x00, 0x00, 0],
+        std::vec![9, CS_INTERFACE, OUTPUT_TERMINAL, 3, 0x02, 0x03, 0, 2, 0],
+        std::vec![12, CS_INTERFACE, INPUT_TERMINAL, 4, 0x01, 0x02, 0, 1, 0, 0, 0, 0],
+        std::vec![9, CS_INTERFACE, OUTPUT_TERMINAL, 5, 0x01, 0x01, 0, 4, 0],
+        interface(1, 0, 0, STREAMING, 0),
+        interface(1, 1, 1, STREAMING, 0),
+        std::vec![7, CS_INTERFACE, AS_GENERAL, 1, 1, 0x01, 0x00],
+        // Tipo I, 2 canali, 2 byte, 16 bit, 2 frequenze: 44100 e 48000.
+        std::vec![14, CS_INTERFACE, FORMAT_TYPE, 1, 2, 2, 16, 2, 0x44, 0xac, 0x00, 0x80, 0xbb, 0x00],
+        // OUT 1, isocrono adattivo, 192 byte, ogni quadro; bRefresh e bSynchAddress a 0.
+        std::vec![9, ENDPOINT, 0x01, 0x09, 192, 0, 1, 0, 0],
+        std::vec![7, CS_ENDPOINT, EP_GENERAL, 0x01, 0, 0, 0],
+        interface(2, 0, 0, STREAMING, 0),
+        interface(2, 1, 1, STREAMING, 0),
+        std::vec![7, CS_INTERFACE, AS_GENERAL, 5, 1, 0x01, 0x00],
+        std::vec![11, CS_INTERFACE, FORMAT_TYPE, 1, 1, 2, 16, 1, 0x80, 0xbb, 0x00],
+        std::vec![9, ENDPOINT, 0x82, 0x05, 96, 0, 1, 0, 0],
+        std::vec![7, CS_ENDPOINT, EP_GENERAL, 0x01, 0, 0, 0],
+    ])
+}
+
+/// Cuffie UAC2 ad alta velocità con orologio proprio e ritorno: orologio 0x10, IT 1 -> FU 2 -> OT 3. Due impostazioni:
+/// 24 bit in 3 byte, e 16 bit.
+fn uac2_headphones() -> Vec<u8> {
+    let mut fu = std::vec![18, CS_INTERFACE, FEATURE_UNIT, 2, 1];
+    fu.extend(0x0000_000fu32.to_le_bytes()); // generale: muto e volume si cambiano
+    fu.extend(0u32.to_le_bytes());
+    fu.extend(0u32.to_le_bytes());
+    fu.push(0);
+    let general = |link: u8| {
+        let mut g = std::vec![16, CS_INTERFACE, AS_GENERAL, link, 0, FORMAT_TYPE_I];
+        g.extend(1u32.to_le_bytes());
+        g.push(2);
+        g.extend(3u32.to_le_bytes());
+        g.push(0);
+        g
+    };
+    let alt = |alt: u8, subslot: u8, bits: u8| {
+        std::vec![
+            interface(1, alt, 2, STREAMING, PROTOCOL_V2),
+            general(1),
+            std::vec![6, CS_INTERFACE, FORMAT_TYPE, FORMAT_TYPE_I, subslot, bits],
+            // OUT 1 isocrono asincrono, 1 microquadro.
+            std::vec![7, ENDPOINT, 0x01, 0x05, 48, 0, 1],
+            std::vec![8, CS_ENDPOINT, EP_GENERAL, 0, 0, 0, 0, 0],
+            // IN 1 isocrono, uso: ritorno; 4 byte, ogni 8 microquadri.
+            std::vec![7, ENDPOINT, 0x81, 0x11, 4, 0, 4],
+        ]
+        .concat()
+    };
+    config(&[
+        std::vec![8, 0x0b, 0, 2, AUDIO, 0, PROTOCOL_V2, 0],
+        interface(0, 0, 0, CONTROL, PROTOCOL_V2),
+        std::vec![9, CS_INTERFACE, 0x01, 0x00, 0x02, 0x04, 0, 0, 0],
+        std::vec![8, CS_INTERFACE, CLOCK_SOURCE, 0x10, 0x03, 0x07, 0, 0],
+        std::vec![17, CS_INTERFACE, INPUT_TERMINAL, 1, 0x01, 0x01, 0, 0x10, 2, 3, 0, 0, 0, 0, 0, 0, 0],
+        fu,
+        std::vec![12, CS_INTERFACE, OUTPUT_TERMINAL, 3, 0x02, 0x03, 0, 2, 0x10, 0, 0, 0],
+        interface(1, 0, 0, STREAMING, PROTOCOL_V2),
+        alt(1, 3, 24),
+        alt(2, 2, 16),
+    ])
+}
+
+#[test]
+fn uac1_sceglie_le_cuffie_e_non_il_microfono() {
+    let s = speaker(&uac1_headset()).unwrap();
+    assert_eq!(s.version, Version::One);
+    assert_eq!((s.control, s.interface, s.alt), (0, 1, 1));
+    assert_eq!(s.data, Endpoint { address: 0x01, max_packet: 192, extra: 0, interval: 1 });
+    assert_eq!((s.sync, s.feedback), (Sync::Adaptive, None));
+    assert_eq!((s.channels, s.bytes, s.bits), (2, 2, 16));
+    assert!(s.rates.has(48_000) && s.rates.has(44_100) && !s.rates.has(96_000));
+    assert!(s.rate_control);
+    assert_eq!(s.terminal, TERMINAL_HEADPHONES);
+    assert_eq!(s.volume, Some(Volume { unit: 2, mute: Some(0), level: Some(0) }));
+    assert_eq!(s.clock, None);
+}
+
+#[test]
+fn uac2_prende_16_bit_l_orologio_e_il_ritorno() {
+    let s = speaker(&uac2_headphones()).unwrap();
+    assert_eq!(s.version, Version::Two);
+    assert_eq!((s.interface, s.alt), (1, 2));
+    assert_eq!((s.channels, s.bytes, s.bits), (2, 2, 16));
+    assert_eq!(s.sync, Sync::Async);
+    assert_eq!(s.feedback, Some(Endpoint { address: 0x81, max_packet: 4, extra: 0, interval: 4 }));
+    assert_eq!(s.clock, Some(0x10));
+    assert_eq!(s.volume, Some(Volume { unit: 2, mute: Some(0), level: Some(0) }));
+    assert_eq!(s.terminal, TERMINAL_HEADPHONES);
+    assert_eq!(s.data.period_us(true), 125);
+    assert_eq!(s.feedback.unwrap().period_us(true), 1000);
+}
+
+#[test]
+fn senza_48k_o_senza_uscita() {
+    let mut c = uac1_headset();
+    // 48000 diventa 32000: resta 44100, che qui non si fa.
+    let at = c.windows(3).position(|w| w == [0x80, 0xbb, 0x00]).unwrap();
+    c[at..at + 3].copy_from_slice(&[0x00, 0x7d, 0x00]);
+    assert_eq!(speaker(&c), Err(Why::NoFormat));
+    let mic_only = config(&[
+        interface(0, 0, 0, CONTROL, 0),
+        std::vec![12, CS_INTERFACE, INPUT_TERMINAL, 4, 0x01, 0x02, 0, 1, 0, 0, 0, 0],
+        std::vec![9, CS_INTERFACE, OUTPUT_TERMINAL, 5, 0x01, 0x01, 0, 4, 0],
+    ]);
+    assert_eq!(speaker(&mic_only), Err(Why::NoOutput));
+    assert_eq!(speaker(&config(&[])), Err(Why::NotAudio));
+}
+
+#[test]
+fn descrittori_rotti_non_fanno_danni() {
+    let c = uac2_headphones();
+    for cut in 0..c.len() {
+        let _ = speaker(&c[..cut]);
+    }
+    let mut bad = uac1_headset();
+    bad[9] = 1; // un bLength sotto 2 ferma la lettura
+    assert_eq!(speaker(&bad), Err(Why::NotAudio));
+}
+
+#[test]
+fn dispositivo_configurazione_e_stringhe() {
+    let d = [18, DEVICE, 0x00, 0x02, 0, 0, 0, 64, 0x34, 0x12, 0x78, 0x56, 0x00, 0x01, 1, 2, 0, 1];
+    let dev = Device::parse(&d).unwrap();
+    assert_eq!((dev.usb, dev.max_packet0, dev.vendor, dev.product), (0x0200, 64, 0x1234, 0x5678));
+    assert_eq!((dev.manufacturer_name, dev.product_name, dev.configurations), (1, 2, 1));
+    assert_eq!(Device::parse(&d[..8]).unwrap().max_packet0, 64);
+    assert_eq!(config_length(&uac1_headset()[..9]), Some((uac1_headset().len() as u16, 1)));
+    let s = [10, STRING, b'U', 0, b'S', 0, b'B', 0, 0xe9, 0];
+    let mut out = [0; 8];
+    assert_eq!(ascii(&s, &mut out), "USB?");
+}
+
+#[test]
+fn richieste() {
+    use setup::*;
+    assert_eq!(descriptor(DEVICE, 0, 18), [0x80, 6, 0, 1, 0, 0, 18, 0]);
+    assert_eq!(string(2, ENGLISH, 255), [0x80, 6, 2, 3, 0x09, 0x04, 255, 0]);
+    assert_eq!(set_address(1), [0, 5, 1, 0, 0, 0, 0, 0]);
+    assert_eq!(set_configuration(1), [0, 9, 1, 0, 0, 0, 0, 0]);
+    assert_eq!(set_interface(1, 2), [1, 0x0b, 2, 0, 1, 0, 0, 0]);
+    assert_eq!(set_rate(Version::One, 0x01, 0, 0), [0x22, 1, 0, 1, 0x01, 0, 3, 0]);
+    assert_eq!(set_rate(Version::Two, 0, 0, 0x10), [0x21, 1, 0, 1, 0, 0x10, 4, 0]);
+    assert_eq!(get_rate(Version::Two, 0, 0, 0x10), [0xa1, 1, 0, 1, 0, 0x10, 4, 0]);
+    assert_eq!(rate_bytes(Version::One, 48_000), ([0x80, 0xbb, 0, 0], 3));
+    assert_eq!(rate_from(&[0x80, 0xbb, 0]), 48_000);
+    assert_eq!(set_feature(MUTE, 0, 2, 0), [0x21, 1, 0, 1, 0, 2, 1, 0]);
+    assert_eq!(get_feature(Version::One, VOLUME, Ask::Most, 0, 2, 0), [0xa1, 0x83, 0, 2, 0, 2, 2, 0]);
+    assert_eq!(get_feature(Version::Two, VOLUME, Ask::Most, 0, 2, 0), [0xa1, 2, 0, 2, 0, 2, 8, 0]);
+}
+
+#[test]
+fn passo_a_piena_velocita() {
+    let mut p = Pace::new(RATE, 1000, 49);
+    assert!((0..1000).all(|_| p.frames() == 48));
+    // Ritorno di 48,25 quadri per ms in 10.14: un pacchetto su quattro ne porta 49.
+    assert!(p.feedback(&(48 * 16384 + 4096u32).to_le_bytes()[..3], false));
+    let n: usize = (0..400).map(|_| p.frames()).sum();
+    assert_eq!(n, 400 * 48 + 100);
+    // Lo stesso valore in 16.16, come mandano alcune cuffie: preso lo stesso.
+    let mut q = Pace::new(RATE, 1000, 49);
+    assert!(q.feedback(&(48u32 << 16 | 1 << 14).to_le_bytes(), false));
+    assert_eq!(q.per_packet(), 48 << 16 | 1 << 14);
+    // Fuori di più di un ottavo: ignorato.
+    assert!(!q.feedback(&(60u32 << 14).to_le_bytes()[..3], false));
+}
+
+#[test]
+fn passo_ad_alta_velocita_e_tetto() {
+    let mut p = Pace::new(RATE, 125, 8);
+    assert!((0..80).all(|_| p.frames() == 6));
+    assert!(p.feedback(&(6u32 << 16).to_le_bytes(), true));
+    // Pacchetto ogni 1 ms ad alta velocità, ritorno per microquadro: si moltiplica per 8.
+    let mut q = Pace::new(RATE, 1000, 49);
+    assert!(q.feedback(&(6u32 << 16).to_le_bytes(), true));
+    assert_eq!(q.per_packet(), 48 << 16);
+    // Un tetto basso taglia, ma il debito non cresce senza fine.
+    let mut r = Pace::new(RATE, 1000, 40);
+    for _ in 0..100 {
+        assert_eq!(r.frames(), 40);
+    }
+    r.per = 1 << 16;
+    let n: usize = (0..10).map(|_| r.frames()).sum();
+    assert!(n < 40);
+}
+
+#[test]
+fn formati() {
+    let frames = [0x1234i16, -2, 100, 300];
+    let mut out = [0u8; 16];
+    assert_eq!(pack(&frames, 2, 2, &mut out), 8);
+    assert_eq!(&out[..8], &[0x34, 0x12, 0xfe, 0xff, 100, 0, 0x2c, 1]);
+    assert_eq!(pack(&frames, 2, 3, &mut out), 12);
+    assert_eq!(&out[..6], &[0, 0x34, 0x12, 0, 0xfe, 0xff]);
+    assert_eq!(pack(&frames, 1, 4, &mut out), 8);
+    assert_eq!(&out[..4], &[0, 0, 0x19, 0x09]);
+    assert_eq!(&out[4..8], &[0, 0, 200, 0]);
+    // Più canali: il terzo tace. Spazio per un quadro solo.
+    let mut small = [0xffu8; 6];
+    assert_eq!(pack(&frames, 3, 2, &mut small), 6);
+    assert_eq!(small, [0x34, 0x12, 0xfe, 0xff, 0, 0]);
+}

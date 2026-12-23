@@ -28,6 +28,8 @@ mod storage;
 mod trip;
 #[cfg(feature = "cast")]
 mod cast;
+#[cfg(feature = "cuffie")]
+mod cuffie;
 #[cfg(feature = "h264-test")]
 mod cast_test;
 #[cfg(feature = "aes-test")]
@@ -106,6 +108,10 @@ const PRIO_CAMERA: u8 = 22;
 const PRIO_CAST: u8 = 23;
 /// Il suono: un blocco ogni 5 ms, che non deve mai arrivare tardi; costa pochi per mille di un core (misurato nel log).
 const PRIO_SOUND: u8 = 24;
+/// Le cuffie USB: un pacchetto ogni millisecondo (o microquadro), pochi milionesimi l'uno; sopra il suono, che riempie
+/// il loro tubo con 15 ms di anticipo.
+#[cfg(feature = "cuffie")]
+const PRIO_PHONES: u8 = 25;
 /// Sopra a tutti: deve girare anche quando un altro non si ferma più. Le bastano pochi milionesimi al secondo.
 const PRIO_GUARD: u8 = 30;
 /// La radio: poco lavoro, ma con le sue scadenze (il gamepad cade se per qualche secondo non sente risposta).
@@ -1382,6 +1388,8 @@ fn main() -> ! {
         psram.split_off_mut(..cast::ROOM.next_multiple_of(128)).expect("PSRAM finita")
     };
     let sound_memory = psram.split_off_mut(..sound::MEMORY.next_multiple_of(128)).expect("PSRAM finita");
+    #[cfg(feature = "cuffie")]
+    cuffie::give_memory(psram.split_off_mut(..cuffie::MEMORY).expect("PSRAM finita"));
     #[cfg(feature = "cassa-test")]
     let loop_memory = psram.split_off_mut(..128 * 1024).expect("PSRAM finita");
     memory::give(vault);
@@ -1484,6 +1492,15 @@ fn main() -> ! {
         }
     };
     rt::spawn("suono", PRIO_SOUND, Cpu::ProCpu, SOUND.take(), move || sound::run(sound_memory, sound_parts));
+
+    #[cfg(feature = "cuffie")]
+    {
+        // Le future del driver e i pacchetti stanno sulla pila: la si misura al primo giro (tools/stacks.py).
+        static PHONES: ConstStaticCell<Stack<{ 12 * 1024 }>> = ConstStaticCell::new(Stack::new());
+        let usb = p.USB_HS;
+        // Sul core 0 col suono: il driver lega l'interruzione dell'USB al core che lo crea, dentro il task.
+        rt::spawn("cuffie", PRIO_PHONES, Cpu::ProCpu, PHONES.take(), move || cuffie::serve(usb));
+    }
 
     #[cfg(feature = "cast")]
     {

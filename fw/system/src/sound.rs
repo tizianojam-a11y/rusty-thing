@@ -237,7 +237,9 @@ impl Speaker {
                 State::Idle(tx, ring)
             }
         };
-        self.amp.set_high();
+        if !phones() {
+            self.amp.set_high();
+        }
         let now = rt::now();
         (self.tail, self.starts, self.dma, self.written, self.last, self.moved, self.looked) = (0, self.starts + 1, 0, AHEAD, 0, now, now);
         self.fresh = true;
@@ -309,6 +311,14 @@ impl Speaker {
 }
 
 /// La media di sinistro e destro, senza mai saturare.
+/// Le cuffie USB suonano: la cassa tace.
+fn phones() -> bool {
+    #[cfg(feature = "cuffie")]
+    return crate::cuffie::on();
+    #[cfg(not(feature = "cuffie"))]
+    false
+}
+
 fn mono(left: i16, right: i16) -> i16 {
     ((left as i32 + right as i32) >> 1) as i16
 }
@@ -563,6 +573,7 @@ fn serve(mut speaker: Speaker, audio: &'static mut Audio, block: &'static mut [i
     let (mut busy, mut worst, mut blocks, mut since) = (0u64, 0u64, 0u32, rt::now());
     // L'ultimo blocco era tutto zero e niente suona: si dorme fino al prossimo effetto.
     let mut quiet = true;
+    let mut phoned = false;
     loop {
         if LOADING.load(Ordering::Acquire) == WANTED {
             // Chi carica una banca nuova: niente di quella vecchia resta nel mixer, e le richieste per lei si buttano.
@@ -592,6 +603,17 @@ fn serve(mut speaker: Speaker, audio: &'static mut Audio, block: &'static mut [i
             speaker.start();
             if !sounding {
                 speaker.amp.set_low();
+            }
+        }
+        // Le cuffie arrivano o se ne vanno mentre la cassa gira: l'amplificatore le segue.
+        if phones() != phoned {
+            phoned = !phoned;
+            if speaker.playing() {
+                if phoned {
+                    speaker.amp.set_low();
+                } else if sounding {
+                    speaker.amp.set_high();
+                }
             }
         }
         if listening && !mic.on() && speaker.playing() {
@@ -627,6 +649,8 @@ fn serve(mut speaker: Speaker, audio: &'static mut Audio, block: &'static mut [i
             if !quiet {
                 rusty_net::cast::send_sound(block, next, was);
             }
+            #[cfg(feature = "cuffie")]
+            crate::cuffie::give(block);
             speaker.push(block);
             speaker.tail = 0;
         } else if speaker.playing() {

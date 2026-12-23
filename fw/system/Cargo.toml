@@ -65,6 +65,8 @@ film-test = []
 samples = ["rusty-rt/samples"]
 # La trasmissione dello schermo a un ricevitore in LAN (piano T): tools/cast o crates/rusty-cast-pc.
 cast = ["dep:rusty-cast", "rusty-net/cast"]
+# Cuffie USB-C sulla seconda porta: la USB ad alta velocità fa da host e suona il sistema (fw/system/src/cuffie.rs).
+cuffie = ["dep:embassy-time-driver", "dep:embassy-usb-driver", "dep:embassy-futures", "dep:rusty-uac"]
 
 [dependencies]
 rusty-abi = { path = "../../crates/rusty-abi" }
@@ -88,6 +90,10 @@ rusty-hal = { path = "../../crates/rusty-hal" }
 rusty-time = { path = "../../crates/rusty-time" }
 rusty-ui = { path = "../../crates/rusty-ui" }
 rusty-cast = { path = "../../crates/rusty-cast", default-features = false, optional = true }
+rusty-uac = { path = "../../crates/rusty-uac", optional = true }
+embassy-time-driver = { version = "0.2", optional = true }
+embassy-usb-driver = { version = "0.3", optional = true }
+embassy-futures = { version = "0.1", optional = true }
 esp-hal = { version = "1.3.0", features = ["esp32p4", "log-04", "unstable"] }
 esp-backtrace = { version = "0.21.0", features = ["esp32p4", "log-04"] }
 esp-bootloader-esp-idf = { version = "0.7.0", features = ["esp32p4"] }

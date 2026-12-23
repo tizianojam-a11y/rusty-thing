@@ -6,6 +6,26 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-23: cuffie USB-C, pronte per la prima prova
+
+- **La seconda USB-C** della scheda dovrebbe essere la USB 2.0 ad alta velocità del P4 (la esterna è la USB-Serial/JTAG
+  del log). Lo schema della Guition non si trova: se è davvero lei, e se dà i 5 V alle cuffie, lo dirà la prima prova.
+- **esp-hal ha già il driver host** per quella porta (`usb::otg::embassy_usb_host`, sopra `embassy-usb-synopsys-otg`),
+  con i trasferimenti isocroni. Gli serve un orologio `embassy-time`: ora c'è, sopra `rusty_rt`, in `cuffie.rs`.
+- **`crates/rusty-uac`**, nuovo, senza hardware: dalle richieste SETUP alla scelta dell'uscita audio (UAC1 e UAC2:
+  terminali, unità del volume, orologio, impostazione alternativa stereo a 16 bit a 48 kHz, endpoint del ritorno), il
+  passo dei pacchetti col ritorno delle cuffie asincrone (10.14 e 16.16) e la conversione a 24 e 32 bit. Costanti e campi
+  controllati sulle intestazioni del kernel Linux (`ch9.h`, `audio.h`, `audio-v2.h`). 9 prove sul PC, con due
+  configurazioni costruite a mano (cuffie UAC1 col microfono, cuffie UAC2 asincrone).
+- **Il task `cuffie`** (feature `cuffie`, non ancora nel sistema normale): guarda la porta, enumera, scrive nel log
+  produttore, prodotto e cosa ha capito, toglie il muto senza toccare il volume, chiede 48 kHz e manda il suono di
+  sistema. Il suono passa da un tubo in PSRAM con 15 ms di anticipo; mentre le cuffie suonano la cassa tace. Ogni 10 s
+  il log dice pacchetti e quadri al secondo, silenzi, quadri tolti o ripetuti e ritorni.
+- **Un dubbio del driver**: confronta il periodo in quadri con il contatore del controllore, che ad alta velocità conta
+  i microquadri. Il periodo gli si dà già convertito; i pacchetti al secondo nel log diranno se è giusto.
+- Da provare: tutto sulla scheda. Se le cuffie non si vedono, la porta non dà corrente o non è quella: un adattatore
+  USB-C con alimentazione lo dice.
+
 ## 2026-12-23: la camera registra tutti i quadri a qualità piena, provato da un dito finto
 
 - **La prova automatica** (`gira-test`): un dito finto apre Video, tocca il tasto rosso, dopo 15 s lo ritocca, apre il video

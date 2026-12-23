@@ -1568,6 +1568,9 @@ name = "rusty-system"
 version = "0.0.1"
 dependencies = [
  "critical-section",
+ "embassy-futures",
+ "embassy-time-driver",
+ "embassy-usb-driver",
  "esp-backtrace",
  "esp-bootloader-esp-idf",
  "esp-hal",
@@ -1594,6 +1597,7 @@ dependencies = [
  "rusty-sd",
  "rusty-settings",
  "rusty-time",
+ "rusty-uac",
  "rusty-ui",
  "sha2",
  "static_cell",
@@ -1601,6 +1605,10 @@ dependencies = [
 
 [[package]]
 name = "rusty-time"
+version = "0.0.1"
+
+[[package]]
+name = "rusty-uac"
 version = "0.0.1"
 
 [[package]]
