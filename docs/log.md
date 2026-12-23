@@ -6,6 +6,39 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-23: prima prova delle cuffie sul tablet, con le EarPods USB-C
+
+- **Funzionano al primo colpo**, dopo una correzione fatta prima di installare. Uscita, microfono e tasti, collegate
+  direttamente alla seconda USB-C; tablet alimentato dal PC su una porta USB-A.
+- **La correzione: la pila del task `cuffie`.** Il calcolo di `tools/stacks.py` dava **21 712 byte su 12 288**. La future del
+  driver (circa 10 KB, con 7 KB di buffer dei pacchetti) stava due volte sulla pila: in `serve` e copiata in `run`. Ora
+  i buffer stanno in PSRAM (`cuffie::Work`, nella memoria che il task riceve già) e `run` prende la future già fissata:
+  **4768 byte**, e la pila scende a 8 KB. Sulla scheda ne restano liberi 3208. Così il sistema con le cuffie torna anche
+  nella RAM interna: prima la superava di 3260 byte e `sdimage.py` lo rifiutava.
+- **Enumerazione**: 05ac:110b "Apple, Inc." "EarPods", **piena velocità** (12 Mbit/s), endpoint 0 da 64 byte, 3
+  configurazioni. Uscita UAC2 "cuffie col microfono" (0x0402), interfaccia 1 alternativa 2, stereo a 16 bit, 192 byte
+  sincroni ogni 1000 µs, nessun ritorno: come la prova ricostruita in `rusty-uac`. Frequenza riletta: 48000 Hz.
+- **Il dubbio sul periodo è sciolto** per la piena velocità: **1000 pacchetti al secondo**, 48,000 quadri l'uno, 47 998 quadri
+  al secondo contati con l'orologio del sistema. Ad alta velocità resta da provare.
+- **Ascolto**: suono pulito, detto dallo sviluppatore. In 3 minuti con suoni di sistema, musica e un video di YouTube: **0
+  quadri tolti, 0 persi**. Quando un suono finisce e il tubo si vuota, 5-10 quadri ripetuti ogni 10 s: è previsto.
+- **Costo del task**: circa 2100 risvegli al secondo, **2,8-3,6 per cento di un core** a riposo o coi suoni di sistema,
+  **5,8-6,1 per cento** mentre gira un video di YouTube. I risvegli restano uguali, ogni giro costa di più. Da capire se pesano
+  la PSRAM condivisa col video o i buffer ora in PSRAM.
+- **Volume**: all'arrivo −8,0 dB (da −60 a 0), lasciato com'è. Microfono a +29 dB (da −3 a +32). Descrittore dei tasti:
+  interfaccia HID 3, pagina Consumer, play, volume su e giù e comando vocale, un bit ciascuno. L'interfaccia 4 è di Apple
+  e non ha tasti. **Volume su e giù funzionano**: un passo di 3,7 dB a pressione (rapporti 01 02 00 e 01 04 00). Il tasto
+  centrale nel registro non è ancora arrivato.
+- **Microfono delle cuffie col Registratore**: **1000 pacchetti e 47 998 campioni al secondo, 0 vuoti, 0 errori, 0 persi**,
+  picco della voce 10 919. Registrazioni pulite. Col microfono del tablet, invece, c'era rumore di fondo. All'accensione il
+  microfono del tablet parte per un attimo prima che lo prendano le cuffie, ma non dà blocchi.
+- **Il registro senza riavviare**: aprire la USB-Serial/JTAG con DTR e RTS spenti non fa ripartire il chip. Così si
+  legge il registro a sistema acceso.
+- **Corrente**: dalla porta USB-C del portatile, attraverso la dock, il tablet non si accendeva e i dati non passavano;
+  dalla porta USB-A sì.
+- Da fare: la pagina Impostazioni → Suono (uscita, volume, microfono, livello dal vivo), da descrivere e approvare
+  prima. Il tasto centrale. Le registrazioni che non si aprono da Sfoglia. Le cuffie ad alta velocità.
+
 ## 2026-12-23: cuffie USB-C col microfono, pronte per la prima prova
 
 - **La seconda USB-C è la USB 2.0 ad alta velocità del P4**: lo dice lo schema della Guition ("High speed USB", pin

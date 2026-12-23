@@ -1,6 +1,10 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-23 | dopo 9364bff | cuffie USB-C (EarPods 05ac:110b, piena velocità): pacchetti di uscita, quadri, tolti e ripetuti | **1000 pacchetti e 47 998 quadri al secondo**, 48 a pacchetto; 0 tolti, 0 persi in 3 minuti; 5-10 ripetuti ogni 10 s a fine suono | sul tablet, feature `cuffie`, suoni di sistema, musica e un video di YouTube |
+| 2026-12-23 | dopo 9364bff | cuffie USB-C: costo del task, a riposo / con un video di YouTube | circa 2100 risvegli al secondo; **2,8-3,6 / 5,8-6,1 per cento** di un core | sul tablet, core 0, buffer in PSRAM |
+| 2026-12-23 | dopo 9364bff | microfono delle EarPods nel Registratore | **1000 pacchetti e 47 998 campioni al secondo**, 0 vuoti, 0 errori, 0 persi; picco della voce 10 919 | sul tablet, microfono a +29 dB |
+| 2026-12-23 | dopo 9364bff | pila del task `cuffie`, prima / dopo i buffer in PSRAM e la future non copiata | calcolo **21 712 / 4768 byte**; pila 12 / 8 KB; libera sulla scheda 3208 byte | `tools/stacks.py`, `rt::usage` |
 | 2026-12-23 | dopo 1d35f35 | registrazione della camera 1288x728, 15 s, poca luce (un quadro ogni 58 ms), seconda ripresa dopo l'avvio: prima / dopo | quadri veri **10,6 / 16,9** al secondo (254 su 254 dati dalla camera); qualità **72 sempre** (prima scendeva a 40), 206 KB a quadro, coda mai piena; il lettore li mostra tutti, 0 saltati | sul tablet, `gira-test` (dito finto); dopo: scritture da 256 KB appena la radio tace, e lo schermo rifà solo la testata mentre si gira |
 | 2026-12-23 | dopo 1d35f35 | la stessa, prima ripresa dopo l'avvio | 252 quadri, 161 KB in media, qualità a volte fino a 40, coda piena 1 volta | sul tablet, `gira-test`; la microSD va piano nei primi ~20 MB |
 | 2026-12-23 | dopo 1d35f35 | microSD, pezzi da 256 KB: camera spenta / accesa / accesa che comprime JPEG a 16 al secondo | **9121 / 7417 / 6654 KB/s** | sul tablet, `carico` con `BANCO`, dopo 24 MB per scaldare; quadri da 130 KB col suono: 5837 / 4669 KB/s senza e con camera |

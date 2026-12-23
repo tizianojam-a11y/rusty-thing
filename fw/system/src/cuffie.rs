@@ -16,11 +16,14 @@
 //!
 //! Il driver host di esp-hal (`embassy-usb-synopsys-otg`) conta il tempo con `embassy-time`: l'orologio è qui, sopra
 //! `rusty_rt`, e lo usa solo questo task (vedi [`Clock`]).
+//!
+//! I buffer dei pacchetti e della configurazione stanno in PSRAM ([`Work`]): sulla pila la future del driver ne sarebbe
+//! piena (21,7 KB nel calcolo di `tools/stacks.py`, contro 12 KB di pila).
 
 use core::{
     cell::Cell,
     future::Future,
-    pin::pin,
+    pin::{Pin, pin},
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
     task::{Context, Poll, Waker},
 };
@@ -43,8 +46,8 @@ use rusty_uac::{Device, Pace, Stream, Sync, Version, setup};
 const OUT_MEMORY: usize = 16 * 1024;
 /// Il tubo dal microfono al task del suono: 4 KB, 42 ms di mono a 16 bit (il suono passa ogni 5 ms).
 const IN_MEMORY: usize = 4 * 1024;
-/// La memoria dei due tubi.
-pub const MEMORY: usize = OUT_MEMORY + IN_MEMORY;
+/// La memoria dei due tubi e dei buffer del task.
+pub const MEMORY: usize = core::mem::size_of::<Work>() + OUT_MEMORY + IN_MEMORY;
 /// Quadri (un campione per canale) che si vogliono davanti all'USB, e la banda intorno.
 const TARGET: usize = 720;
 const HIGH: usize = TARGET + 480;
@@ -55,6 +58,26 @@ const ADDRESS: u8 = 1;
 const PACKET: usize = 1024;
 const FRAMES: usize = 256;
 
+/// I buffer grandi del task, in PSRAM: la configurazione letta e i pacchetti in uscita e in entrata.
+struct Work {
+    config: [u8; 1024],
+    out: OutWork,
+    inbound: InWork,
+}
+
+struct OutWork {
+    raw: [u8; 4 * FRAMES],
+    samples: [i16; 2 * FRAMES],
+    packet: [u8; PACKET],
+}
+
+struct InWork {
+    packet: [u8; PACKET],
+    mono: [i16; PACKET / 2],
+    bytes: [u8; PACKET],
+}
+
+static WORK: Mutex<Cell<Option<&'static mut Work>>> = Mutex::new(Cell::new(None));
 static RING: Pipe = Pipe::new();
 static ON: AtomicBool = AtomicBool::new(false);
 static MIC: Pipe = Pipe::new();
@@ -63,9 +86,16 @@ static HEARING: AtomicBool = AtomicBool::new(false);
 static GIVEN: AtomicU32 = AtomicU32::new(0);
 static SPILLED: AtomicU32 = AtomicU32::new(0);
 
-/// La memoria del tubo, lunga [`MEMORY`].
+/// La memoria dei tubi e dei buffer, lunga [`MEMORY`].
 pub fn give_memory(memory: &'static mut [u8]) {
-    let (out, inbound) = memory[..MEMORY].split_at_mut(OUT_MEMORY);
+    let (work, memory) = memory[..MEMORY].split_at_mut(core::mem::size_of::<Work>());
+    work.fill(0);
+    assert_eq!(work.as_ptr().align_offset(core::mem::align_of::<Work>()), 0);
+    // SAFETY: `Work` è fatto solo di interi, per cui ogni byte azzerato va bene; l'allineamento è controllato sopra, e la
+    // memoria è `'static` e di nessun altro.
+    let work = unsafe { &mut *work.as_mut_ptr().cast::<Work>() };
+    critical_section::with(|cs| WORK.borrow(cs).set(Some(work)));
+    let (out, inbound) = memory.split_at_mut(OUT_MEMORY);
     RING.give(out);
     MIC.give(inbound);
 }
@@ -141,11 +171,10 @@ impl embassy_time_driver::Driver for Clock {
 embassy_time_driver::time_driver_impl!(static CLOCK: Clock = Clock);
 
 /// Porta avanti `f` in questo task: lo sveglia l'interruzione dell'USB (col waker del task) o la sveglia più vicina
-/// chiesta all'orologio.
-fn run<F: Future>(f: F) -> F::Output {
+/// chiesta all'orologio. La future arriva già fissata, così sulla pila non se ne fa una copia.
+fn run<F: Future>(mut f: Pin<&mut F>) -> F::Output {
     let waker = rt::Task::current().waker();
     let mut cx = Context::from_waker(&waker);
-    let mut f = pin!(f);
     loop {
         critical_section::with(|cs| NEXT.borrow(cs).set(u64::MAX));
         let start = rt::now();
@@ -164,10 +193,11 @@ fn run<F: Future>(f: F) -> F::Output {
 
 /// Il task: non torna.
 pub fn serve(usb: USB_HS<'static>) -> ! {
-    run(watch(usb))
+    let work = critical_section::with(|cs| WORK.borrow(cs).take()).expect("cuffie: manca la memoria");
+    run(pin!(watch(usb, work)))
 }
 
-async fn watch(usb: USB_HS<'static>) -> ! {
+async fn watch(usb: USB_HS<'static>, work: &'static mut Work) -> ! {
     let mut host = Driver::new(Usb::new_hs(usb));
     info!("cuffie: porta USB ad alta velocità accesa come host, in attesa");
     loop {
@@ -175,7 +205,7 @@ async fn watch(usb: USB_HS<'static>) -> ! {
             DeviceEvent::Connected(speed) => {
                 info!("cuffie: collegato un dispositivo a {}", speed_name(speed));
                 let alloc = host.allocator();
-                match attach(&alloc, speed).await {
+                match attach(&alloc, speed, work).await {
                     Ok(()) => info!("cuffie: flusso finito"),
                     Err(why) => warn!("cuffie: {why}"),
                 }
@@ -258,9 +288,9 @@ fn every_ms(speed: Speed, ms: u32) -> EndpointInterval {
 
 /// Enumera, prepara e fa lavorare le cuffie: uscita, microfono e tasti, ognuno se c'è. Torna quando il dispositivo se
 /// ne va o sbaglia.
-async fn attach<A: UsbHostAllocator<'static>>(alloc: &A, speed: Speed) -> Result<(), Why> {
+async fn attach<A: UsbHostAllocator<'static>>(alloc: &A, speed: Speed, work: &mut Work) -> Result<(), Why> {
     let high = speed == Speed::High;
-    let mut buf = [0u8; 1024];
+    let Work { config: buf, out, inbound } = work;
     // I primi 8 byte del descrittore dicono la misura dei pacchetti dell'endpoint 0 (USB 2.0 §9.6.1, §5.5.3).
     let first = if high { 64 } else { 8 };
     let max_packet0 = {
@@ -277,8 +307,8 @@ async fn attach<A: UsbHostAllocator<'static>>(alloc: &A, speed: Speed) -> Result
     let dev = Device::parse(&buf[..n]).ok_or(Why("descrittore del dispositivo illeggibile", Fault::Plain))?;
     let mut name = [0u8; 48];
     let mut maker = [0u8; 48];
-    let product = text(&mut ep0, dev.product_name, &mut buf, &mut name).await;
-    let manufacturer = text(&mut ep0, dev.manufacturer_name, &mut buf, &mut maker).await;
+    let product = text(&mut ep0, dev.product_name, &mut buf[..], &mut name).await;
+    let manufacturer = text(&mut ep0, dev.manufacturer_name, &mut buf[..], &mut maker).await;
     info!(
         "cuffie: {:04x}:{:04x} \"{manufacturer}\" \"{product}\", USB {:x}.{:02x}, classe {}, endpoint 0 da {max_packet0} byte, {} configurazioni",
         dev.vendor, dev.product, dev.usb >> 8, dev.usb & 0xff, dev.class, dev.configurations
@@ -393,14 +423,14 @@ async fn attach<A: UsbHostAllocator<'static>>(alloc: &A, speed: Speed) -> Result
     let open = Cell::new(false);
     let play = async {
         match (data.as_mut(), &speaker) {
-            (Some(d), Some(s)) => match select(send(d, s, &pace, &stats), listen(back.as_mut(), high, &pace, &stats)).await {
+            (Some(d), Some(s)) => match select(send(d, s, &pace, &stats, out), listen(back.as_mut(), high, &pace, &stats)).await {
                 Either::First(e) | Either::Second(e) => e,
             },
             _ => core::future::pending().await,
         }
     };
     let control = manage(&mut ep0, speaker.as_ref(), level, mic.as_ref(), &ask, &open);
-    let hear = hear(ear.as_mut(), mic.as_ref(), &open);
+    let hear = hear(ear.as_mut(), mic.as_ref(), &open, inbound);
     let press = press(buttons.as_mut(), &ask);
     let e = match select4(play, control, hear, press).await {
         Either4::First(e) | Either4::Second(e) | Either4::Third(e) | Either4::Fourth(e) => e,
@@ -598,11 +628,9 @@ struct Stats {
 }
 
 /// Manda i pacchetti, uno per periodo: il driver aspetta il quadro giusto.
-async fn send<P: UsbPipe<pipe::Isochronous, pipe::Out>>(data: &mut P, s: &Stream, pace: &Cell<Pace>, st: &Stats) -> PipeError {
+async fn send<P: UsbPipe<pipe::Isochronous, pipe::Out>>(data: &mut P, s: &Stream, pace: &Cell<Pace>, st: &Stats, w: &mut OutWork) -> PipeError {
     let frame = s.frame_bytes();
-    let mut raw = [0u8; 4 * FRAMES];
-    let mut samples = [0i16; 2 * FRAMES];
-    let mut packet = [0u8; PACKET];
+    let OutWork { raw, samples, packet } = w;
     let mut starved = true;
     let mut since = rt::now();
     loop {
@@ -647,7 +675,7 @@ async fn send<P: UsbPipe<pipe::Isochronous, pipe::Out>>(data: &mut P, s: &Stream
         if have == 0 {
             st.silent.set(st.silent.get() + 1);
         }
-        let len = rusty_uac::pack(&samples[..2 * n], s.channels, s.bytes, &mut packet);
+        let len = rusty_uac::pack(&samples[..2 * n], s.channels, s.bytes, packet);
         debug_assert_eq!(len, n * frame);
         if let Err(e) = data.request_out(&packet[..len], false).await {
             return e;
@@ -805,14 +833,12 @@ async fn manage<P: UsbPipe<pipe::Control, pipe::InOut>>(ep0: &mut P, speaker: Op
 
 /// Legge i pacchetti del microfono mentre è acceso ([`manage`] lo accende e lo spegne) e li mette nel tubo, mono a 16
 /// bit. Senza microfono non torna mai; torna solo se le cuffie se ne vanno.
-async fn hear<P: UsbPipe<pipe::Isochronous, pipe::In>>(stream: Option<&mut P>, mic: Option<&Stream>, open: &Cell<bool>) -> PipeError {
+async fn hear<P: UsbPipe<pipe::Isochronous, pipe::In>>(stream: Option<&mut P>, mic: Option<&Stream>, open: &Cell<bool>, w: &mut InWork) -> PipeError {
     let (Some(stream), Some(m)) = (stream, mic) else {
         return core::future::pending().await;
     };
     let size = (m.data.max_packet as usize).min(PACKET);
-    let mut packet = [0u8; PACKET];
-    let mut mono = [0i16; PACKET / 2];
-    let mut bytes = [0u8; PACKET];
+    let InWork { packet, mono, bytes } = w;
     loop {
         while !open.get() {
             pause(10_000).await;
@@ -822,7 +848,7 @@ async fn hear<P: UsbPipe<pipe::Isochronous, pipe::In>>(stream: Option<&mut P>, m
         while open.get() {
             match stream.request_in(&mut packet[..size]).await {
                 Ok(n) => {
-                    let got = rusty_uac::unpack(&packet[..n], m.channels, m.bytes, &mut mono);
+                    let got = rusty_uac::unpack(&packet[..n], m.channels, m.bytes, mono);
                     for (b, s) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(&mono[..got]) {
                         *b = s.to_le_bytes();
                         peak = peak.max((*s as i32).abs());
