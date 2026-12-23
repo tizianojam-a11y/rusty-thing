@@ -6,6 +6,25 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-23: cuffie staccate e riattaccate senza riavviare
+
+- **Il difetto**: dopo una ripresa video con le cuffie, lo sviluppatore le ha staccate e ha registrato col microfono
+  del tablet. Il task non l'ha saputo: ha chiesto il microfono alle cuffie che non c'erano **323 volte**, ogni 10 ms
+  (sempre `Timeout`), il flusso verso di loro si è fermato, e riattaccandole non è successo niente. Serviva riavviare.
+- **La causa**, letta in `embassy-usb-synopsys-otg` 0.5.0 (`host.rs`): lo stacco arriva ai canali (`EV_DISCONNECT`)
+  solo da `wait_for_device_event`, e il task, mentre le cuffie lavoravano, guardava soltanto i loro canali.
+- **La correzione**: `cuffie::watch` guarda la porta insieme ad `attach` (`select`): allo stacco si lascia tutto, e un
+  dispositivo nuovo si prende subito. Il microfono che non si accende si riprova al più 3 volte, una al secondo, poi
+  ascolta quello del tablet; al primo errore il registro scrive i registri grezzi del controllore (code, quadro, porta,
+  canali accesi).
+- **La prova `cuffie-test`** (feature nuova): il microfono si accende e si spegne da solo 30 volte, 2 s e 2 s, e ogni
+  sessione dice i suoi pacchetti. Sul tablet: **29 accensioni su 29, in circa 2 ms l'una; 1984-1994 pacchetti a sessione,
+  al più 1 errore**. Stacco con il microfono acceso: subito "staccato"; riattacco: cuffie riconosciute e preparate da capo,
+  suono sentito dallo sviluppatore, la prova riparte.
+- Intanto, per la pagina Suono: le regolazioni del suono nelle impostazioni salvate (`rusty_settings::Sound`, 10 prove),
+  la scala in percentuale del volume UAC (`rusty_uac::scale`), volume del DAC e guadagno del microfono scritti dal task
+  principale (`volume::apply`), interruttore dei suoni di sistema. La pagina ancora no.
+
 ## 2026-12-23: prima prova delle cuffie sul tablet, con le EarPods USB-C
 
 - **Funzionano al primo colpo**, dopo una correzione fatta prima di installare. Uscita, microfono e tasti, collegate

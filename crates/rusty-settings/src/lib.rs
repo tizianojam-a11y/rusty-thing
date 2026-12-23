@@ -26,6 +26,13 @@ const SCREEN_OFF: usize = BODY + 101 + GAMEPAD;
 const LOOK: usize = SCREEN_OFF + 2;
 const ZONE: usize = LOOK + 5;
 const CAST: usize = ZONE + 1;
+/// Il suono ([`Sound`]): cassa, opzioni, microfono, poi le cuffie già viste.
+const SOUND: usize = CAST + 1;
+const PHONES: usize = SOUND + 3;
+/// Quante cuffie si ricordano, e quanto occupa ognuna: produttore, prodotto, volume, microfono.
+pub const PHONES_KEPT: usize = 4;
+const PHONE: usize = 6;
+const _: () = assert!(PHONES + PHONES_KEPT * PHONE <= 4 * (WORDS - 1));
 
 /// La zona di flash che ospita il registro. Gli indirizzi partono da zero.
 pub trait Store {
@@ -91,10 +98,92 @@ pub struct Settings {
     /// Che cosa si trasmette in rete: 0 audio e video, 1 solo il video, 2 solo l'audio, 3 niente. Le registrazioni di
     /// prima hanno 0: tutto, come prima.
     pub cast: u8,
+    pub sound: Sound,
+}
+
+/// Le regolazioni del suono. Nelle registrazioni di prima qui ci sono zeri: valgono quelle di partenza.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Sound {
+    /// Il volume della cassa in percentuale, da 0 a 100.
+    pub speaker: u8,
+    /// Il muto: vale per la cassa e per le cuffie.
+    pub muted: bool,
+    /// I suoni dei tocchi, dei tasti e degli avvisi del sistema.
+    pub clicks: bool,
+    /// Il guadagno del microfono del tablet, in gradini da 6 dB dal minimo: da 0 a 7.
+    pub mic: u8,
+    /// Le cuffie già viste, la più recente per prima.
+    pub phones: [Option<Phones>; PHONES_KEPT],
+}
+
+/// Un modello di cuffie e le sue regolazioni.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Phones {
+    /// Il produttore e il prodotto, come li dice l'USB.
+    pub vendor: u16,
+    pub product: u16,
+    /// Il volume in percentuale della scala delle cuffie, da 0 a 100.
+    pub volume: u8,
+    /// Il guadagno del loro microfono in percentuale della sua scala, da 0 a 100.
+    pub mic: u8,
+}
+
+impl Sound {
+    /// Il volume della cassa di prima: −10 dB del codec.
+    pub const DEFAULT: Self = Self { speaker: 80, muted: false, clicks: true, mic: 4, phones: [None; PHONES_KEPT] };
+    /// Il gradino più alto del microfono del tablet: 42 dB.
+    pub const MIC_MAX: u8 = 7;
+
+    /// Le regolazioni salvate di questo modello di cuffie.
+    pub fn phones(&self, vendor: u16, product: u16) -> Option<Phones> {
+        self.phones.iter().flatten().find(|p| (p.vendor, p.product) == (vendor, product)).copied()
+    }
+
+    /// Ricorda queste cuffie per prime; se non c'è posto si dimentica la più vecchia.
+    pub fn remember(&mut self, phones: Phones) {
+        let at = self.phones.iter().position(|p| p.is_some_and(|p| (p.vendor, p.product) == (phones.vendor, phones.product)));
+        let end = at.unwrap_or(PHONES_KEPT - 1);
+        self.phones.copy_within(..end, 1);
+        self.phones[0] = Some(phones);
+    }
+
+    fn encode(&self, b: &mut [u8]) {
+        b[SOUND] = self.speaker.min(100) + 1;
+        b[SOUND + 1] = self.muted as u8 | (!self.clicks as u8) << 1;
+        b[SOUND + 2] = self.mic.min(Self::MIC_MAX) + 1;
+        for (i, p) in self.phones.iter().enumerate() {
+            if let Some(p) = p {
+                let at = &mut b[PHONES + i * PHONE..][..PHONE];
+                at[..2].copy_from_slice(&p.vendor.to_le_bytes());
+                at[2..4].copy_from_slice(&p.product.to_le_bytes());
+                (at[4], at[5]) = (p.volume.min(100) + 1, p.mic.min(100) + 1);
+            }
+        }
+    }
+
+    fn decode(b: &[u8]) -> Self {
+        let d = Self::DEFAULT;
+        let phones = core::array::from_fn(|i| {
+            let at = &b[PHONES + i * PHONE..][..PHONE];
+            (at[4] != 0).then(|| Phones {
+                vendor: u16::from_le_bytes([at[0], at[1]]),
+                product: u16::from_le_bytes([at[2], at[3]]),
+                volume: (at[4] - 1).min(100),
+                mic: at[5].saturating_sub(1).min(100),
+            })
+        });
+        Self {
+            speaker: b[SOUND].checked_sub(1).map_or(d.speaker, |v| v.min(100)),
+            muted: b[SOUND + 1] & 1 != 0,
+            clicks: b[SOUND + 1] & 2 == 0,
+            mic: b[SOUND + 2].checked_sub(1).map_or(d.mic, |v| v.min(Self::MIC_MAX)),
+            phones,
+        }
+    }
 }
 
 impl Settings {
-    pub const DEFAULT: Self = Self { brightness: 80, language: 0, screen_off: 120, look: [0; 5], network: None, gamepad: None, zone: 0, cast: 0 };
+    pub const DEFAULT: Self = Self { brightness: 80, language: 0, screen_off: 120, look: [0; 5], network: None, gamepad: None, zone: 0, cast: 0, sound: Sound::DEFAULT };
 
     fn encode(&self, number: u32) -> [u32; WORDS] {
         let mut b = [0u8; PAGE as usize];
@@ -116,6 +205,7 @@ impl Settings {
         b[LOOK..LOOK + 5].copy_from_slice(&self.look);
         b[ZONE] = self.zone;
         b[CAST] = self.cast;
+        self.sound.encode(&mut b);
         let mut page = [0; WORDS];
         for (w, b) in page.iter_mut().zip(b.as_chunks::<4>().0) {
             *w = u32::from_le_bytes(*b);
@@ -145,7 +235,7 @@ impl Settings {
             s => s,
         };
         let look = core::array::from_fn(|i| b[LOOK + i]);
-        Some((page[1], Self { brightness: b[BODY].min(100), language: b[BODY + 1], screen_off, look, network, gamepad, zone: b[ZONE], cast: b[CAST].min(3) }))
+        Some((page[1], Self { brightness: b[BODY].min(100), language: b[BODY + 1], screen_off, look, network, gamepad, zone: b[ZONE], cast: b[CAST].min(3), sound: Sound::decode(&b) }))
     }
 }
 
@@ -306,13 +396,39 @@ mod tests {
     }
 
     fn with(brightness: u8, password: &[u8]) -> Settings {
-        Settings { brightness, language: 1, screen_off: 30 + brightness as u16, look: [brightness, 2, 3, 4, 1], network: SavedNetwork::new(b"Casa", password), gamepad: Some(*b"chiave-del-gamepad-di-33-caratteri".first_chunk().unwrap()), zone: brightness % 4, cast: brightness % 3 }
+        Settings { brightness, language: 1, screen_off: 30 + brightness as u16, look: [brightness, 2, 3, 4, 1], network: SavedNetwork::new(b"Casa", password), gamepad: Some(*b"chiave-del-gamepad-di-33-caratteri".first_chunk().unwrap()), zone: brightness % 4, cast: brightness % 3, sound: Sound { speaker: brightness % 101, muted: brightness % 2 == 1, clicks: brightness % 3 != 0, mic: brightness % 8, phones: [Some(Phones { vendor: 0x05ac, product: 0x110b, volume: brightness % 101, mic: 7 }), None, None, None] } }
     }
 
     fn reopen(flash: &Fake) -> Settings {
         let mut flash = flash.clone();
         flash.power = usize::MAX;
         *Journal::open(flash).unwrap().saved()
+    }
+
+    #[test]
+    fn sound_comes_back_and_old_pages_get_the_defaults() {
+        let mut s = Settings::DEFAULT;
+        s.sound = Sound { speaker: 0, muted: true, clicks: false, mic: 7, phones: [None; PHONES_KEPT] };
+        for n in 0..6u16 {
+            s.sound.remember(Phones { vendor: 0x05ac, product: n, volume: 100 - n as u8, mic: n as u8 });
+        }
+        // Le stesse cuffie tornano in testa senza raddoppiare.
+        s.sound.remember(Phones { vendor: 0x05ac, product: 3, volume: 0, mic: 100 });
+        let order: Vec<_> = s.sound.phones.iter().map(|p| p.unwrap().product).collect();
+        assert_eq!(order, [3, 5, 4, 2]);
+        assert_eq!(s.sound.phones(0x05ac, 3).unwrap().volume, 0);
+        assert!(s.sound.phones(0x05ac, 1).is_none());
+        let (_, back) = Settings::decode(&s.encode(7)).unwrap();
+        assert!(back == s);
+        // Una pagina di prima, senza il suono: tutto a zero dopo `cast`.
+        let mut old = Settings::DEFAULT.encode(1);
+        let (_, back) = Settings::decode(&old).unwrap();
+        assert_eq!(back.sound, Sound::DEFAULT);
+        for w in &mut old[SOUND / 4..WORDS - 1] {
+            *w = 0;
+        }
+        old[WORDS - 1] = checksum(&old[..WORDS - 1]);
+        assert_eq!(Settings::decode(&old).unwrap().1.sound, Sound::DEFAULT);
     }
 
     #[test]

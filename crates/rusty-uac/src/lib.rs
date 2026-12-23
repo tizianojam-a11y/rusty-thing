@@ -692,3 +692,40 @@ pub fn unpack(packet: &[u8], channels: u8, bytes: u8, out: &mut [i16]) -> usize 
     }
     n
 }
+
+/// Il volume dell'hardware (in 1/256 di dB, come lo dà l'UAC) e la percentuale della sua scala che si mostra.
+pub mod scale {
+    /// Il valore per una percentuale della scala da `least` a `most`.
+    pub fn level(percent: u8, least: i16, most: i16) -> i16 {
+        let span = most as i32 - least as i32;
+        (least as i32 + span * percent.min(100) as i32 / 100) as i16
+    }
+
+    /// La percentuale per un valore, arrotondata: [`level`] e ritorno danno la stessa.
+    pub fn percent(value: i16, least: i16, most: i16) -> u8 {
+        let span = (most as i32 - least as i32).max(1);
+        (((value as i32 - least as i32).clamp(0, span) * 100 + span / 2) / span) as u8
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn percent_and_level_round_trip() {
+            // EarPods: uscita da −60 a 0 dB, microfono da −3 a +32 dB; e una scala di un solo passo.
+            for (least, most) in [(-60 * 256, 0), (-3 * 256, 32 * 256), (0, 1)] {
+                for p in 0..=100u8 {
+                    if most - least < 100 && p % 100 != 0 {
+                        continue;
+                    }
+                    assert_eq!(percent(level(p, least, most), least, most), p, "{p} {least} {most}");
+                }
+            }
+            assert_eq!(level(50, -60 * 256, 0), -30 * 256);
+            assert_eq!(level(0, -3 * 256, 32 * 256), -3 * 256);
+            assert_eq!(percent(-8 * 256 - 16, -60 * 256, 0), 87);
+            assert_eq!(percent(i16::MIN, -60 * 256, 0), 0);
+        }
+    }
+}

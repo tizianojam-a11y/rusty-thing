@@ -200,21 +200,49 @@ pub fn serve(usb: USB_HS<'static>) -> ! {
 async fn watch(usb: USB_HS<'static>, work: &'static mut Work) -> ! {
     let mut host = Driver::new(Usb::new_hs(usb));
     info!("cuffie: porta USB ad alta velocità accesa come host, in attesa");
+    // Un dispositivo arrivato mentre se ne seguiva un altro: si comincia da lui senza aspettare.
+    let mut next = None;
     loop {
-        match host.wait_for_device_event().await {
-            DeviceEvent::Connected(speed) => {
-                info!("cuffie: collegato un dispositivo a {}", speed_name(speed));
-                let alloc = host.allocator();
-                match attach(&alloc, speed, work).await {
-                    Ok(()) => info!("cuffie: flusso finito"),
-                    Err(why) => warn!("cuffie: {why}"),
+        let speed = match next.take() {
+            Some(speed) => speed,
+            None => match host.wait_for_device_event().await {
+                DeviceEvent::Connected(speed) => speed,
+                DeviceEvent::Disconnected => {
+                    info!("cuffie: staccato");
+                    continue;
                 }
-                ON.store(false, Ordering::Release);
+                DeviceEvent::Overcurrent => {
+                    warn!("cuffie: troppa corrente sulla porta");
+                    continue;
+                }
+                _ => continue,
+            },
+        };
+        info!("cuffie: collegato un dispositivo a {}", speed_name(speed));
+        let alloc = host.allocator();
+        // Mentre il dispositivo lavora si guarda anche la porta: il driver dice lo stacco ai canali solo da
+        // `wait_for_device_event`. Senza, uno stacco a metà lasciava il task appeso e il riattacco non si vedeva.
+        let port = async {
+            loop {
+                match host.wait_for_device_event().await {
+                    DeviceEvent::Disconnected => break None,
+                    DeviceEvent::Connected(speed) => break Some(speed),
+                    DeviceEvent::Overcurrent => warn!("cuffie: troppa corrente sulla porta"),
+                    _ => {}
+                }
             }
-            DeviceEvent::Disconnected => info!("cuffie: staccato"),
-            DeviceEvent::Overcurrent => warn!("cuffie: troppa corrente sulla porta"),
-            _ => {}
+        };
+        match select(attach(&alloc, speed, work), port).await {
+            Either::First(Ok(())) => info!("cuffie: flusso finito"),
+            Either::First(Err(why)) => warn!("cuffie: {why}"),
+            Either::Second(again) => {
+                info!("cuffie: staccato");
+                next = again;
+            }
         }
+        ON.store(false, Ordering::Release);
+        HEARING.store(false, Ordering::Release);
+        crate::volume::set_phones(None);
     }
 }
 
@@ -756,6 +784,66 @@ struct Ask {
     mute: Cell<bool>,
 }
 
+/// Le volte che si prova ad accendere il microfono delle cuffie, un secondo l'una dall'altra, prima di lasciarlo.
+const MIC_TRIES: u32 = 3;
+
+/// Lo stato grezzo del controllore USB (DWC2, a 0x5000_0000): le code delle richieste periodiche e non, il quadro, la
+/// porta, e i canali accesi con le loro interruzioni. Leggerli non cambia niente.
+fn registers() {
+    const BASE: usize = 0x5000_0000;
+    // SAFETY: registri del controllore, letti soltanto; nessuno di questi si azzera leggendo.
+    let read = |at: usize| unsafe { core::ptr::read_volatile((BASE + at) as *const u32) };
+    info!(
+        "cuffie: GINTSTS {:08x} GNPTXSTS {:08x} HPTXSTS {:08x} HFNUM {:08x} HAINT {:08x} HAINTMSK {:08x} HPRT {:08x}",
+        read(0x014), read(0x02C), read(0x410), read(0x408), read(0x414), read(0x418), read(0x440)
+    );
+    for ch in 0..16 {
+        let at = 0x500 + 0x20 * ch;
+        let (hcchar, hcint, mask, size) = (read(at), read(at + 0x08), read(at + 0x0C), read(at + 0x10));
+        if hcchar != 0 || hcint != 0 {
+            info!("cuffie: canale {ch}: HCCHAR {hcchar:08x} HCINT {hcint:08x} HCINTMSK {mask:08x} HCTSIZ {size:08x}");
+        }
+    }
+}
+
+/// La prova `cuffie-test`: dopo 5 s il microfono si accende per 2 s e si spegne per 2 s, 30 volte. Ogni sessione
+/// scrive i suoi pacchetti ([`hear`]); alla fine il riassunto.
+#[cfg(feature = "cuffie-test")]
+struct Test {
+    start: u64,
+    was: bool,
+    opened: u32,
+    done: bool,
+}
+
+#[cfg(feature = "cuffie-test")]
+impl Test {
+    const ROUNDS: u32 = 30;
+
+    fn new() -> Self {
+        info!("cuffie: prova, il microfono si accende e si spegne {} volte", Self::ROUNDS);
+        Self { start: rt::now() + 5_000_000, was: false, opened: 0, done: false }
+    }
+
+    fn wants(&mut self, open: bool, failed: u32) -> bool {
+        let now = rt::now();
+        if open && !self.was {
+            self.opened += 1;
+        }
+        self.was = open;
+        let round = now.saturating_sub(self.start) / 4_000_000;
+        if now < self.start || self.done {
+            return false;
+        }
+        if round >= Self::ROUNDS as u64 || failed >= MIC_TRIES {
+            self.done = true;
+            info!("cuffie: prova finita, microfono acceso {} volte su {}, {failed} errori in fila alla fine", self.opened, round.min(Self::ROUNDS as u64));
+            return false;
+        }
+        (now - self.start) % 4_000_000 < 2_000_000
+    }
+}
+
 /// Chi parla con l'endpoint 0 dopo l'avvio: è uno solo, così due richieste non si incrociano. Ogni 10 ms guarda i tasti
 /// (volume, muto) e se un'app vuole il microfono (lo accende e lo spegne: [`hear`] legge i pacchetti). Ogni 10 s scrive
 /// nel registro quanto costa il task. Torna solo se le cuffie se ne vanno.
@@ -764,6 +852,10 @@ async fn manage<P: UsbPipe<pipe::Control, pipe::InOut>>(ep0: &mut P, speaker: Op
     let mut since = rt::now();
     let (polls0, busy0) = (POLLS.load(Ordering::Relaxed), BUSY.load(Ordering::Relaxed));
     let (mut polls_at, mut busy_at) = (polls0, busy0);
+    // Il microfono che non si accende: quante volte di fila, e quando si riprova.
+    let (mut failed, mut retry_at) = (0u32, 0u64);
+    #[cfg(feature = "cuffie-test")]
+    let mut test = Test::new();
     loop {
         pause(10_000).await;
         let steps = ask.steps.replace(0);
@@ -792,17 +884,29 @@ async fn manage<P: UsbPipe<pipe::Control, pipe::InOut>>(ep0: &mut P, speaker: Op
         }
         if let Some(m) = mic {
             let want = crate::mic::wanted();
-            if want && !open.get() {
+            #[cfg(feature = "cuffie-test")]
+            let want = want || test.wants(open.get(), failed);
+            if want && !open.get() && failed < MIC_TRIES && rt::now() >= retry_at {
+                let start = rt::now();
                 match ep0.control_out(&setup::set_interface(m.interface, m.alt), &[]).await {
                     Ok(()) => {
                         rate(ep0, m).await;
                         MIC.clear();
                         open.set(true);
                         HEARING.store(true, Ordering::Release);
-                        info!("cuffie: microfono acceso");
+                        info!("cuffie: microfono acceso in {} us", rt::now() - start);
+                        failed = 0;
                     }
                     Err(PipeError::Disconnected) => return PipeError::Disconnected,
-                    Err(e) => warn!("cuffie: il microfono non si accende ({e:?})"),
+                    Err(e) => {
+                        failed += 1;
+                        warn!("cuffie: il microfono non si accende ({e:?}) dopo {} us, volta {failed} di {MIC_TRIES}", rt::now() - start);
+                        registers();
+                        retry_at = rt::now() + 1_000_000;
+                        if failed == MIC_TRIES {
+                            warn!("cuffie: il loro microfono resta spento; ascolta quello del tablet");
+                        }
+                    }
                 }
             } else if !want && open.get() {
                 open.set(false);
@@ -845,6 +949,7 @@ async fn hear<P: UsbPipe<pipe::Isochronous, pipe::In>>(stream: Option<&mut P>, m
         }
         let (mut packets, mut samples, mut empty, mut errors, mut spilled, mut peak) = (0u32, 0u32, 0u32, 0u32, 0u32, 0i32);
         let mut since = rt::now();
+        let (opened, mut all, mut wrong) = (rt::now(), 0u32, 0u32);
         while open.get() {
             match stream.request_in(&mut packet[..size]).await {
                 Ok(n) => {
@@ -858,10 +963,14 @@ async fn hear<P: UsbPipe<pipe::Isochronous, pipe::In>>(stream: Option<&mut P>, m
                     packets += 1;
                     samples += got as u32;
                     empty += (got == 0) as u32;
+                    all += 1;
                 }
                 Err(PipeError::Disconnected) => return PipeError::Disconnected,
                 // Un pacchetto perso non ferma il microfono (e quando si spegne, i pacchetti smettono di arrivare).
-                Err(_) => errors += 1,
+                Err(_) => {
+                    errors += 1;
+                    wrong += 1;
+                }
             }
             let now = rt::now();
             if now >= since + 10_000_000 {
@@ -875,6 +984,7 @@ async fn hear<P: UsbPipe<pipe::Isochronous, pipe::In>>(stream: Option<&mut P>, m
                 since = now;
             }
         }
+        info!("cuffie: microfono, sessione di {} ms: {all} pacchetti, {wrong} errori", (rt::now() - opened) / 1000);
     }
 }
 

@@ -16,7 +16,7 @@
 
 use core::{
     cell::RefCell,
-    sync::atomic::{AtomicU8, Ordering},
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
 };
 use critical_section::Mutex;
 use esp_hal::{
@@ -81,9 +81,12 @@ pub enum Ask {
 
 static ASKED: Mutex<RefCell<heapless::Deque<Ask, 16>>> = Mutex::new(RefCell::new(heapless::Deque::new()));
 
-/// Suona un effetto (`rusty_audio::sounds`). Se ne arrivano troppi insieme, i più vecchi della coda cedono il posto.
+/// Suona un effetto (`rusty_audio::sounds`), se i suoni del sistema sono accesi (pagina Suono). Se ne arrivano troppi
+/// insieme, i più vecchi della coda cedono il posto.
 pub fn effect(sfx: &'static Sfx) {
-    ask(Ask::System(sfx));
+    if crate::volume::clicks() {
+        ask(Ask::System(sfx));
+    }
 }
 
 /// Chiede qualcosa al suono, al prossimo blocco. Se la coda è piena il più vecchio cede il posto.
@@ -539,6 +542,13 @@ pub fn run(memory: &'static mut [u8], parts: Parts) -> ! {
     serve(speaker, audio, block, bank, mic)
 }
 
+/// Il codec è configurato: da adesso le regolazioni della pagina Suono si possono scrivere ([`crate::volume::apply`]).
+static READY: AtomicBool = AtomicBool::new(false);
+
+pub fn codec_ready() -> bool {
+    READY.load(Ordering::Acquire)
+}
+
 /// Prepara memoria e codec. A parte dal giro, così le loro cornici non si sommano.
 #[inline(never)]
 fn boot(memory: &'static mut [u8], parts: Parts) -> (Speaker, &'static mut Audio, &'static mut [i16], &'static Bank, Mic) {
@@ -552,6 +562,7 @@ fn boot(memory: &'static mut [u8], parts: Parts) -> (Speaker, &'static mut Audio
     speaker.amp.set_low();
     if codec(bus) {
         check(bus);
+        READY.store(true, Ordering::Release);
     }
     #[cfg(feature = "cassa-test")]
     let rx = if feedback(bus, true) {
@@ -595,7 +606,7 @@ fn serve(mut speaker: Speaker, audio: &'static mut Audio, block: &'static mut [i
         #[cfg(feature = "cast")]
         {
             let now = rusty_net::cast::watching();
-            if now && !casting {
+            if now && !casting && crate::volume::clicks() {
                 audio.effect(&sounds::CAST);
             }
             casting = now;

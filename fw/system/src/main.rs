@@ -26,6 +26,7 @@ mod programs;
 mod sound;
 mod storage;
 mod trip;
+mod volume;
 #[cfg(feature = "cast")]
 mod cast;
 #[cfg(feature = "cuffie")]
@@ -1437,6 +1438,7 @@ fn main() -> ! {
         rt::spawn("camera", PRIO_CAMERA, Cpu::ProCpu, CAMERA.take(), move || camera::run(camera, screen));
     }
     let settings = memory::current();
+    volume::load(&settings.sound);
     if let Some(n) = settings.network
         && let Some(known) = Credentials::new(n.name.get(), n.password.get())
     {
@@ -1783,6 +1785,7 @@ fn main() -> ! {
         // Quando ha risposto internet, sull'orologio di adesso.
         let synced = ip::synced().zip(unix).map(|(at, now)| now - (rt::now() - at) as i64);
         screen.settings.set_time(unix, synced);
+        volume::apply(bus);
         let pad = service::gamepad();
         screen.settings.bluetooth.set_pad(pad);
         let ((fingers, at), queued) = take_fingers();

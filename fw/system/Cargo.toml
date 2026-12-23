@@ -67,6 +67,8 @@ samples = ["rusty-rt/samples"]
 cast = ["dep:rusty-cast", "rusty-net/cast"]
 # Cuffie USB-C sulla seconda porta: la USB ad alta velocità fa da host e suona il sistema (fw/system/src/cuffie.rs).
 cuffie = ["dep:embassy-time-driver", "dep:embassy-usb-driver", "dep:embassy-futures", "dep:rusty-uac"]
+# Il microfono delle cuffie si accende e si spegne da solo 30 volte, e il registro dice come è andata.
+cuffie-test = ["cuffie"]
 
 [dependencies]
 rusty-abi = { path = "../../crates/rusty-abi" }

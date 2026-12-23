@@ -100,3 +100,9 @@ pub async fn read(bus: &Bus, reg: u8) -> Result<u8, Error> {
 pub async fn volume(bus: &Bus, value: u8) -> Result<(), Error> {
     bus.lock().await.write_async(ADDR, &[REG_DAC_VOLUME, value]).await
 }
+
+/// Guadagno del microfono analogico (registro 0x16): il gradino nei bit 2:0, da 0 dB a 42 dB a passi di 6
+/// (`es8311_set_mic_gain` di esp-adf); `es8311_open` ci scrive 0x24, cioè 24 dB.
+pub async fn mic_gain(bus: &Bus, value: u8) -> Result<(), Error> {
+    bus.lock().await.write_async(ADDR, &[0x16, value]).await
+}
