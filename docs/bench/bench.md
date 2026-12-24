@@ -1,6 +1,7 @@
 # Benchmark
 | data | commit | cosa | valore | condizioni |
 | --- | --- | --- | --- | --- |
+| 2026-12-24 | dopo e2c28bd | fine della RAM interna da caricare, contro il limite `0x4FFA0000`; pila delle cuffie | prima **0x4FFA01BC, 444 byte oltre**; ora 1 KB sotto (pila cuffie **5008 su 7168**, era 8192; principale 57 860) | `tools/sdimage.py file`, `tools/stacks.py`, build normale `usb-boot,cast` |
 | 2026-12-23 | cuffie nel sistema normale | pile calcolate: suono / cuffie / principale | **2288 su 4096** (era 3072; sulla scheda 196 byte liberi) / **5008 su 8192** / 11 952 su 56 836 | `tools/stacks.py`, build `usb-boot,cast` con `cuffie` predefinita |
 | 2026-12-23 | dopo 9364bff | cuffie USB-C (EarPods 05ac:110b, piena velocità): pacchetti di uscita, quadri, tolti e ripetuti | **1000 pacchetti e 47 998 quadri al secondo**, 48 a pacchetto; 0 tolti, 0 persi in 3 minuti; 5-10 ripetuti ogni 10 s a fine suono | sul tablet, feature `cuffie`, suoni di sistema, musica e un video di YouTube |
 | 2026-12-23 | dopo 9364bff | cuffie USB-C: costo del task, a riposo / con un video di YouTube | circa 2100 risvegli al secondo; **2,8-3,6 / 5,8-6,1 per cento** di un core | sul tablet, core 0, buffer in PSRAM |

@@ -1510,8 +1510,9 @@ fn main() -> ! {
 
     #[cfg(feature = "cuffie")]
     {
-        // La future del driver sta sulla pila, i pacchetti in PSRAM (cuffie::Work): 4,8 KB nel calcolo di tools/stacks.py.
-        static PHONES: ConstStaticCell<Stack<{ 8 * 1024 }>> = ConstStaticCell::new(Stack::new());
+        // La future del driver sta sulla pila, i pacchetti in PSRAM (cuffie::Work): 4,9 KB nel calcolo di tools/stacks.py.
+        // 7 KB e non 8: con 8 la RAM interna sforava il limite di tools/sdimage.py e il sistema non si caricava più.
+        static PHONES: ConstStaticCell<Stack<{ 7 * 1024 }>> = ConstStaticCell::new(Stack::new());
         let usb = p.USB_HS;
         // Sul core 0 col suono: il driver lega l'interruzione dell'USB al core che lo crea, dentro il task.
         rt::spawn("cuffie", PRIO_PHONES, Cpu::ProCpu, PHONES.take(), move || cuffie::serve(usb));

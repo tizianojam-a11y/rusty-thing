@@ -6,6 +6,11 @@ resta da provare. I numeri completi sono in [bench/bench.md](bench/bench.md), le
 
 "Provato nel simulatore" vuol dire sul PC, con un dito guidato dal programma; "sulla scheda" o "sul tablet" vuol dire sull'hardware vero.
 
+## 2026-12-24: il sistema di nuovo dentro la RAM che il programma d'avvio carica
+
+- Passando la pila del suono da 3 a 4 KB (voce sotto) la RAM interna caricata finiva a `0x4FFA01BC`, 444 byte oltre `0x4FFA0000`, dove comincia il programma d'avvio. `tools/sdimage.py` l'ha fermata prima di scrivere: sul tablet non è andato niente. Il controllo era stato fatto prima di cambiare la pila, non dopo: errore mio.
+- La pila delle cuffie passa da 8 a 7 KB: il calcolo ne conta 5008, ne avanzano 1136. Il sistema torna a finire 580 byte sotto il limite, la pila principale torna a 57 860.
+
 ## 2026-12-23: le cuffie nel sistema normale, collegate alla pagina Suono
 
 Dopo la prova con le EarPods, lo sviluppatore ha detto di metterle nel sistema di tutti i giorni.
